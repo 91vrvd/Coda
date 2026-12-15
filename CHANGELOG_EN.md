@@ -5,6 +5,32 @@
 
 ---
 
+## v0.1.7-studio.2 (2026-12-16 · Thermal & Legacy Stability, iPad Air 7 Fix, Headphone Auto-Resume & Customizable Action Bar)
+
+Addresses 6 real-device stability/thermal issues and introduces full Now Playing utility bar customization across iPhone, iPad, and macOS:
+
+### New Features
+- **Customizable Now Playing Utility Bar (15 Actions · Add / Remove / Reorder)**:
+  - Open **Settings → Customize Player Action Bar** (or via the Quick Hub) to preview the live toolbar, toggle icons on/off, reorder them, apply one-tap presets (*Classic 6*, *Minimal 4*, *Pro Studio & Karaoke 7*), or reset to defaults.
+  - Alongside the 6 defaults (Chorus Jump, Folia Stage, Driving Mode, Comments, Queue/History, Lyrics), 9 extra working quick actions can be added: **Pro EQ / Audio Studio**, **Karaoke Room**, **Sleep Timer**, **Similar Songs**, **Lyric Share Card**, **Playback Speed Menu**, **1-Tap A-B Loop**, **1-Tap Download (with downloaded indicator)**, and **Add to Playlist**.
+  - Automatically switches to a smooth horizontal scroll strip when more than 6 actions are enabled, keeping layouts crisp on every iPhone, iPad, and Mac screen size.
+- **Headphone Remove-to-Pause & Put-Back Auto-Resume (iOS, iPadOS & macOS)**:
+  - Tracks AirPods, Bluetooth, USB, and wired headphone disconnections on both iOS (`AVAudioSession.routeChangeNotification` + ear-detection remote commands) and macOS (CoreAudio default output & 3.5mm jack data-source monitoring), automatically resuming within 15 minutes when worn back or reconnected — while strictly respecting manual pauses and other playing apps. Configurable in **Settings → Car Bluetooth, Lock Screen & Stats**.
+
+### Key Fixes & Thermal Optimization
+- **Fixed Run Log Modal Stuck Without Exit Button & iPad Status Bar Overlap**: Wrapped modal Run Log presentations in `NavigationStack` with explicit Close / Done buttons and enforced visible navigation bar background on iPadOS so scrolled entries never collide with the status bar clock.
+- **Fixed iPad Air 7 & Legacy Device Folia Stage Picker Freeze**:
+  - Consolidated 3 stacked `.sheet` modifiers on `FoliaSeamlessStageView` into a single `ActiveSheet` state machine, eliminating iPadOS / iOS 16–18 multi-sheet presentation deadlocks and pausing live WebGL while modals are open.
+  - Upgraded `FoliaThermalBudget` with per-device pixel-budget capping (caps large iPad screens to `<= 1.1M` pixels / DPR `~1.0`; auto-enables low-power shaders & `<= 24 FPS` on `< 5 GB RAM` and iOS 16 legacy devices) plus WebContent crash-loop protection with automatic fallback to `.still` or classic lyrics.
+- **Major Battery & Overheating Reduction**:
+  - Strictly mounts `FoliaSeamlessStageView` only when `foliaKineticLyricsEnabled && player.showNowPlaying && !isDrivingModeActive`, actively invokes `WEBGL_lose_context` and clears the WebView on teardown so Folia consumes zero background GPU/heat when closed or switched back to classic lyrics.
+  - Gated `AudioSpectrum` 1024-pt FFT strictly on foreground active playback with a visible visualizer (eliminating continuous background/browsing FFT CPU burn), relaxed playback clock sampling rates, and wired `FlowingMixArtwork` to honor both Eco Mode and thermal pressure.
+- **Fixed Frozen Progress Bar While Audio Plays**:
+  - Fixed `AudioPlaybackDeck` leaving `isSeeking == true` after `startAt > 0` resumes/quality switches/chorus starts when no second `.playing` transition fires (which caused `currentPlaybackTime` to return `nil` until the user tapped the scrubber).
+  - Isolated Folia's progress bar and time readout into dedicated `PlaybackClock`-observing subviews with lightweight 4 Hz ticks so progress advances smoothly without triggering full `WKWebView` re-renders, and hardened `NowPlayingScrubber` visibility checks.
+
+---
+
 ## v0.1.7-studio.1 (2026-12-15 · First Public Compliant Release)
 
 Rebased cleanly onto upstream **Coda v0.1.7**, consolidating all Studio enhancements from `v0.1.4 → v0.1.7` with strict open-source compliance and full bilingual documentation.

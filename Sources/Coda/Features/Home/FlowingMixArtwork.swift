@@ -200,7 +200,9 @@ private final class MixCloudsView: PlatformView {
         // they are stored, hence the main queue.
         MainWindowVisibility.shared.$isVisible.removeDuplicates().map { _ in }
             .merge(with: PlayerService.shared.$showNowPlaying.removeDuplicates().map { _ in },
-                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in })
+                   SettingsManager.shared.$lowPowerMode.removeDuplicates().map { _ in },
+                   NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).map { _ in },
+                   NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).map { _ in })
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.updateFlow() } }
             .store(in: &observers)
@@ -409,7 +411,11 @@ private final class MixCloudsView: PlatformView {
         #else
         let ancestorHidden = false
         #endif
-        guard provider != nil, window != nil, !ancestorHidden, !reduceMotion, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+        let thermalWarm = ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical
+        guard provider != nil, window != nil, !ancestorHidden, !reduceMotion,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled,
+              !SettingsManager.shared.lowPowerMode,
+              !thermalWarm else {
             stopFlow()
             return
         }

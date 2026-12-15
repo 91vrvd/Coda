@@ -308,6 +308,8 @@ final class SettingsManager: ObservableObject {
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
         static let chorusPreviewScope = "settings.chorusPreviewScope"
         static let lyricsAutoFullscreenSeconds = "settings.lyricsAutoFullscreenSeconds"
+        static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"
+        static let playerActionBarItems = "settings.playerActionBarItems"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -793,6 +795,32 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Automatically resumes playback when AirPods / Bluetooth / wired headphones are
+    /// put back on or reconnected after playback paused due to taking them off.
+    @Published var autoResumeOnHeadphonesReconnect: Bool {
+        didSet {
+            RunLog.setting("戴上耳机自动恢复播放", oldValue, autoResumeOnHeadphonesReconnect)
+            UserDefaults.standard.set(autoResumeOnHeadphonesReconnect, forKey: Keys.autoResumeOnHeadphonesReconnect)
+        }
+    }
+
+    /// Customizable ordered list of quick-action icons shown in the Now Playing utility bar.
+    @Published var playerActionBarItems: [PlayerActionBarItem] {
+        didSet {
+            let normalized = PlayerActionBarItem.normalized(playerActionBarItems)
+            if normalized != playerActionBarItems {
+                playerActionBarItems = normalized
+                return
+            }
+            UserDefaults.standard.set(normalized.map(\.rawValue), forKey: Keys.playerActionBarItems)
+        }
+    }
+
+    func resetPlayerActionBarItems() {
+        playerActionBarItems = PlayerActionBarItem.defaultItems
+        RunLog.info(.settings, "已恢复播放功能栏默认布局")
+    }
+
     /// Lightweight Eco / Power Saver Mode: disables motion covers, Folia 3D lyrics,
     /// spectrum FFT, background queue prefetch, screen keep-awake, and bypasses live audio DSP.
     @Published var lowPowerMode: Bool {
@@ -1091,6 +1119,12 @@ final class SettingsManager: ObservableObject {
         chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
         let storedAutoFullscreen = defaults.object(forKey: Keys.lyricsAutoFullscreenSeconds) as? Int ?? 15
         lyricsAutoFullscreenSeconds = Self.normalizedLyricsAutoFullscreenSeconds(storedAutoFullscreen)
+        autoResumeOnHeadphonesReconnect = defaults.object(forKey: Keys.autoResumeOnHeadphonesReconnect) as? Bool ?? true
+        if let rawActionItems = defaults.stringArray(forKey: Keys.playerActionBarItems) {
+            playerActionBarItems = PlayerActionBarItem.decoded(from: rawActionItems)
+        } else {
+            playerActionBarItems = PlayerActionBarItem.defaultItems
+        }
         AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode)
     }
 }
@@ -1153,5 +1187,133 @@ enum PlaybackClockPolicy {
             return 40
         }
         return 120
+    }
+}
+
+/// Pure policy governing automatic resume when AirPods / Bluetooth / wired headphones
+/// are worn back or reconnected after playback paused due to removing/disconnecting them.
+enum HeadphoneAutoResumePolicy {
+    /// Maximum time after taking headphones off during which putting them back on resumes automatically (15 min).
+    static let maxAutoResumeWindowSeconds: TimeInterval = 900
+
+    static func shouldAutoResume(
+        enabled: Bool,
+        pausedByHeadphoneRemovalAt: Date?,
+        now: Date = Date(),
+        hasCurrentTrack: Bool,
+        isPlaying: Bool,
+        isHeadphoneRoute: Bool,
+        otherAudioPlaying: Bool
+    ) -> Bool {
+        guard enabled,
+              hasCurrentTrack,
+              !isPlaying,
+              isHeadphoneRoute,
+              !otherAudioPlaying,
+              let pausedAt = pausedByHeadphoneRemovalAt else { return false }
+        let elapsed = now.timeIntervalSince(pausedAt)
+        return elapsed >= 0 && elapsed <= maxAutoResumeWindowSeconds
+    }
+}
+
+/// Customizable items available for the Now Playing bottom action/utility bar.
+/// Users can add, remove, and drag-reorder any combination in Settings.
+enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable {
+    case chorus
+    case folia
+    case driving
+    case comments
+    case queue
+    case lyrics
+    case audioStudio
+    case karaoke
+    case sleepTimer
+    case similarSongs
+    case lyricShare
+    case playbackSpeed
+    case abLoop
+    case download
+    case addToPlaylist
+
+    var id: String { rawValue }
+
+    /// Familiar default toolbar matching Coda Studio out of the box.
+    static let defaultItems: [PlayerActionBarItem] = [
+        .chorus, .folia, .driving, .comments, .queue, .lyrics,
+    ]
+
+    var title: String {
+        switch self {
+        case .chorus: return "高潮直达 / 速听"
+        case .folia: return "Folia 动态歌词"
+        case .driving: return "车载驾驶模式"
+        case .comments: return "歌曲评论"
+        case .queue: return "待播清单 / 历史"
+        case .lyrics: return "经典歌词"
+        case .audioStudio: return "专业音效 / EQ"
+        case .karaoke: return "K 歌房"
+        case .sleepTimer: return "睡眠定时"
+        case .similarSongs: return "相似歌曲"
+        case .lyricShare: return "歌词分享卡片"
+        case .playbackSpeed: return "倍速调节"
+        case .abLoop: return "A-B 片段循环"
+        case .download: return "一键下载"
+        case .addToPlaylist: return "收藏到歌单"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .chorus: return "短按跳高潮，长按/右键开启高潮速听连播"
+        case .folia: return "一键开启或关闭 19 套离线动态歌词舞台"
+        case .driving: return "大字大按钮防误触驾驶模式"
+        case .comments: return "查看当前歌曲热门评论"
+        case .queue: return "查看待播队列、定位歌曲与播放历史"
+        case .lyrics: return "在专辑封面与滚动歌词之间快速切换"
+        case .audioStudio: return "一键打开 39 套音效预设、10 段 EQ 与升降调"
+        case .karaoke: return "立即进入当前歌曲的 K 歌录音房"
+        case .sleepTimer: return "快捷设置倒计时或本曲播完停止"
+        case .similarSongs: return "发现同风格曲目，试听不打断歌词页"
+        case .lyricShare: return "将当前歌词渲染为 Folia 视觉分享长图"
+        case .playbackSpeed: return "快捷切换 0.75x – 1.5x 变速不变调"
+        case .abLoop: return "点选 A/B 两点自动复读练唱或扒谱"
+        case .download: return "一键缓存离线播放（已下载绿色高亮）"
+        case .addToPlaylist: return "快速将当前歌曲收入个人歌单"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .chorus: return "flame.fill"
+        case .folia: return "sparkles.tv"
+        case .driving: return "car.fill"
+        case .comments: return "text.bubble"
+        case .queue: return "list.bullet"
+        case .lyrics: return "quote.bubble"
+        case .audioStudio: return "slider.horizontal.3"
+        case .karaoke: return "mic.fill"
+        case .sleepTimer: return "moon.zzz.fill"
+        case .similarSongs: return "sparkles"
+        case .lyricShare: return "square.and.arrow.up"
+        case .playbackSpeed: return "gauge.with.dots.needle.67percent"
+        case .abLoop: return "repeat.1.circle"
+        case .download: return "arrow.down.circle"
+        case .addToPlaylist: return "text.badge.plus"
+        }
+    }
+
+    /// Deduplicates while preserving order; falls back to defaults if empty so the user is never stranded.
+    static func normalized(_ items: [PlayerActionBarItem]) -> [PlayerActionBarItem] {
+        var seen: Set<PlayerActionBarItem> = []
+        var result: [PlayerActionBarItem] = []
+        for item in items where seen.insert(item).inserted {
+            result.append(item)
+        }
+        return result.isEmpty ? defaultItems : result
+    }
+
+    static func decoded(from rawValues: [String]) -> [PlayerActionBarItem] {
+        let parsed = rawValues.compactMap(PlayerActionBarItem.init(rawValue:))
+        return normalized(parsed)
     }
 }

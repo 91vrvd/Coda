@@ -5,6 +5,7 @@ import Foundation
 import UIKit
 #else
 import AppKit
+import CoreAudio
 #endif
 
 enum RepeatMode: String, CaseIterable {
@@ -174,6 +175,7 @@ final class PlayerService: ObservableObject {
                     + "app=\(Self.appStateName)")
                 // An idle clock ticks slowly; playing must not wait for its next tick.
                 if isPlaying { startClockSampling() }
+                syncSpectrumSamplingEnabled()
             }
             updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting()
         }
@@ -286,6 +288,9 @@ final class PlayerService: ObservableObject {
             if showNowPlaying, clockIsActive {
                 updateLyricsCursor(at: livePlaybackTime)
                 startClockSampling()
+            }
+            if oldValue != showNowPlaying {
+                syncSpectrumSamplingEnabled()
             }
         }
     }
@@ -514,8 +519,27 @@ final class PlayerService: ObservableObject {
                 PlaybackDiagnostics.note("route change reason=\(reasonValue) outputs=\(outputs) playing=\(self.isPlaying)")
                 switch reason {
                 case .oldDeviceUnavailable:
-                    if self.isPlaying { self.pause() }
-                case .newDeviceAvailable, .override, .categoryChange:
+                    if self.isPlaying {
+                        self.pauseForHeadphoneRemoval(reason: "ios-route-old-device-unavailable")
+                    }
+                case .newDeviceAvailable:
+                    self.applyMixSetting()
+                    let isHeadphones = Self.isIOSCurrentRouteHeadphones()
+                    let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                    if HeadphoneAutoResumePolicy.shouldAutoResume(
+                        enabled: SettingsManager.shared.autoResumeOnHeadphonesReconnect,
+                        pausedByHeadphoneRemovalAt: self.pausedByHeadphoneRemovalAt,
+                        hasCurrentTrack: self.hasCurrentTrack,
+                        isPlaying: self.isPlaying,
+                        isHeadphoneRoute: isHeadphones,
+                        otherAudioPlaying: otherAudio
+                    ) {
+                        self.scheduleHeadphoneAutoResume(delayMilliseconds: 260, reason: "ios-headphones-reconnect")
+                    } else if self.isPlaying {
+                        self.ensureAudioSessionActiveForPlayback()
+                    }
+                    self.refreshCarBluetoothNowPlaying()
+                case .override, .categoryChange:
                     self.applyMixSetting()
                     if self.isPlaying {
                         self.ensureAudioSessionActiveForPlayback()
@@ -538,9 +562,8 @@ final class PlayerService: ObservableObject {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.syncSpectrumSamplingEnabled()
                     let inBg = UIApplication.shared.applicationState == .background
-                    AudioSpectrum.shared.setBackgroundBypass(inBg)
-                    AudioSpectrum.shared.setPowerSaverBypass(SettingsManager.shared.lowPowerMode)
                     if !inBg {
                         self.refreshPlaybackPresentation()
                         if self.clockIsActive { self.startClockSampling() }
@@ -550,7 +573,27 @@ final class PlayerService: ObservableObject {
                 }
             }
         }
+        #else
+        installMacAudioRouteMonitor()
         #endif
+
+        spectrumDemandObservations = [
+            SettingsManager.shared.$foliaKineticLyricsEnabled.removeDuplicates().dropFirst().sink { [weak self] _ in
+                self?.syncSpectrumSamplingEnabled()
+            },
+            SettingsManager.shared.$foliaStageModeRaw.removeDuplicates().dropFirst().sink { [weak self] _ in
+                self?.syncSpectrumSamplingEnabled()
+            },
+            SettingsManager.shared.$lowPowerMode.removeDuplicates().dropFirst().sink { [weak self] _ in
+                self?.syncSpectrumSamplingEnabled()
+            },
+            NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.syncSpectrumSamplingEnabled()
+                },
+        ]
+        syncSpectrumSamplingEnabled()
 
         startClockSampling()
 
@@ -596,6 +639,239 @@ final class PlayerService: ObservableObject {
         #else
         return NSApp?.isActive == true ? "active" : "inactive"
         #endif
+    }
+
+    /// Timestamp when playback was paused because headphones were taken off / disconnected.
+    /// Cleared immediately on any explicit user pause or manual track change so we never fight manual controls.
+    private var pausedByHeadphoneRemovalAt: Date?
+    private var headphoneAutoResumeTask: Task<Void, Never>?
+    private var spectrumDemandObservations: [AnyCancellable] = []
+
+    #if os(macOS)
+    private var lastMacOutputWasHeadphones = false
+    private var macObservedBuiltInDeviceID: AudioDeviceID = 0
+    private var macDefaultOutputListenerBlock: AudioObjectPropertyListenerBlock?
+    private var macDataSourceListenerBlock: AudioObjectPropertyListenerBlock?
+
+    private func installMacAudioRouteMonitor() {
+        let initialDevice = Self.macDefaultOutputDeviceID()
+        lastMacOutputWasHeadphones = Self.isMacDeviceHeadphones(initialDevice)
+        attachMacDataSourceListener(for: initialDevice)
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.handleMacAudioOutputRouteChange()
+            }
+        }
+        macDefaultOutputListenerBlock = block
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            DispatchQueue.main,
+            block
+        )
+    }
+
+    private func attachMacDataSourceListener(for deviceID: AudioDeviceID) {
+        if macObservedBuiltInDeviceID != 0, let prevBlock = macDataSourceListenerBlock {
+            var oldAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyDataSource,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            AudioObjectRemovePropertyListenerBlock(macObservedBuiltInDeviceID, &oldAddr, DispatchQueue.main, prevBlock)
+            macObservedBuiltInDeviceID = 0
+            macDataSourceListenerBlock = nil
+        }
+        guard deviceID != 0 else { return }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &addr) else { return }
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.handleMacAudioOutputRouteChange()
+            }
+        }
+        if AudioObjectAddPropertyListenerBlock(deviceID, &addr, DispatchQueue.main, block) == noErr {
+            macObservedBuiltInDeviceID = deviceID
+            macDataSourceListenerBlock = block
+        }
+    }
+
+    private func handleMacAudioOutputRouteChange() {
+        let deviceID = Self.macDefaultOutputDeviceID()
+        if deviceID != macObservedBuiltInDeviceID {
+            attachMacDataSourceListener(for: deviceID)
+        }
+        let nowHeadphones = Self.isMacDeviceHeadphones(deviceID)
+        let wasHeadphones = lastMacOutputWasHeadphones
+        lastMacOutputWasHeadphones = nowHeadphones
+        guard wasHeadphones != nowHeadphones else { return }
+
+        PlaybackDiagnostics.note("mac route change headphones \(wasHeadphones)->\(nowHeadphones) playing=\(isPlaying)")
+        if wasHeadphones && !nowHeadphones {
+            if isPlaying {
+                pauseForHeadphoneRemoval(reason: "mac-headphones-disconnected")
+            }
+        } else if !wasHeadphones && nowHeadphones {
+            if HeadphoneAutoResumePolicy.shouldAutoResume(
+                enabled: SettingsManager.shared.autoResumeOnHeadphonesReconnect,
+                pausedByHeadphoneRemovalAt: pausedByHeadphoneRemovalAt,
+                hasCurrentTrack: hasCurrentTrack,
+                isPlaying: isPlaying,
+                isHeadphoneRoute: true,
+                otherAudioPlaying: false
+            ) {
+                scheduleHeadphoneAutoResume(delayMilliseconds: 320, reason: "mac-headphones-reconnect")
+            }
+        }
+    }
+
+    private static func macDefaultOutputDeviceID() -> AudioDeviceID {
+        var deviceID = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &size,
+            &deviceID
+        )
+        return status == noErr ? deviceID : 0
+    }
+
+    private static func isMacDeviceHeadphones(_ deviceID: AudioDeviceID) -> Bool {
+        guard deviceID != 0 else { return false }
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var transportAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectGetPropertyData(deviceID, &transportAddr, 0, nil, &size, &transport) == noErr {
+            if transport == kAudioDeviceTransportTypeBluetooth
+                || transport == kAudioDeviceTransportTypeBluetoothLE
+                || transport == kAudioDeviceTransportTypeUSB {
+                return true
+            }
+        }
+        // Check wired 3.5mm headphone jack on built-in Mac output (`'hdpn'` = 0x6864706E).
+        var dataSource: UInt32 = 0
+        var dsSize = UInt32(MemoryLayout<UInt32>.size)
+        var dsAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioDevicePropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        if AudioObjectGetPropertyData(deviceID, &dsAddr, 0, nil, &dsSize, &dataSource) == noErr {
+            if dataSource == 0x6864706E { // 'hdpn'
+                return true
+            }
+        }
+        return false
+    }
+    #endif
+
+    #if os(iOS)
+    private static func isIOSCurrentRouteHeadphones() -> Bool {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+        return outputs.contains { desc in
+            switch desc.portType {
+            case .headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .usbAudio, .headsetMic:
+                return true
+            default:
+                return false
+            }
+        }
+    }
+    #endif
+
+    private func pauseForHeadphoneRemoval(reason: String) {
+        headphoneAutoResumeTask?.cancel()
+        headphoneAutoResumeTask = nil
+        pausedByHeadphoneRemovalAt = Date()
+        RunLog.info(.playback, "检测到摘下/断开耳机，已自动暂停并等待戴回续播（\(reason)）")
+        pause(preserveHeadphoneAutoResume: true)
+    }
+
+    /// Invoked by MPRemoteCommandCenter pause/toggle-pause (which includes AirPods Automatic Ear Detection).
+    func pauseFromRemoteCommand() {
+        #if os(iOS)
+        let onHeadphones = Self.isIOSCurrentRouteHeadphones()
+        #else
+        let onHeadphones = Self.isMacDeviceHeadphones(Self.macDefaultOutputDeviceID())
+        #endif
+        if onHeadphones && SettingsManager.shared.autoResumeOnHeadphonesReconnect {
+            pauseForHeadphoneRemoval(reason: "remote-ear-detect")
+        } else {
+            pause()
+        }
+    }
+
+    /// Resumes playback reliably after AirPods ear-in, headphone reconnect, or remote Play command.
+    /// If the audio engine was torn down during route change, seamlessly re-opens the track at `progress`.
+    func resumePlaybackReliably(reason: String) {
+        headphoneAutoResumeTask?.cancel()
+        headphoneAutoResumeTask = nil
+        pausedByHeadphoneRemovalAt = nil
+        guard let track = currentTrack else { return }
+        guard !isPlaying else { return }
+        RunLog.info(.playback, "恢复播放（\(reason)）\(PlaybackDiagnostics.name(track)) at=\(Int(progress))")
+        if !engine.hasCurrentItem {
+            startPlaying(track, resumeAt: progress)
+            return
+        }
+        #if os(iOS)
+        ensureAudioSessionActiveForPlayback()
+        #endif
+        engine.play()
+        isPlaying = engine.state == .playing || engine.state == .loading
+        if !isPlaying {
+            // Audio engine stopped after hardware route reset: re-open cleanly at current timestamp.
+            startPlaying(track, resumeAt: progress)
+            return
+        }
+        scrobbleStartIfNeeded()
+        NowPlayingManager.shared.updateElapsed(progress, rate: Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
+    }
+
+    private func scheduleHeadphoneAutoResume(delayMilliseconds: Int, reason: String) {
+        headphoneAutoResumeTask?.cancel()
+        headphoneAutoResumeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+            guard !Task.isCancelled, let self else { return }
+            #if os(iOS)
+            let isHeadphones = Self.isIOSCurrentRouteHeadphones()
+            let otherAudio = AVAudioSession.sharedInstance().isOtherAudioPlaying
+            #else
+            let isHeadphones = Self.isMacDeviceHeadphones(Self.macDefaultOutputDeviceID())
+            let otherAudio = false
+            #endif
+            guard HeadphoneAutoResumePolicy.shouldAutoResume(
+                enabled: SettingsManager.shared.autoResumeOnHeadphonesReconnect,
+                pausedByHeadphoneRemovalAt: self.pausedByHeadphoneRemovalAt,
+                hasCurrentTrack: self.hasCurrentTrack,
+                isPlaying: self.isPlaying,
+                isHeadphoneRoute: isHeadphones,
+                otherAudioPlaying: otherAudio
+            ) else { return }
+            self.resumePlaybackReliably(reason: reason)
+        }
     }
 
     #if os(iOS)
@@ -1001,7 +1277,7 @@ final class PlayerService: ObservableObject {
             pause()
             return
         }
-        guard let track = currentTrack else { return }
+        guard currentTrack != nil else { return }
         if !isPlaying, qishuiFeedDrained, source.qishuiFeed?.hasMore == true {
             advanceToNext(userInitiated: true)
             return
@@ -1009,24 +1285,22 @@ final class PlayerService: ObservableObject {
         if isPlaying {
             pause()
             return
-        } else if !engine.hasCurrentItem {
-            zzTrace("toggle restart resumeAt=\(progress)")
-            // Restored session: re-resolve the source.
-            startPlaying(track, resumeAt: progress)
-            return
         } else {
-            #if os(iOS)
-            ensureAudioSessionActiveForPlayback()
-            #endif
-            engine.play()
-            zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
-            isPlaying = engine.state == .playing || engine.state == .loading
-            if isPlaying { scrobbleStartIfNeeded() }
+            resumePlaybackReliably(reason: "toggle-play")
+            return
         }
-        NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
     }
 
     func pause() {
+        pause(preserveHeadphoneAutoResume: false)
+    }
+
+    private func pause(preserveHeadphoneAutoResume: Bool) {
+        if !preserveHeadphoneAutoResume {
+            pausedByHeadphoneRemovalAt = nil
+            headphoneAutoResumeTask?.cancel()
+            headphoneAutoResumeTask = nil
+        }
         if isPlaying { RunLog.info(.playback, "暂停 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
         fmLoadID = nil
         cancelQishuiFeedLoad()
@@ -1549,28 +1823,41 @@ final class PlayerService: ObservableObject {
 
     private var clockSampleInterval: Duration {
         guard clockIsActive else { return .seconds(1) }
+        let settings = SettingsManager.shared
         #if os(iOS)
         if UIApplication.shared.applicationState == .background {
             return .milliseconds(500)
         }
         let showsLyrics = showNowPlaying || activePanel == .lyrics
         #else
-        let showsLyrics = showNowPlaying || activePanel == .lyrics || SettingsManager.shared.showDesktopLyrics
-        if !MainWindowVisibility.shared.isVisible && !SettingsManager.shared.showDesktopLyrics {
+        let showsLyrics = showNowPlaying || activePanel == .lyrics || settings.showDesktopLyrics
+        if !MainWindowVisibility.shared.isVisible && !settings.showDesktopLyrics {
             return .milliseconds(500)
         }
         #endif
-        return showsLyrics ? (SettingsManager.shared.lowPowerMode ? .milliseconds(120) : .milliseconds(33)) : .milliseconds(200)
+        if !showsLyrics { return .milliseconds(250) }
+        if settings.lowPowerMode { return .milliseconds(140) }
+        // Folia runs its own 10 Hz bridge anchor + JS performance.now() extrapolation.
+        if showNowPlaying && settings.foliaKineticLyricsEnabled { return .milliseconds(100) }
+        return .milliseconds(50)
     }
 
     private func syncSpectrumSamplingEnabled() {
+        let settings = SettingsManager.shared
         #if os(iOS)
         let visible = UIApplication.shared.applicationState != .background
         #else
         let visible = MainWindowVisibility.shared.isVisible
         #endif
+        let thermalState = ProcessInfo.processInfo.thermalState
+        let thermalWarm = thermalState == .serious || thermalState == .critical
+        let isFoliaStill = settings.foliaKineticLyricsEnabled
+            && FoliaStageMode.resolve(settings.foliaStageModeRaw) == .still
+        let hasLiveVisualizer = isPlaying && ((showNowPlaying && !isFoliaStill) || FoliaCastServer.shared.hasActiveProjection)
         AudioSpectrum.shared.setBackgroundBypass(!visible)
-        AudioSpectrum.shared.setPowerSaverBypass(SettingsManager.shared.lowPowerMode)
+        AudioSpectrum.shared.setPowerSaverBypass(settings.lowPowerMode)
+        AudioSpectrum.shared.setThermalBypass(thermalWarm)
+        AudioSpectrum.shared.setDemandBypass(!hasLiveVisualizer)
     }
 
     private func superviseSoundGap() {
@@ -1622,6 +1909,10 @@ final class PlayerService: ObservableObject {
                 finishSeek()
             }
         }
+        // Self-heal stale buffering state if the underlying engine is already actively playing.
+        if isBuffering && engine.state == .playing {
+            isBuffering = false
+        }
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         let activelyAdvancing = isPlaying && engine.state == .playing && !isBuffering
@@ -1640,7 +1931,7 @@ final class PlayerService: ObservableObject {
             duration = actualDuration
             if let track = currentTrack { NowPlayingManager.shared.updateMetadata(for: track, duration: duration) }
         }
-        if abs(seconds - progress) > 0.45 {
+        if abs(seconds - progress) > 0.25 {
             progress = seconds
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }

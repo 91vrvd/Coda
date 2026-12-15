@@ -881,4 +881,146 @@ struct AudioStudioSignalTests {
         #expect(SettingsManager.normalizedLyricsAutoFullscreenSeconds(30) == 30)
         #expect(SettingsManager.normalizedLyricsAutoFullscreenSeconds(999) == 300)
     }
+
+    @Test("Headphone remove/reconnect auto-resume policy handles window, manual pause, and route guards")
+    func headphoneAutoResumePolicy() {
+        let base = Date(timeIntervalSince1970: 1_750_000_000)
+
+        // Resumes cleanly within 15-minute window when headphones reconnect.
+        #expect(HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: true,
+            pausedByHeadphoneRemovalAt: base,
+            now: base.addingTimeInterval(120),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: true,
+            otherAudioPlaying: false
+        ))
+
+        // Manual pause (pausedByHeadphoneRemovalAt == nil) never triggers auto-resume.
+        #expect(!HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: true,
+            pausedByHeadphoneRemovalAt: nil,
+            now: base.addingTimeInterval(5),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: true,
+            otherAudioPlaying: false
+        ))
+
+        // Expired after 15 minutes does not surprise-resume later.
+        #expect(!HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: true,
+            pausedByHeadphoneRemovalAt: base,
+            now: base.addingTimeInterval(950),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: true,
+            otherAudioPlaying: false
+        ))
+
+        // Never resumes on built-in speaker or while another app is playing audio or when disabled.
+        #expect(!HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: true,
+            pausedByHeadphoneRemovalAt: base,
+            now: base.addingTimeInterval(10),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: false,
+            otherAudioPlaying: false
+        ))
+        #expect(!HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: true,
+            pausedByHeadphoneRemovalAt: base,
+            now: base.addingTimeInterval(10),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: true,
+            otherAudioPlaying: true
+        ))
+        #expect(!HeadphoneAutoResumePolicy.shouldAutoResume(
+            enabled: false,
+            pausedByHeadphoneRemovalAt: base,
+            now: base.addingTimeInterval(10),
+            hasCurrentTrack: true,
+            isPlaying: false,
+            isHeadphoneRoute: true,
+            otherAudioPlaying: false
+        ))
+    }
+
+    @Test("Folia thermal budget enforces pixel caps on iPad Air large displays and legacy devices")
+    func foliaThermalBudgetTabletAndLegacyGuards() {
+        // Large iPad Air 7 13" display (1366x1024 pt): pixel cap keeps DPR near 1.0 instead of 1.5+.
+        let ipadNominal = FoliaThermalBudget.limits(
+            thermalState: .nominal,
+            userLowPower: false,
+            isMobile: true,
+            viewportSize: CGSize(width: 1366, height: 1024),
+            physicalMemoryBytes: 8_000_000_000,
+            isLegacyOS: false
+        )
+        #expect(ipadNominal.maxDPR <= 1.05)
+        #expect(ipadNominal.targetFPS <= 36)
+
+        // Legacy 4 GB RAM iPhone / older iPad forces low-power shaders and low DPR/FPS automatically.
+        let legacyPhone = FoliaThermalBudget.limits(
+            thermalState: .nominal,
+            userLowPower: false,
+            isMobile: true,
+            viewportSize: CGSize(width: 390, height: 844),
+            physicalMemoryBytes: 4_000_000_000,
+            isLegacyOS: false
+        )
+        #expect(legacyPhone.forceLowPowerShader)
+        #expect(legacyPhone.maxDPR <= 1.15)
+        #expect(legacyPhone.targetFPS <= 24)
+
+        // Legacy iOS 16 device also activates low-power shader protection.
+        let legacyOS = FoliaThermalBudget.limits(
+            thermalState: .nominal,
+            userLowPower: false,
+            isMobile: true,
+            viewportSize: CGSize(width: 430, height: 932),
+            physicalMemoryBytes: 6_000_000_000,
+            isLegacyOS: true
+        )
+        #expect(legacyOS.forceLowPowerShader)
+    }
+
+    @Test("PlayerActionBarItem customization normalizes duplicates, empties, and unknown persisted keys")
+    func playerActionBarItemCustomization() {
+        #expect(PlayerActionBarItem.defaultItems == [.chorus, .folia, .driving, .comments, .queue, .lyrics])
+        #expect(PlayerActionBarItem.normalized([]) == PlayerActionBarItem.defaultItems)
+        #expect(PlayerActionBarItem.normalized([.audioStudio, .karaoke, .audioStudio, .abLoop]) == [.audioStudio, .karaoke, .abLoop])
+        #expect(PlayerActionBarItem.decoded(from: ["audioStudio", "nonexistent_key", "sleepTimer", "audioStudio"]) == [.audioStudio, .sleepTimer])
+        #expect(PlayerActionBarItem.decoded(from: ["invalid"]) == PlayerActionBarItem.defaultItems)
+
+        for item in PlayerActionBarItem.allCases {
+            #expect(!item.title.isEmpty)
+            #expect(!item.subtitle.isEmpty)
+            #expect(!item.systemImage.isEmpty)
+        }
+    }
+
+    @Test("AudioSpectrum demand and thermal bypasses cleanly gate FFT sampling")
+    @MainActor
+    func audioSpectrumDemandAndThermalBypass() {
+        let spectrum = AudioSpectrum.shared
+        spectrum.setBackgroundBypass(false)
+        spectrum.setPowerSaverBypass(false)
+        spectrum.setThermalBypass(false)
+        spectrum.setDemandBypass(false)
+        #expect(AudioSpectrum.isSamplingEnabled)
+
+        spectrum.setDemandBypass(true)
+        #expect(!AudioSpectrum.isSamplingEnabled)
+
+        spectrum.setDemandBypass(false)
+        spectrum.setThermalBypass(true)
+        #expect(!AudioSpectrum.isSamplingEnabled)
+
+        spectrum.setThermalBypass(false)
+        #expect(AudioSpectrum.isSamplingEnabled)
+    }
 }

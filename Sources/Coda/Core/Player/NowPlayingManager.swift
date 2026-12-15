@@ -195,13 +195,13 @@ final class NowPlayingManager {
             #if os(iOS)
             player.beginRemoteCommandBackgroundGuard(reason: "remote-play")
             #endif
-            if !player.isPlaying { player.togglePlayPause() }
+            if !player.isPlaying { player.resumePlaybackReliably(reason: "remote-play") }
             return .success
         }
         center.pauseCommand.addTarget { [weak player] _ in
             PlaybackDiagnostics.note("remote pause playing=\(player?.isPlaying == true)")
             guard let player, player.hasCurrentTrack else { return .noActionableNowPlayingItem }
-            if player.isPlaying { player.togglePlayPause() }
+            if player.isPlaying { player.pauseFromRemoteCommand() }
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak player] _ in
@@ -210,7 +210,11 @@ final class NowPlayingManager {
             #if os(iOS)
             player.beginRemoteCommandBackgroundGuard(reason: "remote-toggle")
             #endif
-            player.togglePlayPause()
+            if player.isPlaying {
+                player.pauseFromRemoteCommand()
+            } else {
+                player.resumePlaybackReliably(reason: "remote-toggle")
+            }
             return .success
         }
         center.nextTrackCommand.addTarget { [weak player] _ in

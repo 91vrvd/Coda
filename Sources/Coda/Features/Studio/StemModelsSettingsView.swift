@@ -66,7 +66,12 @@ struct StudioSettingsPresenter: ViewModifier {
                 case .customSleepTimer:
                     CustomSleepTimerSheet(player: player)
                 case .runLog:
-                    RunLogView()
+                    NavigationStack {
+                        RunLogView(showsDoneButton: true)
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 580, minHeight: 540)
+                    #endif
                 case .quickHub:
                     StudioQuickHubSheet()
                         .environmentObject(player)
@@ -417,6 +422,16 @@ struct PlaybackConvenienceSettingsSection: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("连接蓝牙时自动开启车载驾驶模式")
                     Text("将专业音效开关、专业音乐调节与大按键居中显示，方便开车盲操；也可随时在播放页一键开关")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("摘下耳机暂停 · 戴上自动续播")
+                    Text("摘下或断开 AirPods / 蓝牙 / 有线耳机自动暂停后，15 分钟内重新戴上或回连自动继续播放（支持手机、iPad 与电脑）")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

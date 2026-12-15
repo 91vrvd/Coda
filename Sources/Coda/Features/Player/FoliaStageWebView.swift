@@ -446,36 +446,13 @@ enum FoliaImageBridge {
 // MARK: - Thermal & GPU Power Budget for Folia WebGL Stage
 
 /// Adaptive DPR and frame-rate budget for the embedded Folia WebGL / PixiJS / Three.js stage.
-/// On iOS (especially 3x Retina 120 Hz displays), capping fragment DPR to 1.5 and pacing frames
-/// at 45 fps nominal cuts GPU pixel-shader load by >85% while keeping lyric typography razor-sharp,
-/// and steps down smoothly if the device warms up.
+/// Caps total rendered GPU pixels per device class (modern iPhone, large-screen iPad, and older / low-RAM
+/// devices) so fragment shaders stay cool and responsive without saturating the GPU or killing WebContent.
 enum FoliaThermalBudget {
     struct Limits: Equatable, Sendable {
         let maxDPR: Double
         let targetFPS: Int
         let forceLowPowerShader: Bool
-    }
-
-    static func limits(
-        thermalState: ProcessInfo.ThermalState,
-        userLowPower: Bool,
-        isMobile: Bool
-    ) -> Limits {
-        if userLowPower {
-            return Limits(maxDPR: isMobile ? 1.15 : 1.5, targetFPS: 24, forceLowPowerShader: true)
-        }
-        switch thermalState {
-        case .nominal:
-            return Limits(maxDPR: isMobile ? 1.5 : 2.0, targetFPS: isMobile ? 45 : 60, forceLowPowerShader: false)
-        case .fair:
-            return Limits(maxDPR: isMobile ? 1.35 : 1.75, targetFPS: isMobile ? 36 : 48, forceLowPowerShader: false)
-        case .serious:
-            return Limits(maxDPR: isMobile ? 1.15 : 1.5, targetFPS: 28, forceLowPowerShader: true)
-        case .critical:
-            return Limits(maxDPR: 1.0, targetFPS: 20, forceLowPowerShader: true)
-        @unknown default:
-            return Limits(maxDPR: isMobile ? 1.35 : 1.75, targetFPS: isMobile ? 36 : 48, forceLowPowerShader: false)
-        }
     }
 
     static var isCurrentPlatformMobile: Bool {
@@ -486,11 +463,129 @@ enum FoliaThermalBudget {
         #endif
     }
 
+    static var isCurrentOSLegacy: Bool {
+        #if os(iOS)
+        if #available(iOS 17.0, *) { return false }
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    static func currentViewportSize() -> CGSize {
+        #if os(iOS)
+        return UIScreen.main.bounds.size
+        #else
+        return NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
+        #endif
+    }
+
+    static func isLegacyHardware(
+        isMobile: Bool,
+        physicalMemoryBytes: UInt64,
+        isLegacyOS: Bool
+    ) -> Bool {
+        if isLegacyOS { return true }
+        // iPhone 11 / 12 / 13 / SE / older iPads (<= 4 GB RAM) run hotter & hit WebContent OOM faster.
+        return isMobile && physicalMemoryBytes > 0 && physicalMemoryBytes < 5_000_000_000
+    }
+
+    static func limits(
+        thermalState: ProcessInfo.ThermalState,
+        userLowPower: Bool,
+        isMobile: Bool
+    ) -> Limits {
+        limits(
+            thermalState: thermalState,
+            userLowPower: userLowPower,
+            isMobile: isMobile,
+            viewportSize: isMobile ? CGSize(width: 393, height: 852) : CGSize(width: 1440, height: 900),
+            physicalMemoryBytes: 8_000_000_000,
+            isLegacyOS: false
+        )
+    }
+
+    static func limits(
+        thermalState: ProcessInfo.ThermalState,
+        userLowPower: Bool,
+        isMobile: Bool,
+        viewportSize: CGSize,
+        physicalMemoryBytes: UInt64,
+        isLegacyOS: Bool
+    ) -> Limits {
+        let legacy = isLegacyHardware(
+            isMobile: isMobile,
+            physicalMemoryBytes: physicalMemoryBytes,
+            isLegacyOS: isLegacyOS
+        )
+        let width = max(320, Double(viewportSize.width))
+        let height = max(320, Double(viewportSize.height))
+        let area = width * height
+        let isLargeTablet = isMobile && max(width, height) >= 950
+
+        func clampedDPR(cap: Double, pixelBudget: Double) -> Double {
+            let budgetDPR = sqrt(max(1, pixelBudget) / area)
+            return max(1.0, min(cap, (budgetDPR * 100).rounded() / 100))
+        }
+
+        if userLowPower || legacy {
+            let budget: Double = isMobile ? 650_000 : 1_800_000
+            let cap: Double = isMobile ? 1.15 : 1.5
+            let fps = thermalState == .critical ? 20 : 24
+            return Limits(
+                maxDPR: clampedDPR(cap: cap, pixelBudget: budget),
+                targetFPS: fps,
+                forceLowPowerShader: true
+            )
+        }
+
+        if isLargeTablet {
+            // iPad screens (e.g. iPad Air 7 11"/13") have 3x–4x the point area of an iPhone;
+            // cap total WebGL fragment pixels to <= 1.1M so stage transitions stay instant & cool.
+            switch thermalState {
+            case .nominal:
+                return Limits(maxDPR: clampedDPR(cap: 1.25, pixelBudget: 1_100_000), targetFPS: 36, forceLowPowerShader: false)
+            case .fair:
+                return Limits(maxDPR: clampedDPR(cap: 1.10, pixelBudget: 900_000), targetFPS: 30, forceLowPowerShader: true)
+            case .serious:
+                return Limits(maxDPR: 1.0, targetFPS: 24, forceLowPowerShader: true)
+            case .critical:
+                return Limits(maxDPR: 1.0, targetFPS: 20, forceLowPowerShader: true)
+            @unknown default:
+                return Limits(maxDPR: clampedDPR(cap: 1.10, pixelBudget: 900_000), targetFPS: 30, forceLowPowerShader: true)
+            }
+        }
+
+        switch thermalState {
+        case .nominal:
+            let cap: Double = isMobile ? 1.35 : 2.0
+            let budget: Double = isMobile ? 1_000_000 : 3_200_000
+            return Limits(maxDPR: clampedDPR(cap: cap, pixelBudget: budget), targetFPS: isMobile ? 40 : 60, forceLowPowerShader: false)
+        case .fair:
+            let cap: Double = isMobile ? 1.20 : 1.75
+            let budget: Double = isMobile ? 850_000 : 2_400_000
+            return Limits(maxDPR: clampedDPR(cap: cap, pixelBudget: budget), targetFPS: isMobile ? 30 : 48, forceLowPowerShader: isMobile)
+        case .serious:
+            let cap: Double = isMobile ? 1.05 : 1.5
+            let budget: Double = isMobile ? 700_000 : 1_800_000
+            return Limits(maxDPR: clampedDPR(cap: cap, pixelBudget: budget), targetFPS: 24, forceLowPowerShader: true)
+        case .critical:
+            return Limits(maxDPR: 1.0, targetFPS: 20, forceLowPowerShader: true)
+        @unknown default:
+            let cap: Double = isMobile ? 1.20 : 1.75
+            let budget: Double = isMobile ? 850_000 : 2_400_000
+            return Limits(maxDPR: clampedDPR(cap: cap, pixelBudget: budget), targetFPS: isMobile ? 30 : 48, forceLowPowerShader: isMobile)
+        }
+    }
+
     static func currentLimits(userLowPower: Bool) -> Limits {
         limits(
             thermalState: ProcessInfo.processInfo.thermalState,
             userLowPower: userLowPower,
-            isMobile: isCurrentPlatformMobile
+            isMobile: isCurrentPlatformMobile,
+            viewportSize: currentViewportSize(),
+            physicalMemoryBytes: ProcessInfo.processInfo.physicalMemory,
+            isLegacyOS: isCurrentOSLegacy
         )
     }
 
@@ -565,6 +660,8 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
     private var lastPushedPlaying: Bool = false
     private var lastPushedOffset: TimeInterval = 0
     private var lastPushedTime: TimeInterval = -1
+    private var recentCrashDates: [Date] = []
+    private var crashFallbackLowPower = false
 
     private struct ContentSignature: Equatable {
         let trackID: Int?
@@ -662,7 +759,34 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
 
     private func recoverWebContentProcess() {
         guard let webView else { return }
-        RunLog.warning(.playback, "Folia 舞台 WebContent 进程已恢复重载")
+        let now = Date()
+        recentCrashDates.append(now)
+        recentCrashDates.removeAll { now.timeIntervalSince($0) > 30 }
+
+        if recentCrashDates.count >= 4 {
+            RunLog.warning(.playback, "Folia 舞台 WebContent 连续崩溃 \(recentCrashDates.count) 次，已自动切回经典歌词防卡死")
+            setClockRunning(false)
+            isReady = false
+            Task { @MainActor in
+                SettingsManager.shared.foliaKineticLyricsEnabled = false
+                ToastCenter.shared.show("当前设备显存不足，已自动切回经典歌词以防卡死")
+            }
+            return
+        }
+
+        if recentCrashDates.count >= 2 {
+            crashFallbackLowPower = true
+            RunLog.warning(.playback, "Folia 舞台 WebContent 显存紧张，自动切换轻量静止模式恢复")
+            Task { @MainActor in
+                if SettingsManager.shared.foliaStageModeRaw != FoliaStageMode.still.rawValue {
+                    SettingsManager.shared.foliaStageModeRaw = FoliaStageMode.still.rawValue
+                }
+                ToastCenter.shared.show("检测到设备显存吃紧，已自动切至轻量舞台防卡顿")
+            }
+        } else {
+            RunLog.warning(.playback, "Folia 舞台 WebContent 进程已恢复重载")
+        }
+
         isReady = false
         lastAppliedLimits = nil
         setClockRunning(false)
@@ -699,12 +823,13 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         isPlaying: Bool,
         isVisible: Bool
     ) {
+        let wasVisible = self.isVisible
         self.isVisible = isVisible
         self.isStaticMode = staticMode
         self.userLowPower = lowPower
 
-        let thermalLimits = FoliaThermalBudget.currentLimits(userLowPower: lowPower)
-        let effectiveLowPower = lowPower || thermalLimits.forceLowPowerShader
+        let thermalLimits = FoliaThermalBudget.currentLimits(userLowPower: lowPower || crashFallbackLowPower)
+        let effectiveLowPower = lowPower || crashFallbackLowPower || thermalLimits.forceLowPowerShader
         applyThermalBudget()
 
         // Update same-origin cover texture only when track/artwork identity changes.
@@ -716,7 +841,8 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         }
         if coverKey != lastCoverKey {
             lastCoverKey = coverKey
-            let jpeg = coverKey.isEmpty ? nil : FoliaImageBridge.encodedCoverJPEG(from: artworkImage)
+            let maxDim: CGFloat = effectiveLowPower ? 384 : 512
+            let jpeg = coverKey.isEmpty ? nil : FoliaImageBridge.encodedCoverJPEG(from: artworkImage, maxDimension: maxDim)
             schemeHandler.updateCover(key: coverKey, jpegData: jpeg)
         }
 
@@ -831,13 +957,14 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
             }
         }
 
+        let effectivePlaying = isPlaying && isVisible && !staticMode
         let offsetChanged = abs(player.lyricsTimeOffset - lastPushedOffset) > 0.001
-        let jumpedWhilePaused = !isPlaying && abs(liveTime - lastPushedTime) > 0.05
-        if isReady && (isPlaying != lastPushedPlaying || offsetChanged || jumpedWhilePaused) {
+        let jumpedWhilePaused = !effectivePlaying && abs(liveTime - lastPushedTime) > 0.05
+        if isReady && (effectivePlaying != lastPushedPlaying || wasVisible != isVisible || offsetChanged || jumpedWhilePaused) {
             pushClockSample()
         }
 
-        let shouldTick = isReady && isPlaying && isVisible && !staticMode
+        let shouldTick = isReady && effectivePlaying
         setClockRunning(shouldTick)
     }
 
@@ -959,11 +1086,20 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         pendingStateJSON = nil
         if let webView {
             webView.navigationDelegate = nil
+            // Explicitly halt stage clock and lose WebGL contexts so GPU/VRAM drops to zero immediately.
+            webView.evaluateJavaScript(
+                """
+                try{window.CodaFoliaBridge&&window.CodaFoliaBridge.syncClock({time:0,playing:false,rate:1,duration:0,bands:[0,0,0,0,0,0]});}catch(_){}
+                try{document.querySelectorAll('canvas').forEach(function(c){var g=c.getContext('webgl2')||c.getContext('webgl');if(g){var e=g.getExtension('WEBGL_lose_context');if(e)e.loseContext();}});}catch(_){}
+                """,
+                completionHandler: nil
+            )
             webView.stopLoading()
             webView.configuration.userContentController.removeScriptMessageHandler(forName: "codaStage")
-            // Release WebGL / PixiJS / Three.js GPU contexts immediately when Folia is turned off.
+            webView.configuration.userContentController.removeAllUserScripts()
             webView.loadHTMLString("", baseURL: nil)
         }
+        schemeHandler.updateCover(key: "", jpegData: nil)
         webView = nil
     }
 

@@ -5,6 +5,7 @@ import SwiftUI
 enum SettingsPage: Hashable {
     /// Theme and device behavior on iOS; theme and desktop lyrics on Mac.
     case general
+    case playerActionBar
     case mergedAndChorus
     case audioStudio
     case playbackConvenience
@@ -81,6 +82,9 @@ struct SettingsView: View {
                 #else
                 SettingsPageLink(page: .general, title: "通用与交互", systemImage: "gearshape")
                 #endif
+                SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义", systemImage: "square.grid.2x2") {
+                    Text("已选 \(settings.playerActionBarItems.count) 项")
+                }
                 SettingsPageLink(page: .mergedAndChorus, title: "全平台歌单与高潮速听", systemImage: "flame.circle.fill") {
                     Text(
                         settings.chorusPreviewModeEnabled
@@ -145,6 +149,7 @@ struct SettingsPageView: View {
     var body: some View {
         switch page {
         case .general: GeneralSettingsPage()
+        case .playerActionBar: PlayerActionBarSettingsPage()
         case .mergedAndChorus: MergedCollectionAndChorusSettingsPage()
         case .audioStudio: AudioStudioSettingsPage()
         case .playbackConvenience: PlaybackConvenienceSettingsPage()

@@ -126,6 +126,7 @@ struct StudioQuickHubSheet: View {
         case sleepTimer
         case runLog
         case cast
+        case actionBar
 
         var id: String { rawValue }
     }
@@ -191,6 +192,18 @@ struct StudioQuickHubSheet: View {
                             ForEach(SettingsManager.foliaImmersiveAutoHideOptions, id: \.self) { sec in
                                 Text(sec == 15 ? "\(sec) 秒（默认）" : "\(sec) 秒").tag(sec)
                             }
+                        }
+                    }
+
+                    Button {
+                        activeModal = .actionBar
+                    } label: {
+                        HStack {
+                            Label("播放页功能栏自定义", systemImage: "square.grid.2x2")
+                            Spacer()
+                            Text("已选 \(settings.playerActionBarItems.count) 项")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     }
 
@@ -405,9 +418,21 @@ struct StudioQuickHubSheet: View {
             case .sleepTimer:
                 CustomSleepTimerSheet(player: player)
             case .runLog:
-                RunLogView()
+                NavigationStack {
+                    RunLogView(showsDoneButton: true)
+                }
+                #if os(macOS)
+                .frame(minWidth: 580, minHeight: 540)
+                #endif
             case .cast:
                 FoliaCastSheet()
+            case .actionBar:
+                NavigationStack {
+                    PlayerActionBarSettingsPage(showsDoneButton: true)
+                }
+                #if os(macOS)
+                .frame(minWidth: 560, minHeight: 560)
+                #endif
             }
         }
     }

@@ -87,17 +87,33 @@ final class AudioSpectrum {
 
     private var isBackgroundBypassed = false
     private var isPowerSaverBypassed = false
+    private var isDemandBypassed = false
+    private var isThermalBypassed = false
+
+    private func recomputeSamplingEnabled() {
+        let enabled = !isBackgroundBypassed && !isPowerSaverBypassed && !isDemandBypassed && !isThermalBypassed
+        Self.isSamplingEnabled = enabled
+        if !enabled { store.reset() }
+    }
 
     func setBackgroundBypass(_ bypass: Bool) {
         isBackgroundBypassed = bypass
-        Self.isSamplingEnabled = !isBackgroundBypassed && !isPowerSaverBypassed
-        if bypass { store.reset() }
+        recomputeSamplingEnabled()
     }
 
     func setPowerSaverBypass(_ bypass: Bool) {
         isPowerSaverBypassed = bypass
-        Self.isSamplingEnabled = !isBackgroundBypassed && !isPowerSaverBypassed
-        if bypass { store.reset() }
+        recomputeSamplingEnabled()
+    }
+
+    func setDemandBypass(_ bypass: Bool) {
+        isDemandBypassed = bypass
+        recomputeSamplingEnabled()
+    }
+
+    func setThermalBypass(_ bypass: Bool) {
+        isThermalBypassed = bypass
+        recomputeSamplingEnabled()
     }
 
     /// An isolated analyzer for a deck whose audio is not yet the displayed track

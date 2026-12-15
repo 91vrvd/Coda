@@ -155,6 +155,9 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         if let sampleSink {
             player.frameFiltering.add(entry: "coda.spectrum") { buffer, _ in sampleSink(buffer) }
         }
+        if startAt > 0 {
+            startSeekWatchdog(for: player)
+        }
         return await withCheckedContinuation { continuation in
             loadContinuation = continuation
             player.play(url: source)
@@ -286,9 +289,20 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     func audioPlayerDidStartPlaying(player: AudioPlayer, with entryId: AudioEntryId) {
         guard player === self.player else { return }
         currentEntryID = entryId
-        guard let target = initialSeek else { return }
+        guard let target = initialSeek else {
+            // If playback started cleanly without a pending initial seek, make sure
+            // `isSeeking` can never remain stuck true and freeze the progress bar.
+            if isSeeking {
+                completePendingSeek(on: player)
+            }
+            return
+        }
         initialSeek = nil
         player.seek(to: target)
+        // Always guard initialSeek with the watchdog: if AudioPlayer stays in `.playing`
+        // without emitting a second `.playing` transition, completePendingSeek still runs
+        // so `currentPlaybackTime` and the UI scrubber never freeze until tapped.
+        startSeekWatchdog(for: player)
     }
 
     func audioPlayerStateChanged(player: AudioPlayer,

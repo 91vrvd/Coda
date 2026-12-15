@@ -833,13 +833,19 @@ final class SpectrumBarsView: PlatformView {
         let live: Bool
         switch spectrum.tapState {
         case .tapped:
-            // Samples may still be a few hundred milliseconds out while the
-            // source buffers. Hold still through that rather than animating,
-            // which reads as a glitch right as a song starts.
-            live = spectrum.isLive
-            guard live else {
-                apply(scaleForAll: Self.minHeight / Self.maxHeight)
-                return
+            if !AudioSpectrum.isSamplingEnabled {
+                // FFT intentionally bypassed while browsing to save battery/heat:
+                // keep the tiny track-row indicator smoothly animated via lightweight sine wave.
+                live = false
+            } else {
+                // Samples may still be a few hundred milliseconds out while the
+                // source buffers. Hold still through that rather than animating,
+                // which reads as a glitch right as a song starts.
+                live = spectrum.isLive
+                guard live else {
+                    apply(scaleForAll: Self.minHeight / Self.maxHeight)
+                    return
+                }
             }
         case .untappable:
             live = false

@@ -267,12 +267,23 @@ struct FoliaSeamlessStageView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private enum ActiveSheet: Identifiable {
+        case stagePicker(focusBackground: Bool)
+        case cast
+        case share(LyricExcerpt)
+
+        var id: String {
+            switch self {
+            case .stagePicker(let bg): return bg ? "stagePicker-bg" : "stagePicker-stage"
+            case .cast: return "cast"
+            case .share(let excerpt): return "share-\(excerpt.id)"
+            }
+        }
+    }
+
     @State private var hudVisible = true
     @State private var hudGeneration = 0
-    @State private var shareExcerpt: LyricExcerpt?
-    @State private var showStagePicker = false
-    @State private var showCastSheet = false
-    @State private var dragProgress: Double?
+    @State private var activeSheet: ActiveSheet?
     @State private var isDraggingProgress = false
     #if os(macOS)
     @State private var lastHoverLocation: CGPoint?
@@ -292,8 +303,7 @@ struct FoliaSeamlessStageView: View {
     }
 
     private var isStageVisible: Bool {
-        let coveredByModal = showStagePicker || showCastSheet || shareExcerpt != nil
-        guard !coveredByModal else { return false }
+        guard activeSheet == nil else { return false }
         #if os(iOS)
         return player.showNowPlaying && scenePhase == .active
         #else
@@ -420,26 +430,32 @@ struct FoliaSeamlessStageView: View {
                 hudVisible = false
             }
         }
-        .sheet(item: $shareExcerpt) { excerpt in
-            LyricShareStudio(excerpt: excerpt)
-        }
-        .sheet(isPresented: $showCastSheet) {
-            FoliaCastSheet()
+        // Single unified `.sheet(item:)` prevents UIKit / iPadOS multi-sheet presentation
+        // deadlocks and guarantees WebGL pauses cleanly while any modal is presented.
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .share(let excerpt):
+                LyricShareStudio(excerpt: excerpt)
+            case .cast:
+                FoliaCastSheet()
+                    #if os(iOS)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    #endif
+            case .stagePicker(let focusBackground):
                 #if os(iOS)
+                FoliaStagePickerSheet(
+                    selectedModeRaw: $settings.foliaStageModeRaw,
+                    selectedBackgroundRaw: $settings.foliaBackgroundModeRaw,
+                    focusBackground: focusBackground
+                )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                #else
+                EmptyView()
                 #endif
+            }
         }
-        #if os(iOS)
-        .sheet(isPresented: $showStagePicker) {
-            FoliaStagePickerSheet(
-                selectedModeRaw: $settings.foliaStageModeRaw,
-                selectedBackgroundRaw: $settings.foliaBackgroundModeRaw
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
-        #endif
         .onDisappear {
             stageController.isImmersive = false
         }
@@ -470,7 +486,7 @@ struct FoliaSeamlessStageView: View {
             // 19-Mode Stage & 6-Mode Background Pickers
             #if os(iOS)
             Button {
-                showStagePicker = true
+                activeSheet = .stagePicker(focusBackground: false)
                 bumpImmersiveHUD()
             } label: {
                 HStack(spacing: 5) {
@@ -493,7 +509,7 @@ struct FoliaSeamlessStageView: View {
             .accessibilityLabel("切换 Folia 动态歌词舞台与背景")
 
             Button {
-                showStagePicker = true
+                activeSheet = .stagePicker(focusBackground: true)
                 bumpImmersiveHUD()
             } label: {
                 HStack(spacing: 4) {
@@ -579,7 +595,7 @@ struct FoliaSeamlessStageView: View {
 
             // Cast / Project Folia Stage to Nearby TV or LAN Display
             Button {
-                showCastSheet = true
+                activeSheet = .cast
                 bumpImmersiveHUD()
             } label: {
                 let activeCast = castServer.hasActiveProjection
@@ -701,57 +717,17 @@ struct FoliaSeamlessStageView: View {
     private func bottomSlimPlaybackBar(isCompact: Bool) -> some View {
         let track = player.currentTrack
         let liked = track.map { account.isLiked($0.id) } ?? false
-        let displayProgress = dragProgress ?? player.progress
-        let safeDuration = max(1, player.duration)
-        let fraction = min(1, max(0, displayProgress / safeDuration))
 
         return VStack(spacing: 6) {
-            // Ultra-thin interactive progress bar with glowing Chorus climax marker
-            GeometryReader { barGeo in
-                let w = max(1, barGeo.size.width)
-                let chorusRange = chorusLocator.segment(for: track?.id)?.fractionRange(duration: safeDuration)
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(.white.opacity(0.20))
-                        .frame(height: isDraggingProgress ? 5 : 3)
-                    if let chorusRange {
-                        let startX = w * chorusRange.lowerBound
-                        let spanW = max(5, w * (chorusRange.upperBound - chorusRange.lowerBound))
-                        Capsule()
-                            .fill(Theme.accent.opacity(0.75))
-                            .frame(width: spanW, height: isDraggingProgress ? 5 : 3)
-                            .offset(x: startX)
-                        Circle()
-                            .fill(.white)
-                            .frame(width: 6, height: 6)
-                            .overlay(Circle().stroke(Theme.accent, lineWidth: 1.3))
-                            .offset(x: max(0, startX - 3))
-                    }
-                    Capsule()
-                        .fill(.white.opacity(0.92))
-                        .frame(width: w * fraction, height: isDraggingProgress ? 5 : 3)
-                }
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            isDraggingProgress = true
-                            let pct = min(1, max(0, value.location.x / w))
-                            dragProgress = pct * safeDuration
-                            bumpImmersiveHUD()
-                        }
-                        .onEnded { value in
-                            let pct = min(1, max(0, value.location.x / w))
-                            let target = pct * safeDuration
-                            dragProgress = nil
-                            isDraggingProgress = false
-                            player.seek(to: target)
-                            bumpImmersiveHUD()
-                        }
-                )
-            }
-            .frame(height: 12)
+            // Isolated live-clock scrubber so progress updates smoothly at 4 Hz without
+            // re-rendering the entire Folia WKWebView subtree.
+            FoliaSlimProgressBar(
+                clock: player.clock,
+                trackID: track?.id,
+                isVisible: isStageVisible,
+                isDragging: $isDraggingProgress,
+                onInteract: { bumpImmersiveHUD() }
+            )
             .padding(.horizontal, 14)
 
             HStack(spacing: isCompact ? 10 : 14) {
@@ -792,10 +768,7 @@ struct FoliaSeamlessStageView: View {
                             .foregroundStyle(.white.opacity(0.72))
                             .lineLimit(1)
                         if !isCompact {
-                            Text("· \(formatClock(displayProgress)) / \(formatClock(player.duration))")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.white.opacity(0.55))
-                                .lineLimit(1)
+                            FoliaSlimClockText(clock: player.clock, isVisible: isStageVisible)
                         }
                     }
                 }
@@ -803,7 +776,7 @@ struct FoliaSeamlessStageView: View {
 
                 // Quick Chorus jump + Chorus Preview countdown button (🔥)
                 if track != nil, player.duration > 10 {
-                    let inChorus = chorusLocator.segment(for: track?.id)?.contains(displayProgress) ?? false
+                    let inChorus = chorusLocator.segment(for: track?.id)?.contains(player.livePlaybackTime) ?? false
                     let previewActive = chorusLocator.isPreviewCountdownActive
                     let previewOn = settings.chorusPreviewModeEnabled
                     let foliaFlameLabel = HStack(spacing: 3) {
@@ -1004,14 +977,125 @@ struct FoliaSeamlessStageView: View {
         let fallbackIdx = player.lyricsCursor.activeIndex ?? 0
         let rawIdx = preferredIndex >= 0 ? preferredIndex : fallbackIdx
         let safeAnchor = min(max(0, rawIdx), lyrics.lines.count - 1)
-        shareExcerpt = LyricExcerpt(
+        activeSheet = .share(LyricExcerpt(
             track: track,
             lines: lyrics.lines.map(\.text),
             anchor: safeAnchor
-        )
+        ))
+    }
+}
+
+// MARK: - Isolated Live-Clock Scrubber & Time Readout (Zero WKWebView Re-Renders)
+
+private struct FoliaSlimProgressBar: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject var clock: PlaybackClock
+    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
+    let trackID: Int?
+    let isVisible: Bool
+    @Binding var isDragging: Bool
+    let onInteract: () -> Void
+
+    @State private var dragProgress: Double?
+    @State private var tick: UInt = 0
+
+    private var shouldTick: Bool {
+        player.isPlaying && !isDragging && isVisible
     }
 
-    private func formatClock(_ seconds: TimeInterval) -> String {
+    var body: some View {
+        let _ = tick
+        let safeDuration = max(1, player.duration)
+        let livePos = player.livePlaybackTime
+        let currentPos = livePos.isFinite ? max(0, livePos) : max(0, clock.progress)
+        let displayProgress = dragProgress ?? currentPos
+        let fraction = min(1, max(0, displayProgress / safeDuration))
+
+        GeometryReader { barGeo in
+            let w = max(1, barGeo.size.width)
+            let chorusRange = chorusLocator.segment(for: trackID)?.fractionRange(duration: safeDuration)
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(.white.opacity(0.20))
+                    .frame(height: isDragging ? 5 : 3)
+                if let chorusRange {
+                    let startX = w * chorusRange.lowerBound
+                    let spanW = max(5, w * (chorusRange.upperBound - chorusRange.lowerBound))
+                    Capsule()
+                        .fill(Theme.accent.opacity(0.75))
+                        .frame(width: spanW, height: isDragging ? 5 : 3)
+                        .offset(x: startX)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 6, height: 6)
+                        .overlay(Circle().stroke(Theme.accent, lineWidth: 1.3))
+                        .offset(x: max(0, startX - 3))
+                }
+                Capsule()
+                    .fill(.white.opacity(0.92))
+                    .frame(width: w * fraction, height: isDragging ? 5 : 3)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isDragging = true
+                        let pct = min(1, max(0, value.location.x / w))
+                        dragProgress = pct * safeDuration
+                        onInteract()
+                    }
+                    .onEnded { value in
+                        let pct = min(1, max(0, value.location.x / w))
+                        let target = pct * safeDuration
+                        dragProgress = nil
+                        isDragging = false
+                        player.seek(to: target)
+                        onInteract()
+                    }
+            )
+        }
+        .frame(height: 12)
+        .task(id: shouldTick) {
+            guard shouldTick else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                tick &+= 1
+            }
+        }
+    }
+}
+
+private struct FoliaSlimClockText: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject var clock: PlaybackClock
+    let isVisible: Bool
+    @State private var tick: UInt = 0
+
+    private var shouldTick: Bool {
+        player.isPlaying && isVisible
+    }
+
+    var body: some View {
+        let _ = tick
+        let livePos = player.livePlaybackTime
+        let pos = livePos.isFinite ? max(0, livePos) : max(0, clock.progress)
+        Text("· \(Self.formatClock(pos)) / \(Self.formatClock(player.duration))")
+            .font(.caption2.monospacedDigit())
+            .foregroundStyle(.white.opacity(0.55))
+            .lineLimit(1)
+            .task(id: shouldTick) {
+                guard shouldTick else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                    tick &+= 1
+                }
+            }
+    }
+
+    private static func formatClock(_ seconds: TimeInterval) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let total = Int(seconds.rounded(.down))
         return String(format: "%d:%02d", total / 60, total % 60)
@@ -1026,10 +1110,13 @@ struct FoliaSeamlessStageView: View {
 private struct FoliaStagePickerSheet: View {
     @Binding var selectedModeRaw: String
     @Binding var selectedBackgroundRaw: String
+    var focusBackground: Bool = false
     @Environment(\.dismiss) private var dismiss
 
     private var activeMode: FoliaStageMode { FoliaStageMode.resolve(selectedModeRaw) }
     private var activeBg: FoliaBackgroundMode { FoliaBackgroundMode.resolve(selectedBackgroundRaw) }
+
+    private static let legacyFriendlyModes: Set<FoliaStageMode> = [.still, .sonnet, .classic, .monet]
 
     var body: some View {
         NavigationStack {
@@ -1041,6 +1128,9 @@ private struct FoliaStagePickerSheet: View {
                                 let selected = bg == activeBg
                                 Button {
                                     selectedBackgroundRaw = bg.rawValue
+                                    if focusBackground {
+                                        dismiss()
+                                    }
                                 } label: {
                                     HStack(spacing: 5) {
                                         Image(systemName: bg.icon)
@@ -1064,9 +1154,10 @@ private struct FoliaStagePickerSheet: View {
                     .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                 }
 
-                Section("原版 Folia 动态歌词舞台（19 套特效）") {
+                Section {
                     ForEach(FoliaStageMode.allCases) { mode in
                         let selected = mode == activeMode
+                        let isLightweight = Self.legacyFriendlyModes.contains(mode)
                         Button {
                             selectedModeRaw = mode.rawValue
                             dismiss()
@@ -1082,9 +1173,19 @@ private struct FoliaStagePickerSheet: View {
                                     )
 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(mode.badgeNumber) · \(mode.displayName)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
+                                    HStack(spacing: 6) {
+                                        Text("\(mode.badgeNumber) · \(mode.displayName)")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                        if isLightweight {
+                                            Text("省电流畅")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(.green)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1.5)
+                                                .background(Color.green.opacity(0.14), in: Capsule())
+                                        }
+                                    }
                                     Text(mode.subtitle)
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
@@ -1102,9 +1203,15 @@ private struct FoliaStagePickerSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
+                } header: {
+                    Text("原版 Folia 动态歌词舞台（19 套特效）")
+                } footer: {
+                    Text("提示：iPad 大屏与老机型已自动启用显存像素预算保护，开启「省电流畅」标签舞台可进一步降温降耗。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Folia 舞台与背景")
+            .navigationTitle(focusBackground ? "Folia 舞台背景" : "Folia 舞台与背景")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
