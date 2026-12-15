@@ -34,8 +34,8 @@ struct AudioSourceClient {
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 10
-        configuration.timeoutIntervalForResource = 10
+        configuration.timeoutIntervalForRequest = 7
+        configuration.timeoutIntervalForResource = 9
         self.session = URLSession(configuration: configuration)
     }
 
@@ -56,7 +56,7 @@ struct AudioSourceClient {
         userAgent: String = "Mozilla/5.0"
     ) async throws -> Data {
         var request = URLRequest(url: url)
-        request.timeoutInterval = 10
+        request.timeoutInterval = 7
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         return try await execute(request, source: source, operation: operation)
     }

@@ -68,6 +68,7 @@ struct AppleMusicLyricsColumn: View {
     @State private var movement: LyricScrollMovement?
     #endif
     @State private var seekFeedback: LyricSeekFeedback?
+    @State private var shareExcerpt: LyricExcerpt?
 
     private let anchor = UnitPoint(x: 0.5, y: 0.36)
 
@@ -128,15 +129,19 @@ struct AppleMusicLyricsColumn: View {
                                 isBrowsing: isUserScrolling,
                                 isSeekTarget: seekFeedback?.index == index,
                                 fontSize: fontSize,
-                                viewportHeight: viewport.size.height
-                            ) {
-                                seekFeedback = LyricSeekFeedback(
-                                    index: index, revision: cursor.seekRevision &+ 1
-                                )
-                                player.seek(to: line.time - player.lyricsTimeOffset)
-                                isUserScrolling = false
-                                follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
-                            }
+                                viewportHeight: viewport.size.height,
+                                seek: {
+                                    seekFeedback = LyricSeekFeedback(
+                                        index: index, revision: cursor.seekRevision &+ 1
+                                    )
+                                    player.seek(to: line.time - player.lyricsTimeOffset)
+                                    isUserScrolling = false
+                                    follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
+                                },
+                                onLongPressShare: {
+                                    openShare(at: index)
+                                }
+                            )
                             // Rows only re-render when their own visual inputs
                             // change; a line change touches a handful of rows.
                             .equatable()
@@ -340,8 +345,16 @@ struct AppleMusicLyricsColumn: View {
                 .lyricsScrollTracking(isUserScrolling: $isUserScrolling) {
                     follow(cursor.activeIndex, proxy: proxy, height: viewport.size.height, animated: true, isBrowsingReturn: true)
                 }
+                .sheet(item: $shareExcerpt) { excerpt in
+                    LyricShareStudio(excerpt: excerpt)
+                }
             }
         }
+    }
+
+    private func openShare(at index: Int) {
+        guard let track = player.currentTrack, !lyrics.lines.isEmpty else { return }
+        shareExcerpt = LyricExcerpt(track: track, lines: lyrics.lines.map(\.text), anchor: index)
     }
 
     private func lyricsViewportMask(height: CGFloat) -> some View {
@@ -811,11 +824,14 @@ private struct AppleMusicLyricRow: View, Equatable {
     let fontSize: CGFloat
     let viewportHeight: CGFloat
     let seek: () -> Void
+    var onLongPressShare: () -> Void = {}
 
     @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var blurGate = LyricBlurGate.shared
+    @State private var suppressNextSeekUntil: Date = .distantPast
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.line == rhs.line && lhs.isActive == rhs.isActive
@@ -851,7 +867,7 @@ private struct AppleMusicLyricRow: View, Equatable {
         // Match iOS Callout and Title 3 at the default text size.
         let size: CGFloat = showsRomanization ? 16 : 20
         #endif
-        return .system(size: size, weight: .bold)
+        return lyricFonts.font(size: size, weight: .bold)
     }
 
     private var annotationColor: Color {
@@ -892,7 +908,10 @@ private struct AppleMusicLyricRow: View, Equatable {
     }
 
     var body: some View {
-        Button(action: seek) {
+        Button {
+            guard Date() >= suppressNextSeekUntil else { return }
+            seek()
+        } label: {
             VStack(alignment: .leading, spacing: 0) {
                 romanization
                 // Keep the typesetting constant and animate a transform instead
@@ -928,6 +947,29 @@ private struct AppleMusicLyricRow: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
+                suppressNextSeekUntil = Date().addingTimeInterval(0.75)
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                #endif
+                onLongPressShare()
+            }
+        )
+        #if os(macOS)
+        .contextMenu {
+            Button {
+                onLongPressShare()
+            } label: {
+                Label("选择多句生成歌词卡片", systemImage: "square.and.arrow.up")
+            }
+            Button {
+                seek()
+            } label: {
+                Label("跳转到这句歌词", systemImage: "play.fill")
+            }
+        }
+        #endif
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)

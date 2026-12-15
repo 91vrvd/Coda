@@ -193,6 +193,12 @@ final class AutoMixDeckTransitionController {
         applyOutputVolumes()
     }
 
+    func applyStudioConfiguration(_ config: StudioRenderConfiguration) {
+        for deck in decks {
+            deck.applyStudioConfiguration(config)
+        }
+    }
+
     func pauseAll() {
         wantsPlayback = false
         for deck in decks {

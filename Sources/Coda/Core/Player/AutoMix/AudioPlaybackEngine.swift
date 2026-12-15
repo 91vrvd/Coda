@@ -93,6 +93,10 @@ final class AudioPlaybackEngine {
         }
     }
 
+    func applyStudioConfiguration(_ config: StudioRenderConfiguration) {
+        controller.applyStudioConfiguration(config)
+    }
+
     func load(_ source: URL, identifier: Int? = nil,
               startAt: TimeInterval = 0, autoplay: Bool = false, bufferDuration: TimeInterval = 8,
               startTimeout: TimeInterval? = nil) async -> Bool {

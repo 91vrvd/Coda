@@ -79,6 +79,16 @@ final class PluginSecrets: @unchecked Sendable {
     /// Old keychain items this plugin may read, granted at enabling.
     private let legacyKeys: Set<String>
     private var service: String { CodaIdentity.keychainService("plugin." + pluginID) }
+    private let useInMemoryStore = CodaIdentity.isRunningUnderUnitTests
+    private let lock = NSLock()
+    private var memorySlots: [String: String] = [:]
+    #if os(macOS)
+    private var localFallbackURL: URL {
+        PluginDirectories.data
+            .appendingPathComponent(pluginID, isDirectory: true)
+            .appendingPathComponent(".secrets.json")
+    }
+    #endif
 
     init(pluginID: String, slots: [String], legacyKeys: Set<String>) {
         self.pluginID = pluginID
@@ -106,6 +116,14 @@ final class PluginSecrets: @unchecked Sendable {
 
     func get(_ slot: String) throws -> String? {
         guard slots.contains(slot) else { throw Failure.undeclared(slot) }
+        if useInMemoryStore {
+            return lock.withLock { memorySlots[slot] }
+        }
+        #if os(macOS)
+        // Ad-hoc signed macOS builds change code-signing identity each build; reading
+        // `0600` local plugin secret file prevents repeated macOS Keychain password prompts.
+        return lock.withLock { loadLocalFile()[slot] }
+        #else
         var q = query(slot)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -114,17 +132,32 @@ final class PluginSecrets: @unchecked Sendable {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw Failure.keychain(status) }
         return (result as? Data).flatMap { String(data: $0, encoding: .utf8) }
+        #endif
     }
 
     func set(_ slot: String, _ value: String?) throws {
         guard slots.contains(slot) else { throw Failure.undeclared(slot) }
+        if let value {
+            let data = Data(value.utf8)
+            guard data.count <= Self.slotLimit else { throw Failure.tooLarge }
+        }
+        if useInMemoryStore {
+            lock.withLock { memorySlots[slot] = value }
+            return
+        }
+        #if os(macOS)
+        lock.withLock {
+            var map = loadLocalFile()
+            map[slot] = value
+            saveLocalFile(map)
+        }
+        #else
         guard let value else {
             let status = SecItemDelete(query(slot) as CFDictionary)
             guard status == errSecSuccess || status == errSecItemNotFound else { throw Failure.keychain(status) }
             return
         }
         let data = Data(value.utf8)
-        guard data.count <= Self.slotLimit else { throw Failure.tooLarge }
         var status = SecItemUpdate(query(slot) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecItemNotFound {
             var q = query(slot)
@@ -133,6 +166,7 @@ final class PluginSecrets: @unchecked Sendable {
             status = SecItemAdd(q as CFDictionary, nil)
         }
         guard status == errSecSuccess else { throw Failure.keychain(status) }
+        #endif
     }
 
     /// An old platform keychain item, when this plugin was handed it.
@@ -143,8 +177,35 @@ final class PluginSecrets: @unchecked Sendable {
 
     /// Removes every slot (clear data / uninstall). Old platform items stay.
     func clear() {
+        if useInMemoryStore {
+            lock.withLock { memorySlots.removeAll() }
+            return
+        }
+        #if os(macOS)
+        lock.withLock {
+            try? FileManager.default.removeItem(at: localFallbackURL)
+        }
+        #else
         SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+        #endif
     }
+
+    #if os(macOS)
+    private func loadLocalFile() -> [String: String] {
+        guard let data = try? Data(contentsOf: localFallbackURL),
+              let map = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return map
+    }
+
+    private func saveLocalFile(_ map: [String: String]) {
+        try? FileManager.default.createDirectory(at: localFallbackURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        try? data.write(to: localFallbackURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: localFallbackURL.path)
+    }
+    #endif
 }
 
 /// `coda.net.cookies`: each plugin's own cookie jar, kept across launches.

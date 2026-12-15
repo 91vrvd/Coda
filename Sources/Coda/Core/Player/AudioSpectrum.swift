@@ -85,6 +85,21 @@ final class AudioSpectrum {
         set { samplingEnabled.withLock { $0 = newValue } }
     }
 
+    private var isBackgroundBypassed = false
+    private var isPowerSaverBypassed = false
+
+    func setBackgroundBypass(_ bypass: Bool) {
+        isBackgroundBypassed = bypass
+        Self.isSamplingEnabled = !isBackgroundBypassed && !isPowerSaverBypassed
+        if bypass { store.reset() }
+    }
+
+    func setPowerSaverBypass(_ bypass: Bool) {
+        isPowerSaverBypassed = bypass
+        Self.isSamplingEnabled = !isBackgroundBypassed && !isPowerSaverBypassed
+        if bypass { store.reset() }
+    }
+
     /// An isolated analyzer for a deck whose audio is not yet the displayed track
     /// (for example an AutoMix standby deck). Feed buffers into `sink` without
     /// disturbing the currently playing track, then hand the UI over via

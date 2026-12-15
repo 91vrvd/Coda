@@ -16,6 +16,7 @@ struct NowPlayingFluidBackground: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var visibility = MainWindowVisibility.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     private var allowsAnimation: Bool {
         #if os(iOS)
@@ -32,13 +33,19 @@ struct NowPlayingFluidBackground: View {
     }
 
     var body: some View {
-        FluidBackgroundSurface(artwork: artwork, artworkKey: artworkKey, colors: colors,
-            running: playing && !reduceMotion && allowsAnimation && visibility.isVisible,
-            dark: colorScheme == .dark, increasedContrast: contrast == .increased,
-            reduceMotion: reduceMotion)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .ignoresSafeArea()
+        ZStack {
+            // Solid opaque base guarantees no underlying home/list page bleeds through
+            // on any iPhone model or iOS version during lyrics/player transitions.
+            Color.black.ignoresSafeArea()
+            FluidBackgroundSurface(artwork: artwork, artworkKey: artworkKey, colors: colors,
+                running: playing && !reduceMotion && allowsAnimation && visibility.isVisible && !settings.lowPowerMode,
+                dark: colorScheme == .dark, increasedContrast: contrast == .increased,
+                reduceMotion: reduceMotion)
+                .ignoresSafeArea()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .ignoresSafeArea()
     }
 }
 

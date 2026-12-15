@@ -171,7 +171,8 @@ private enum ExplorePlayback {
             }
             guard !Task.isCancelled else { return }
             PlayerService.shared.play(tracks: tracks, source: .playlist(playlist.id),
-                                      context: .playlist(id: playlist.id, name: playlist.name))
+                                      context: .playlist(id: playlist.id, name: playlist.name),
+                                      isRecommendation: true)
         } catch {
             ToastCenter.shared.show(error.localizedDescription)
         }

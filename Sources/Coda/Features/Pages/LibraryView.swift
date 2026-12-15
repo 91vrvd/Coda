@@ -21,6 +21,10 @@ struct LibraryView: View {
             await refresh(force: force)
             await saved
         }
+        .task(id: account.authenticatedAccountID) {
+            guard account.isLoggedIn, account.userPlaylists.isEmpty, !account.isRefreshingLibrary else { return }
+            await account.refreshLibrary(force: true)
+        }
         .toolbar {
             if isPhone {
                 ToolbarItem(placement: .primaryAction) {
@@ -57,12 +61,13 @@ struct LibraryView: View {
     }
 
     private func refresh(force: Bool) async {
-        if account.provider.supports(.profileStatistics), account.authenticatedAccountID != nil {
-            if isPhone { await account.refreshSublists(force: force) }
-            return
+        // Always refresh playlists for the active + aggregated platforms (including NetEase on iPhone);
+        // never skip `refreshLibrary` just because the provider also supports profile statistics.
+        await account.refreshLibrary(force: force || account.userPlaylists.isEmpty)
+        if account.provider.supports(.collectionArtists)
+            || (isPhone && account.provider.supports(.profileStatistics) && account.authenticatedAccountID != nil) {
+            await account.refreshSublists(force: force)
         }
-        await account.refreshLibrary(force: force)
-        if account.provider.supports(.collectionArtists) { await account.refreshSublists(force: force) }
     }
 
     private var libraryPage: some View {
@@ -113,6 +118,11 @@ struct LibraryView: View {
         if account.provider.supports(.playRanking), isPhone {
             extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") {
                 openPhoneShortcut(.playRanking)
+            })
+        }
+        if account.isLoggedIn(on: .netease) {
+            extras.append(LibraryShortcut(title: String(localized: "网易云播客"), icon: "dot.radiowaves.left.and.right") {
+                openPhoneShortcut(.neteasePodcasts, requiresLogin: false)
             })
         }
         extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") {

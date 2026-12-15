@@ -72,6 +72,7 @@ struct ListeningReport {
         var seconds: TimeInterval
         /// The artist's most-played song here, whose cover stands in for a photo.
         var coverURL: String?
+        var artistID: Int?
         var id: String { name }
     }
 
@@ -149,13 +150,16 @@ struct ListeningReport {
         let rankedSongs = songs.values.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
         self.songs = rankedSongs
         songCount = songs.count
-        // An artist's cover comes from their most-played song.
+        // An artist's cover & id come from their most-played song.
         var artistCovers: [String: String] = [:]
+        var artistIDs: [String: Int] = [:]
         artistCovers.reserveCapacity(artists.count)
         for song in rankedSongs {
-            guard let cover = song.track.album.picUrl else { continue }
             for artist in song.track.artists where !artist.name.isEmpty {
-                if artistCovers[artist.name] == nil {
+                if artistIDs[artist.name] == nil, artist.id != 0 {
+                    artistIDs[artist.name] = artist.id
+                }
+                if let cover = song.track.album.picUrl, artistCovers[artist.name] == nil {
                     artistCovers[artist.name] = cover
                 }
             }
@@ -163,6 +167,7 @@ struct ListeningReport {
         self.artists = artists.values.map { artist in
             var artist = artist
             artist.coverURL = artistCovers[artist.name]
+            artist.artistID = artistIDs[artist.name]
             return artist
         }.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
         artistCount = artists.count

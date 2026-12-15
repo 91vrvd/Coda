@@ -5,6 +5,7 @@ import SwiftUI
 /// Draws cached Core Text glyphs at display cadence. Reveal, glow, lift and
 /// long-note emphasis never change the SwiftUI row's geometry.
 struct KaraokeLyricLine: PlatformViewRepresentable {
+    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
     let line: LyricLine
     let words: [LyricWord]
     let size: CGFloat
@@ -29,6 +30,7 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     }
 
     func updateNSView(_ view: KaraokeLineView, context: Context) {
+        let _ = lyricFonts.selection
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
                     revision: revision, playing: playing)
@@ -49,6 +51,7 @@ struct KaraokeLyricLine: PlatformViewRepresentable {
     }
 
     func updateUIView(_ view: KaraokeLineView, context: Context) {
+        let _ = lyricFonts.selection
         view.update(line: line, words: words, size: size, weight: weight,
                     color: color, alignment: alignment, rounded: rounded,
                     revision: revision, playing: playing)
@@ -80,6 +83,7 @@ private struct KaraokeLineContent {
         let alignment: NSTextAlignment
         let rounded: Bool
         let furigana: Bool
+        let fontName: String?
     }
 
     /// Returns false when nothing about the typesetting changed.
@@ -89,7 +93,8 @@ private struct KaraokeLineContent {
                          alignment: NSTextAlignment, rounded: Bool) -> Bool {
         let next = Inputs(line: line, words: words, size: size, weight: weight, color: color,
                           alignment: alignment, rounded: rounded,
-                          furigana: SettingsManager.shared.lyricsAnnotation == .furigana)
+                          furigana: SettingsManager.shared.lyricsAnnotation == .furigana,
+                          fontName: LyricFontLibrary.fontName)
         guard next != inputs else { return false }
         inputs = next
         let style = RubyAttributedString.Style(
@@ -122,7 +127,7 @@ private struct KaraokeLineContent {
         let proposed = width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         let segments = segments(for: line)
         let key = SizeKey(segments: segments, size: size, weight: weight, alignment: alignment,
-                          rounded: rounded, width: proposed)
+                          rounded: rounded, width: proposed, fontName: LyricFontLibrary.fontName)
         if let cached = sizeCache[key] { return cached }
         let style = RubyAttributedString.Style(
             size: size, weight: weight.platform, color: .white, rubyColor: .white,
@@ -149,6 +154,7 @@ private struct KaraokeLineContent {
         let alignment: NSTextAlignment
         let rounded: Bool
         let width: CGFloat?
+        let fontName: String?
     }
 
     private static var sizeCache: [SizeKey: CGSize] = [:]

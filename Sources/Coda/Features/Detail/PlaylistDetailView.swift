@@ -341,7 +341,8 @@ struct PlaylistDetailView: View {
             onToggleSaved: { toggleSubscribe(detail) },
             onPlayAll: {
                 player.play(tracks: playable, source: detail.playSource,
-                            context: .playlist(id: playlistID, name: detail.name))
+                            context: .playlist(id: playlistID, name: detail.name),
+                            isRecommendation: recommendationContext != nil ? true : nil)
             },
             horizontalPadding: horizontalPadding
         ) {

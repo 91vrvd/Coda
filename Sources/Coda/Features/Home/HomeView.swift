@@ -169,20 +169,21 @@ final class HomeViewModel: ObservableObject {
             failedToplistProviders = []
             mixToplists(of: providers)
             if toplists.isEmpty { loadingModules.insert(.toplists) } else { loadingModules.remove(.toplists) }
-            await withTaskGroup(of: (MusicProvider, [ToplistItem]?).self) { group in
+            struct ProviderCharts { let provider: MusicProvider; let charts: [ToplistItem]? }
+            await withTaskGroup(of: ProviderCharts.self) { group in
                 for provider in providers {
                     group.addTask { @MainActor in
-                        (provider, try? await MusicProviderContext.scope(provider) { try await fetch() })
+                        ProviderCharts(provider: provider, charts: try? await MusicProviderContext.scope(provider) { try await fetch() })
                     }
                 }
-                for await (provider, charts) in group {
+                for await item in group {
                     guard refreshGate.accepts(ticket) else { continue }
-                    if let charts {
-                        toplistsByProvider[provider] = Self.leadingFirst(charts)
+                    if let charts = item.charts {
+                        toplistsByProvider[item.provider] = Self.leadingFirst(charts)
                         mixToplists(of: providers)
                         if !toplists.isEmpty { loadingModules.remove(.toplists) }
                     } else {
-                        failed.insert(provider)
+                        failed.insert(item.provider)
                         failedToplistProviders = failed
                     }
                 }
@@ -468,7 +469,8 @@ struct HomeToplistsSection: View {
                                     onOpen: { openDestination(.playlist(chart.id)) },
                                     onPlay: { track, tracks in
                                         player.play(tracks: tracks, source: .playlist(chart.id), startAt: track,
-                                                    context: .playlist(id: chart.id, name: chart.name))
+                                                    context: .playlist(id: chart.id, name: chart.name),
+                                                    isRecommendation: true)
                                     }
                                 )
                                 .equatable()

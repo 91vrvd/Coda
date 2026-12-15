@@ -17,6 +17,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         RunLog.recordLaunch()
         PerformanceMonitor.shared.start()
         ShakeOrientationController.shared.activate()
+        FoliaExternalDisplayController.shared.activate()
         return true
     }
 

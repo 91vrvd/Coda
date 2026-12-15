@@ -63,7 +63,16 @@ struct OpenDestinationAction: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.router === rhs.router }
 }
 
+private struct IsRecommendationSurfaceKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var isRecommendationSurface: Bool {
+        get { self[IsRecommendationSurfaceKey.self] }
+        set { self[IsRecommendationSurfaceKey.self] = newValue }
+    }
+
     var popDestination: EnvironmentAction? {
         get { self[PopDestinationKey.self] }
         set { self[PopDestinationKey.self] = newValue }
@@ -171,6 +180,9 @@ enum Destination: Hashable {
     case exploreCategory(String)
     case aggregate(AggregatePage)
     case platformPlaylists(MusicProvider)
+    case neteasePodcasts
+    case neteasePodcast(NeteasePodcastRadio)
+    case mergedCollection
 }
 
 extension Destination {
@@ -302,6 +314,12 @@ struct DestinationsModifier: ViewModifier {
             AggregatePageView(page: page)
         case .platformPlaylists(let provider):
             PlatformPlaylistsView(provider: provider)
+        case .neteasePodcasts:
+            NeteasePodcastsPageView()
+        case .neteasePodcast(let radio):
+            NeteasePodcastDetailView(radio: radio)
+        case .mergedCollection:
+            MergedCollectionDetailView()
         }
     }
 }

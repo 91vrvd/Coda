@@ -15,6 +15,8 @@ extension UTType {
 /// Installs from file, link or plugin index, and holds the confirmation sheet.
 @MainActor
 final class PluginInstallFlow: ObservableObject {
+    static let shared = PluginInstallFlow()
+
     private struct PendingFile {
         let fileName: String
         let payload: Result<Data, Error>
@@ -124,8 +126,9 @@ final class PluginInstallFlow: ObservableObject {
 /// Settings → 插件. Coda ships no plugin: everything here was added by the user.
 struct PluginsView: View {
     @ObservedObject private var manager = PluginManager.shared
-    @StateObject private var flow = PluginInstallFlow()
+    @ObservedObject private var flow = PluginInstallFlow.shared
     @StateObject private var fileImporter = FilePicker()
+    @Environment(\.openDestination) private var openDestination
 
     var body: some View {
         Form {
@@ -144,11 +147,19 @@ struct PluginsView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(manager.plugins) { plugin in
-                        NavigationLink {
-                            PluginDetailView(pluginID: plugin.id, flow: flow)
+                        #if os(macOS)
+                        Button {
+                            openDestination(.settings(.pluginDetail(plugin.id)))
                         } label: {
                             PluginRow(plugin: plugin)
                         }
+                        .pageFormNavigationRow()
+                        #else
+                        NavigationLink(value: Destination.settings(.pluginDetail(plugin.id))) {
+                            PluginRow(plugin: plugin)
+                        }
+                        .pageFormNavigationRow()
+                        #endif
                     }
                 }
 
@@ -158,17 +169,44 @@ struct PluginsView: View {
                                              allowsMultipleSelection: true) { [flow] in flow.importFiles($0) }
                     } label: {
                         Label("从文件安装…", systemImage: "doc.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     Button {
                         flow.link = ""
                         flow.showsLinkPrompt = true
                     } label: {
                         Label("从网址安装…", systemImage: "link.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
-                    NavigationLink {
-                        PluginIndexesView(flow: flow)
+                    .buttonStyle(.plain)
+                    #if os(macOS)
+                    Button {
+                        openDestination(.settings(.pluginIndexes))
                     } label: {
                         Label("插件源", systemImage: "tray.full")
+                    }
+                    .pageFormNavigationRow()
+                    #else
+                    NavigationLink(value: Destination.settings(.pluginIndexes)) {
+                        Label("插件源", systemImage: "tray.full")
+                    }
+                    .pageFormNavigationRow()
+                    #endif
+                    if !PluginManager.bundledPluginURLs.isEmpty {
+                        Button {
+                            Task {
+                                await manager.restoreBundledPlugins()
+                                ToastCenter.shared.show(String(localized: "已恢复内置插件"))
+                            }
+                        } label: {
+                            Label("恢复内置插件", systemImage: "arrow.counterclockwise.circle")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                     if flow.isWorking { ProgressView("正在读取插件…") }
                 }

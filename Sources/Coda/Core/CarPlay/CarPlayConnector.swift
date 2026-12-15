@@ -13,6 +13,9 @@ public final class CarPlayConnector: NSObject {
 
     public static let shared = CarPlayConnector()
 
+    /// Live Apple CarPlay connection state observed by iOS companion flows.
+    @Published public private(set) var isConnected = false
+
     // MARK: - State
 
     private weak var interfaceController: CPInterfaceController?
@@ -45,6 +48,8 @@ public final class CarPlayConnector: NSObject {
     /// Called when the CarPlay scene connects. Builds the root template and kicks off data loading.
     public func didConnect(interfaceController: CPInterfaceController, window: CPWindow) {
         self.interfaceController = interfaceController
+        isConnected = true
+        NotificationCenter.default.post(name: .codaCarPlayDidConnect, object: nil)
         content = CarPlayContentStore()
         cancellables.removeAll()
 
@@ -172,6 +177,7 @@ public final class CarPlayConnector: NSObject {
 
     /// Called when the CarPlay scene disconnects. Clears template references but doesn't stop playback.
     public func didDisconnect() {
+        isConnected = false
         CPNowPlayingTemplate.shared.remove(self)
         cancellables.removeAll()
         loadGeneration += 1
@@ -200,11 +206,11 @@ public final class CarPlayConnector: NSObject {
 
         let fm = CPListTemplate(title: "漫游", sections: [])
         fm.tabImage = UIImage(systemName: "dot.radiowaves.left.and.right")
-        fm.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+        fm.emptyViewTitleVariants = [String(localized: "请先登录音乐平台")]
 
         let library = CPListTemplate(title: "我的", sections: [])
         library.tabImage = UIImage(systemName: "person.crop.circle")
-        library.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+        library.emptyViewTitleVariants = [String(localized: "请先登录音乐平台")]
 
         self.recommendTab = recommend
         self.curatedTab = curated
@@ -611,7 +617,7 @@ public final class CarPlayConnector: NSObject {
         let loggedIn = AccountStore.shared.isLoggedIn
         if !loggedIn {
             fmTab.updateSections([])
-            fmTab.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+            fmTab.emptyViewTitleVariants = [String(localized: "请先登录音乐平台")]
             return
         }
         let player = PlayerService.shared
@@ -656,7 +662,7 @@ public final class CarPlayConnector: NSObject {
         let account = AccountStore.shared
         guard account.isLoggedIn else {
             libraryTab.updateSections([])
-            libraryTab.emptyViewTitleVariants = [String(localized: "请先登录网易云音乐")]
+            libraryTab.emptyViewTitleVariants = [String(localized: "请先登录音乐平台")]
             return
         }
         let model = CarPlayLibraryModel(

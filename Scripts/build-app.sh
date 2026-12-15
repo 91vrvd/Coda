@@ -14,7 +14,7 @@ BUNDLE_ID="${CODA_BUILD_BUNDLE_ID:-$BUNDLE_ID}"
 ENV_MARKETING_VERSION="${MARKETING_VERSION:-}"
 ENV_BUILD_NUMBER="${BUILD_NUMBER:-}"
 MARKETING_VERSION="0.1.7"
-BUILD_NUMBER="1"
+BUILD_NUMBER="19"
 [ -f "$ROOT/version.env" ] && source "$ROOT/version.env"
 [ -n "$ENV_MARKETING_VERSION" ] && MARKETING_VERSION="$ENV_MARKETING_VERSION"
 [ -n "$ENV_BUILD_NUMBER" ] && BUILD_NUMBER="$ENV_BUILD_NUMBER"
@@ -168,6 +168,16 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 Coda contributors; based on Kumone © 2026 missuo</string>
+    <key>NSMicrophoneUsageDescription</key><string>Coda 需要使用麦克风进行听歌识曲，以及在 K 歌模式中进行人声录制、实时耳返与音准检测。</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Coda 需要录制系统音频以实现「听本机声音识曲」，无需外放即可识别电脑上任意应用播放的音乐。</string>
+    <key>NSLocalNetworkUsageDescription</key><string>Coda 需要访问局域网以发现附近的电视与投屏设备，并将 Folia 动态歌词舞台投屏到同一 Wi-Fi 下的大屏。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_airplay._tcp</string>
+        <string>_googlecast._tcp</string>
+        <string>_raop._tcp</string>
+        <string>_http._tcp</string>
+    </array>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

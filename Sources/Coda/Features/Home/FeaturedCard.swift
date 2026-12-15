@@ -74,7 +74,7 @@ struct FeaturedCard: View {
 
 /// Loads the featured cover once and shares the decoded image between the
 /// sharp upper square and the blurred mirrored reflection underneath.
-private struct FeaturedCoverArtwork: View {
+struct FeaturedCoverArtwork: View {
     let url: URL?
     let fallbackColor: Color
     @State private var imageState: CachedImageState

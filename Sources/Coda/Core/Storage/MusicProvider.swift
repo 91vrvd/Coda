@@ -124,18 +124,39 @@ enum MusicProviderError: LocalizedError {
 final class ProviderCredentialDefaults {
     static let shared = ProviderCredentialDefaults()
     private let service = CodaIdentity.keychainService("music-accounts")
+    private let useInMemoryStore = CodaIdentity.isRunningUnderUnitTests
     private var query: [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] }
     private(set) var lastError: OSStatus?
     // Providers repeatedly read their defaults during request signing. Ask for
     // each credential once per process, including after cancelled authorization.
     // Successful writes replace this cache so a new login takes effect at once.
     private let credentialLock = NSRecursiveLock()
+    private var inMemoryStore: [String: Data] = [:]
     private var cachedCredentials: [String: Data] = [:]
     private var attemptedReads: Set<String> = []
+    #if os(macOS)
+    private var authorizationCancelledForSession = false
+    private let localFallbackURL = CodaPaths.applicationSupport.appendingPathComponent(".credentials-store.json")
+    private lazy var localFallbackStore: [String: Data] = Self.loadLocalFallback(from: localFallbackURL)
+    #endif
+
     func data(forKey key: String) -> Data? {
         credentialLock.lock()
         defer { credentialLock.unlock() }
+        if useInMemoryStore {
+            lastError = nil
+            return inMemoryStore[key]
+        }
         if attemptedReads.contains(key) { return cachedCredentials[key] }
+        #if os(macOS)
+        // Ad-hoc signed macOS builds change CDHash each build; reading exclusively from
+        // the `0600` local credential store prevents macOS Keychain password prompts.
+        let local = localFallbackStore[key]
+        attemptedReads.insert(key)
+        cachedCredentials[key] = local
+        lastError = nil
+        return local
+        #else
         var q = query
         q[kSecAttrAccount as String] = key
         q[kSecReturnData as String] = true
@@ -147,6 +168,7 @@ final class ProviderCredentialDefaults {
         attemptedReads.insert(key)
         cachedCredentials[key] = data
         return data
+        #endif
     }
     func dictionary(forKey key: String) -> [String: Any]? {
         guard let data = data(forKey: key) else { return nil }
@@ -161,6 +183,19 @@ final class ProviderCredentialDefaults {
         else if let text = value as? String { data = Data(text.utf8) }
         else { data = try? JSONSerialization.data(withJSONObject: value) }
         guard let data else { return false }
+        if useInMemoryStore {
+            inMemoryStore[key] = data
+            lastError = nil
+            return true
+        }
+        #if os(macOS)
+        localFallbackStore[key] = data
+        Self.saveLocalFallback(localFallbackStore, to: localFallbackURL)
+        attemptedReads.insert(key)
+        cachedCredentials[key] = data
+        lastError = nil
+        return true
+        #else
         // Launch re-saves sessions and accounts that did not change; a keychain
         // write is a blocking round trip to securityd on the main thread.
         if attemptedReads.contains(key), cachedCredentials[key] == data {
@@ -182,10 +217,23 @@ final class ProviderCredentialDefaults {
             cachedCredentials[key] = data
         }
         return status == errSecSuccess
+        #endif
     }
     func removeObject(forKey key: String) {
         credentialLock.lock()
         defer { credentialLock.unlock() }
+        if useInMemoryStore {
+            inMemoryStore[key] = nil
+            lastError = nil
+            return
+        }
+        #if os(macOS)
+        localFallbackStore[key] = nil
+        Self.saveLocalFallback(localFallbackStore, to: localFallbackURL)
+        attemptedReads.insert(key)
+        cachedCredentials[key] = nil
+        lastError = nil
+        #else
         var q = query; q[kSecAttrAccount as String] = key
         let status = SecItemDelete(q as CFDictionary)
         lastError = status == errSecSuccess || status == errSecItemNotFound ? nil : status
@@ -193,7 +241,25 @@ final class ProviderCredentialDefaults {
             attemptedReads.insert(key)
             cachedCredentials[key] = nil
         }
+        #endif
     }
+
+    #if os(macOS)
+    private static func loadLocalFallback(from url: URL) -> [String: Data] {
+        guard let raw = try? Data(contentsOf: url),
+              let encoded = try? JSONDecoder().decode([String: Data].self, from: raw) else {
+            return [:]
+        }
+        return encoded
+    }
+
+    private static func saveLocalFallback(_ map: [String: Data], to url: URL) {
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard let raw = try? JSONEncoder().encode(map) else { return }
+        try? raw.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+    }
+    #endif
 }
 
 extension Notification.Name {

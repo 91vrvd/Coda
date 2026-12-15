@@ -1,4 +1,3 @@
-#if os(iOS)
 import AVFoundation
 import SwiftUI
 
@@ -80,6 +79,7 @@ final class MotionCoverModel: ObservableObject {
     }
 }
 
+#if os(iOS)
 /// Motion artwork across the top of the page, dissolving into its own colour
 /// behind the song title and the controls.
 struct NowPlayingMotionCover: View {
@@ -174,6 +174,117 @@ final class LoopingVideoView: UIView {
         player.pause()
         player.removeAllItems()
         (layer as? AVPlayerLayer)?.player = nil
+    }
+}
+#elseif os(macOS)
+import AppKit
+
+/// Square/cropped Apple Music motion cover video player for macOS Now Playing artwork,
+/// automatically pausing on pause, window occlusion, or Low Power Mode.
+struct MacLoopingCoverVideo: NSViewRepresentable {
+    let url: URL
+    let playing: Bool
+    let onReady: () -> Void
+
+    func makeNSView(context: Context) -> MacLoopingCoverNSView {
+        MacLoopingCoverNSView(url: url, onReady: onReady)
+    }
+
+    func updateNSView(_ view: MacLoopingCoverNSView, context: Context) {
+        view.onReady = onReady
+        view.update(url: url, playing: playing)
+    }
+
+    static func dismantleNSView(_ view: MacLoopingCoverNSView, coordinator: ()) {
+        view.stop()
+    }
+}
+
+final class MacLoopingCoverNSView: NSView {
+    var onReady: () -> Void
+    private var playing = false
+    private var currentURL: URL
+    private let player = AVQueuePlayer()
+    private var looper: AVPlayerLooper?
+    private var playerLayer = AVPlayerLayer()
+    private var readiness: NSKeyValueObservation?
+    private var windowObserver: NSObjectProtocol?
+
+    init(url: URL, onReady: @escaping () -> Void) {
+        self.currentURL = url
+        self.onReady = onReady
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer = CALayer()
+        layer?.masksToBounds = true
+        playerLayer.videoGravity = .resizeAspectFill
+        playerLayer.player = player
+        layer?.addSublayer(playerLayer)
+
+        player.isMuted = true
+        player.allowsExternalPlayback = false
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        configureItem(url: url)
+
+        readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
+            guard layer.isReadyForDisplay else { return }
+            DispatchQueue.main.async { self?.onReady() }
+        }
+        windowObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let self, let window = note.object as? NSWindow, window == self.window else { return }
+            self.applyPlayback()
+        }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    deinit {
+        if let windowObserver { NotificationCenter.default.removeObserver(windowObserver) }
+        readiness = nil
+    }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playerLayer.frame = bounds
+        CATransaction.commit()
+    }
+
+    func update(url: URL, playing: Bool) {
+        if currentURL != url {
+            currentURL = url
+            configureItem(url: url)
+        }
+        self.playing = playing
+        applyPlayback()
+    }
+
+    private func configureItem(url: URL) {
+        looper?.disableLooping()
+        player.pause()
+        player.removeAllItems()
+        looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
+    }
+
+    private func applyPlayback() {
+        let visible = window?.occlusionState.contains(.visible) ?? true
+        if playing && visible {
+            player.play()
+        } else {
+            player.pause()
+        }
+    }
+
+    func stop() {
+        looper?.disableLooping()
+        player.pause()
+        player.removeAllItems()
+        playerLayer.player = nil
     }
 }
 #endif

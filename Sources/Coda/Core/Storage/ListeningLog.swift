@@ -231,6 +231,53 @@ final class ListeningLog: ObservableObject {
 
     func waitForPendingWrites() async { await writing?.value }
 
+    // MARK: - Quick KPI summaries (for unified Listening Report)
+
+    func todaySeconds(now: Date = .now, calendar: Calendar = .current) -> TimeInterval {
+        let start = calendar.startOfDay(for: now)
+        return events.reduce(0) { sum, event in
+            event.startedAt >= start ? sum + event.seconds : sum
+        }
+    }
+
+    func trailingDaysSeconds(days: Int, now: Date = .now, calendar: Calendar = .current) -> TimeInterval {
+        let clamped = max(1, days)
+        let todayStart = calendar.startOfDay(for: now)
+        guard let cutoff = calendar.date(byAdding: .day, value: -(clamped - 1), to: todayStart) else { return 0 }
+        return events.reduce(0) { sum, event in
+            event.startedAt >= cutoff ? sum + event.seconds : sum
+        }
+    }
+
+    func currentStreakDays(now: Date = .now, calendar: Calendar = .current) -> Int {
+        var totalsByDay: [Date: TimeInterval] = [:]
+        for event in events {
+            totalsByDay[calendar.startOfDay(for: event.startedAt), default: 0] += event.seconds
+        }
+        let activeDays = Set(totalsByDay.filter { $0.value >= 60 }.keys)
+        guard !activeDays.isEmpty else { return 0 }
+        let today = calendar.startOfDay(for: now)
+        var cursor: Date
+        if activeDays.contains(today) {
+            cursor = today
+        } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: today), activeDays.contains(yesterday) {
+            cursor = yesterday
+        } else {
+            return 0
+        }
+        var streak = 0
+        while activeDays.contains(cursor) {
+            streak += 1
+            guard let prev = calendar.date(byAdding: .day, value: -1, to: cursor) else { break }
+            cursor = prev
+        }
+        return streak
+    }
+
+    var distinctTrackCount: Int {
+        Set(events.map(\.trackID)).count
+    }
+
     // MARK: Storage
 
     private func publishIncremental(_ event: ListeningEvent, track: Track) {

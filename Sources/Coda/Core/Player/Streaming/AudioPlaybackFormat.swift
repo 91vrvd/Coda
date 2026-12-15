@@ -3,6 +3,17 @@
 @preconcurrency import AVFoundation
 
 enum AudioPlaybackFormat {
+    private final class Cached {
+        let format: AVAudioFormat
+        let stamp = ProcessInfo.processInfo.systemUptime
+        init(_ format: AVAudioFormat) { self.format = format }
+    }
+    private static let recent: NSCache<NSURL, Cached> = {
+        let cache = NSCache<NSURL, Cached>()
+        cache.countLimit = 24
+        return cache
+    }()
+
     static func load(from url: URL) async -> AVAudioFormat? {
         if !url.isFileURL,
            ContentDecryption.scheme(of: url) == .qmc,
@@ -34,7 +45,14 @@ enum AudioPlaybackFormat {
             guard let file = try? AVAudioFile(forReading: url) else { return nil }
             format = file.processingFormat
         } else {
+            if let hit = recent.object(forKey: url as NSURL),
+               ProcessInfo.processInfo.systemUptime - hit.stamp < 60 { return hit.format }
             let asset = AVURLAsset(url: url)
+            let deadline = Task {
+                try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { asset.cancelLoading() }
+            }
+            defer { deadline.cancel() }
             guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
                   let description = try? await track.load(.formatDescriptions).first else { return nil }
             // Surround files (QQ Music and KuGou atmos tiers) crash the
@@ -44,20 +62,26 @@ enum AudioPlaybackFormat {
                   basic.mSampleRate > 0, (1...2).contains(basic.mChannelsPerFrame) else { return nil }
             format = AVAudioFormat(cmAudioFormatDescription: description)
         }
+        guard !Task.isCancelled, format.sampleRate.isFinite, (8000...384000).contains(format.sampleRate),
+              (1...2).contains(format.channelCount) else { return nil }
+        let result: AVAudioFormat?
         if let layout = format.channelLayout {
-            return AVAudioFormat(
+            result = AVAudioFormat(
                 commonFormat: .pcmFormatFloat32,
                 sampleRate: format.sampleRate,
                 interleaved: true,
                 channelLayout: layout
             )
+        } else {
+            result = AVAudioFormat(
+                commonFormat: .pcmFormatFloat32,
+                sampleRate: format.sampleRate,
+                channels: format.channelCount,
+                interleaved: true
+            )
         }
-        return AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: format.sampleRate,
-            channels: format.channelCount,
-            interleaved: true
-        )
+        if let result, !url.isFileURL { recent.setObject(Cached(result), forKey: url as NSURL) }
+        return result
     }
 
     /// Reads sample rate and channel count from a decrypted FLAC header

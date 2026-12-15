@@ -35,7 +35,16 @@ final class IOSUpdater: NSObject, ObservableObject {
     /// delegate queue — the download is single-flight, so this hand-off is safe.
     nonisolated(unsafe) private var pendingDownloadFilename = "Coda.ipa"
 
+    /// Disabled in local Studio custom builds so upstream releases never overwrite local features.
+    static let upstreamUpdatesDisabled = true
+
     func check(interactive: Bool) {
+        if Self.upstreamUpdatesDisabled {
+            guard interactive else { return }
+            phase = .upToDate
+            showSheet = true
+            return
+        }
         // Keep a network update sheet from stealing input during transition UI tests.
         if !interactive && ProcessInfo.processInfo.environment["CODA_PLAYER_TRANSITION_DIAGNOSTICS"] == "1" { return }
         phase = .checking
@@ -210,6 +219,11 @@ struct IOSUpdaterSheet: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 44)).foregroundStyle(.green)
                 Text("已是最新版本").font(Theme.Typography.cardTitle)
+                if IOSUpdater.upstreamUpdatesDisabled {
+                    Text("当前为 \(ReleaseChecker.currentVersion) Studio 定制版，已屏蔽官方覆盖更新提示以保护音效、K 歌与听歌识曲等本地功能。")
+                        .font(Theme.Typography.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
                 doneButton
 
             case .available(let release):

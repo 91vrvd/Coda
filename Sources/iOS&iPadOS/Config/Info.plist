@@ -6,7 +6,20 @@
     <true/>
     <!-- The share sheet's 存储图像 for the listening report card. -->
     <key>NSPhotoLibraryAddUsageDescription</key>
-    <string>用于将听歌报告图片存储到照片。</string>
+    <string>用于将听歌报告或歌词分享卡片保存到系统相册。</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>用于保存生成的高清歌词卡片，以及选择录屏视频进行听歌识曲。</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>用于听歌识曲、K 歌录音、实时耳返与音准检测。</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用于发现同一 Wi-Fi 下的电视与投屏设备，并将 Folia 动态歌词舞台实时投屏到大屏显示。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_airplay._tcp</string>
+        <string>_googlecast._tcp</string>
+        <string>_raop._tcp</string>
+        <string>_http._tcp</string>
+    </array>
     <!-- An empty UILaunchScreen opts the app into native full-screen rendering
          on every device. It MUST be declared explicitly here: the
          INFOPLIST_KEY_UILaunchScreen_Generation build setting produced a

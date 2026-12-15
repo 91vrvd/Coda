@@ -1,0 +1,212 @@
+<p align="center">
+  <img src="docs/assets/icon.png" width="128" alt="Coda Icon">
+</p>
+
+<h1 align="center">Coda Studio (91vrvd Fork)</h1>
+
+<h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition</h3>
+
+<p align="center">
+  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a>
+</p>
+
+<p align="center">
+  Native SwiftUI music client for Mac, iPhone & iPad (macOS 15+ · iOS / iPadOS 16+ · Free & Open Source under GNU AGPL-3.0)
+</p>
+
+<p align="center">
+  Forked from & built upon <a href="https://github.com/Wow-CaiCai/Coda"><b>Wow-CaiCai/Coda</b></a> · Maintainer: <a href="https://github.com/91vrvd"><b>91vrvd</b></a><br>
+  Offline integration of <a href="https://github.com/chthollyphile/folia-major"><b>chthollyphile/folia-major</b></a> 19 kinetic lyric visualizers (AGPL-3.0)
+</p>
+
+> **Compliance Notice (Important)**
+> This public repository and all official GitHub Release builds follow the exact same strict compliance baseline as upstream Coda: **NO bundled custom audio-source scripts, NO bundled third-party platform `.codaplugin` packages, NO pre-configured third-party source/plugin repository URLs**, and zero hardcoded credentials or personal tokens. After installation, users may optionally import their own lawful plugins or custom sources via **Settings → Plugins / Custom Sources**.
+
+<p align="center">
+  <img src="docs/assets/screenshots/mac/player.png" width="88%" alt="Mac Now Playing: synced lyrics & fluid backdrop">
+</p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/ios/bigcover-1.png" width="19%" alt="Now Playing 1">
+  <img src="docs/assets/screenshots/ios/bigcover-2.png" width="19%" alt="Now Playing 2">
+  <img src="docs/assets/screenshots/ios/bigcover-4.png" width="19%" alt="Now Playing 3">
+  <img src="docs/assets/screenshots/ios/bigcover-6.png" width="19%" alt="Now Playing 4">
+  <img src="docs/assets/screenshots/ios/bigcover-11.png" width="19%" alt="Now Playing 5">
+</p>
+
+---
+
+## Table of Contents
+
+- [1. Full Feature Additions, Upgrades & Deep Fixes by 91vrvd (With Entry Points & Usage)](#1-full-feature-additions-upgrades--deep-fixes-by-91vrvd-with-entry-points--usage)
+  - [1.1 Pro Audio DSP, Pitch/Tempo Engine & Low-Level Audio Fixes](#11-pro-audio-dsp-pitchtempo-engine--low-level-audio-fixes)
+  - [1.2 Instrumental Accompaniment, Optional Local AI Stems & Rebuilt Karaoke Studio](#12-instrumental-accompaniment-optional-local-ai-stems--rebuilt-karaoke-studio)
+  - [1.3 Folia 19-Mode Kinetic Lyrics, TV Casting, Custom Fonts & Share Cards](#13-folia-19-mode-kinetic-lyrics-tv-casting-custom-fonts--share-cards)
+  - [1.4 Music Chorus Locator & Automatic Chorus-Surfing Preview Mode](#14-music-chorus-locator--automatic-chorus-surfing-preview-mode)
+  - [1.5 Unified Cross-Platform Collection (Live Sync-Follow), Podcasts, Song Recognition & Library UX](#15-unified-cross-platform-collection-live-sync-follow-podcasts-song-recognition--library-ux)
+  - [1.6 Driving Mode, Car Bluetooth Lyrics Sync, Apple CarPlay, Lock Screen & Dynamic Island](#16-driving-mode-car-bluetooth-lyrics-sync-apple-carplay-lock-screen--dynamic-island)
+  - [1.7 Minimalist Interactions, Power Saver Mode, Run Logs & Stability Engineering](#17-minimalist-interactions-power-saver-mode-run-logs--stability-engineering)
+- [2. Native Apple Design Language (Inherited from Upstream Coda)](#2-native-apple-design-language-inherited-from-upstream-coda)
+- [3. Download, Installation & First-Launch Guide](#3-download-installation--first-launch-guide)
+- [4. Building from Source](#4-building-from-source)
+- [5. Version Iteration History](#5-version-iteration-history)
+- [6. Credits & Open-Source License (AGPL-3.0)](#6-credits--open-source-license-agpl-30)
+
+---
+
+## 1. Full Feature Additions, Upgrades & Deep Fixes by 91vrvd (With Entry Points & Usage)
+
+Built incrementally atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) across `v0.1.4 → v0.1.5 → v0.1.6 → v0.1.7 Studio`, this fork preserves the clean, lightweight Apple-native experience while introducing **28+ real, thoroughly tested features and deep platform fixes**:
+
+### 1.1 Pro Audio DSP, Pitch/Tempo Engine & Low-Level Audio Fixes
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **38 Built-in Pro Audio Presets + 10-Band EQ** | Local real-time DSP engine featuring Vocal Enhance, Deep Bass, Spatial / 3D / 8D Soundstage, Concert Hall, Studio, Live Arena, Cinema, Apple Mastering Hi-Fi, Harman 2019, and acoustic calibration presets tuned for iPhone, MacBook, and AirPods; includes a 10-band EQ, peak-limiting clipping protection, and custom preset persistence. Bypasses cleanly to bit-transparent dry playback when switched off. | Player `···` → **Audio Effects & Pro Tuning**, or **Settings → Pro Audio, AI Stems & Karaoke** |
+| **Pro Pitch / Speed Control + Stepless Varispeed Compensation (0%–100%)** | Semitone pitch shifting (time-preserving), fine cents detuning (including 432 Hz), variable playback rate with target BPM solver, vocal formant/timbre shaping, L/R balance, stereo width, per-track parameter recall, A-B loop, and practice metronome.<br>**Exclusive DSP Upgrade**: Integrates `AVAudioUnitVarispeed` **0%–100% stepless pitch-speed compensation** (0% strictly locks original tempo; 100% uses artifact-free pure varispeed with zero phase-vocoder coloration; intermediate values blend smoothly while preserving exact target pitch) with synced lyric/Folia/Lock-Screen clocks. | Player **Audio Effects & Pro Tuning → Pro Tuning**; also directly accessible via sliders & quick chips in **Driving Mode** |
+| **Deep Low-Level Audio Fixes (iOS 16–27 & macOS)** | ① Eliminated silent playback on iOS 17+ devices during dry passthrough or zero-reverb presets;<br>② Fixed flat/compressed sound (`AUPeakLimiter` `PreGain` reset to `0.0`, removed double limiting and hidden iOS AutoMix compressor);<br>③ Increased `AVAudioUnitTimePitch.overlap` (`24` on iOS / `32` on macOS) to eliminate metallic pitch-down artifacts;<br>④ Fixed AutoMix overriding user speed, Eco Mode disabling manual tuning, and speed pill label rounding. | Active automatically out of the box |
+
+### 1.2 Instrumental Accompaniment, Optional Local AI Stems & Rebuilt Karaoke Studio
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **Online Instrumental Matching + Original Synced Lyrics** | Search and play matched instrumental tracks without downloading any AI model, automatically retaining the original track's beat-synced lyrics so singing stays locked to tempo. | Player **Audio Effects & Pro Tuning → Accompaniment & Stems** |
+| **Optional Local AI Vocal Separation** | Strictly opt-in and zero-footprint when disabled (never auto-downloads models); exposes model size, hardware compatibility, download/delete/cache management, and independent Original / Instrumental / Vocal / Guide-Vocal track mixing. | **Settings → Pro Audio, AI Stems & Karaoke → Local AI Models** |
+| **Rebuilt Karaoke Studio** | Re-engineered from the ground up with a unified 48 kHz PCM preparer and native `AVAudioEngine` capture graph: start countdown, pause/resume/restart, bleed-free switching among Original / Instrumental / Guide-Vocal, live low-latency monitoring, vocal reverb & noise reduction, automatic vDSP latency alignment, separate raw-vocal + backing storage, seekable playback review (with lyrics strictly isolated from background music), post-recording remixing, and local export. | Player `···` → **Karaoke**, or the **Karaoke** button inside the Audio Studio sheet |
+
+### 1.3 Folia 19-Mode Kinetic Lyrics, TV Casting, Custom Fonts & Share Cards
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **Offline Embedded `folia-major` (19 Stages + 6 Backgrounds)** | Offline bundle of [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) v0.8.4 supporting all **19 WebGL/Canvas kinetic lyric visualizers** and **6 shell backgrounds** (Latent, Common, Monet, Nomand, Sora, Transparent), seamlessly edge-to-edge with zero black borders; supports both a subtle bottom bar and **Full-Screen Immersive Mode** (instant hide on tap, customizable 3–120s auto-hide delay, default 15s); OFF by default to save battery, with GPU thermal throttling and background-switch clock re-locking. | Player bottom toolbar **`✨` Folia** icon, or **Settings → Appearance / General** |
+| **Folia Pure Video Casting & Dedicated 16:9 TV Second Screen** | Supports **Apple AirPlay Video Mirroring** (automatically projects a dedicated pure 16:9 full-screen Folia stage onto Apple TV / external displays on iOS while leaving iPhone free; 1-tap full-screen external display projection on macOS) + **LAN QR-Code / URL Real-Time SSE Casting** (honest connection state, SSDP friendly TV names, auto-shutdown after 90s idle). | Top-right **Cast** button inside Folia stage |
+| **Custom Lyric Font Importer** | Import local `.ttf / .otf / .ttc` font files, copied securely to persistent storage and dynamically registered via CoreText; live preview, instant switching, persistent across restarts, and 1-tap restore to system default. | **Settings → Appearance / General → Custom Lyric Fonts** |
+| **Long-Press Multi-Line Folia WebGL Lyric Share Cards** | Long-press any lyric line to select multiple lines freely and capture real live WebGL frames across all 19 Folia styles; supports zoomed preview, custom signature on the right (defaults to `91vrvd`, editable/hidable), and a pinned non-editable **`GitHub:91vrvd`** author watermark on the left; fixed keyboard dismissal, iPhone preview overflow, and sheet-close `SIGABRT` crashes. | Long-press any line on the lyrics screen |
+| **Enhanced Listening Report** | Builds on Coda 0.1.7's native Listening Report with an optional battery-saving stats toggle, clickable top songs & top artists, editable poster signature (defaults to `91vrvd`), and a pinned **`GitHub:91vrvd`** watermark. | **Library → Listening Report** |
+
+### 1.4 Music Chorus Locator & Automatic Chorus-Surfing Preview Mode
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **3-Layer Zero-Idle Chorus / Climax Jump** | Combines official millisecond chorus timestamps (NetEase), universal offline repeated-chorus lyric stanza detection (with beat-1 opening line walk-back across all platforms), and golden-section fallback for instrumentals; renders glowing chorus highlights on progress bars with 1-tap 🔥 jumping. | Bottom bar 🔥 in Now Playing & Folia, plus oversized blind-touch chorus bar in **Driving Mode** |
+| **Chorus-Surfing Continuous Preview Mode** | Automatically seeks straight to each track's chorus and advances to the next track's chorus once your configured duration finishes (quick presets **15s / 30s / 45s / 60s / 90s**, plus **10–180s** slider/stepper, default 30s; includes iOS background transition keep-alive and zero idle timers when paused/off). Supports scope selection (**All Playback** vs **Recommendations & Explore Only**); manually scrubbing away from the chorus or tapping **Listen Full Track** lets that song finish completely and resumes chorus-surfing on the next song. | ① **Settings → Merged Collection & Chorus Preview**;<br>② 1-tap **`🔥 Chorus 30s`** pill at the top of Recommendations;<br>③ **Long-press 🔥 on iOS / Right-click 🔥 on macOS** anywhere to open the native quick menu |
+
+### 1.5 Unified Cross-Platform Collection (Live Sync-Follow), Podcasts, Song Recognition & Library UX
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **Unified Cross-Platform Collection (Live Sync-Follow)** | Automatically merges Liked Songs across all signed-in platforms into one native playlist that sync-follows account switches, refreshes, and heart/unheart toggles in real time; lets you check/uncheck **any playlist from any platform**, deduplicate identical cross-platform tracks (preserving Live/Remix versions), choose 3 sort modes (Interleaved / Platform Order / Title), filter by platform, search within tracks, and open instantaneously via credential-free local cache. | Pinned 2×2 cover collage card at the top of **Library** (macOS & iOS); manage in **Settings → Merged Collection & Chorus Preview** or inside the playlist |
+| **Song Recognition (Microphone + System Audio)** | Overhauled anti-aliased resampling, multi-channel mixing, and iOS Bluetooth audio session recovery; recognizes speakers, humming, or internal system audio with a quick button right in the search bar. | Recognition button on the trailing side of the **Search** bar |
+| **Search History & Audition-in-Place Similar Songs** | Persistent local search history (auto-dedup, recency-sorted, single delete & clear all); **Similar Songs** plays tracks in place without leaving the lyrics screen, supports **Add All to Up Next**, and lets you return to the previous lookup. | **Search** idle view; Player `···` → **Similar Songs** |
+| **NetEase Podcasts & Direct-Like to Origin Platform** | Reads and plays subscribed NetEase Podcasts directly in Library; **Direct-Like** toggle saves/removes hearts directly on each song's own origin platform playlist. | **Library** podcast shelf; **Settings → Appearance / General** |
+| **Library Productivity & Unified MP3 Downloads** | Collapsible per-platform playlist shelves, drag-to-reorder platform priority, credential-free instant playlist cold-start cache, locate-currently-playing-track button, and unified MP3 download export fix. | **Library** and playlist detail screens |
+
+### 1.6 Driving Mode, Car Bluetooth Lyrics Sync, Apple CarPlay, Lock Screen & Dynamic Island
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **Driving Mode (Blind-Touch UI)** | Optional auto-launch on car Bluetooth connection; oversized transport controls moved up, collapsible Pro DSP & streamlined pitch/speed controls, slide-over queue drawer, and oversized chorus jump + continuous-preview bar. | Player bottom bar **`🚗` Car** icon, or **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** |
+| **Car Bluetooth Lyrics Calibration & Apple CarPlay** | Fixed missing car track metadata, broken skip controls, stalled next-track playback, and multi-second Bluetooth lyric lag; added Bluetooth lyric lead/offset calibration and CarPlay connection dynamic-lyrics prompt. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** |
+| **Lock Screen, Control Center & Dynamic Island Fixes** | Restored Lock Screen/Control Center controls inside LiveContainer; fixed stalled background playback on failed tracks; eliminated Dynamic Island artwork flickering by splitting text-lyric and cover-lyric toggles; added long-press Dynamic Island floating HUD; enabled smart audio coexistence with automatic Lock Screen/Dynamic Island reclaim after third-party audio ends. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** & **General** |
+
+### 1.7 Minimalist Interactions, Power Saver Mode, Run Logs & Stability Engineering
+
+| Feature | Highlights & Engineering Details | Where to Find & How to Use |
+| :--- | :--- | :--- |
+| **Safari-Style Compact Capsule Bar & Two-Finger Quick Hub** | Collapses iPhone portrait bottom bar into a minimal capsule (left: Home, right: Library, swipe up: Explore, swipe left/right: skip tracks, tap blank area to dismiss search keyboard); two-finger long-press anywhere or top-left Settings icon opens the quick control hub. | **Settings → General → Safari Compact Bottom Bar** |
+| **Compact Featured Square Grid & Drag-to-Reorder** | Toggle Recommendations' featured shelf into a compact square grid with long-press drag reordering. | **Settings → Appearance / General** & Recommendations |
+| **Configurable Portrait Lyrics Auto-Fullscreen Delay (iOS)** | Replaced the hardcoded 3-second collapse timer with a configurable setting (default **15s**, choices: `3 / 5 / 10 / 15 / 20 / 30 / 45 / 60s` or **Never Auto-Fullscreen**). | iOS **Settings → General → Portrait Lyrics Auto-Fullscreen Delay** |
+| **In-App Volume Controls & Custom Sleep Timer** | Toggleable in-app volume slider synced with system volume HUD; custom minute countdown, target clock time, or end-of-current-track sleep timer. | Now Playing volume bar & Sleep Timer menu |
+| **Low-Power Eco Mode, Run Logs & Desktop Polish** | 1-tap Eco Mode pauses motion covers, Folia 3D, FFT spectrum, and heavy rendering; crash-safe **Run Log** viewer/exporter; eliminated repeated macOS Keychain password prompts via local `0600` credential storage; fixed light/dark contrast issues and MacBook split-lyrics width threshold. | **Settings → Performance & Eco Mode** & **Run Logs** |
+
+---
+
+## 2. Native Apple Design Language (Inherited from Upstream Coda)
+
+Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda), keeping daily listening clean and effortless while tucking advanced tools neatly into secondary panels:
+
+<p align="center">
+  <img src="docs/assets/screenshots/ios/coverflow-library.png" width="48%" alt="Cover Flow Library">
+  <img src="docs/assets/screenshots/ios/coverflow-songs.png" width="48%" alt="Cover Flow Songs">
+</p>
+<p align="center"><sub>Landscape Cover Flow</sub></p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/mac/home.png" width="48%" alt="Mac Home">
+  <img src="docs/assets/screenshots/mac/lyrics.png" width="48%" alt="Mac Now Playing & Lyrics">
+</p>
+<p align="center"><sub>Native macOS Experience</sub></p>
+
+---
+
+## 3. Download, Installation & First-Launch Guide
+
+Download the clean, compliant builds from **[Releases](https://github.com/91vrvd/Coda/releases)**:
+
+### macOS (Apple Silicon / Intel, macOS 15+)
+1. Download `Coda-0.1.7-Studio-Public-macOS.zip`, unzip it, and drag `Coda.app` into `/Applications`.
+2. Because community builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run this command once in Terminal:
+   ```bash
+   xattr -cr /Applications/Coda.app
+   ```
+   Or allow it in **System Settings → Privacy & Security**.
+
+### iOS / iPadOS (iOS 16+)
+1. Download the unsigned `Coda-0.1.7-Studio-Public-iOS.ipa`.
+2. Sideload with **AltStore**, **SideStore**, **TrollStore**, or **LiveContainer**.
+
+### Quick Tips
+- **Clean Distribution**: Ships with zero bundled plugins or custom sources. Visit **Settings → Plugins** or **Settings → Custom Sources** to import your own lawful sources, or play local downloaded files immediately.
+- **Chorus Flame Gesture**: Tap **🔥** in the player bar to jump straight to the chorus; **long-press 🔥 on iPhone/iPad** or **right-click 🔥 on Mac** to open the quick menu for Chorus-Surfing Auto-Play, Listen Full Track, and 15s/30s/45s/60s/90s duration presets.
+
+---
+
+## 4. Building from Source
+
+```bash
+# 1. Clone repository
+git clone https://github.com/91vrvd/Coda.git
+cd Coda
+
+# 2. Run all test suites
+swift test --skip LyricsSynchronizationTests
+swift test --filter LyricsSynchronizationTests
+./Scripts/test-streaming-playback.sh
+
+# 3. Build macOS Release app (.build/app/Coda.app)
+./Scripts/build-app.sh release
+
+# 4. Build iOS Release app (requires Xcode)
+xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
+  -configuration Release -destination 'generic/platform=iOS' \
+  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+```
+
+---
+
+## 5. Version Iteration History
+
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-Studio`:
+- English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
+- 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## 6. Credits & Open-Source License (AGPL-3.0)
+
+Standing on the shoulders of awesome open-source work (see [ThirdPartyNotices/README.md](ThirdPartyNotices/README.md) for full license texts and modification details):
+
+| Repository | Role in Coda Studio | License |
+| :--- | :--- | :--- |
+| **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** | **Direct upstream project** (native SwiftUI architecture, Cover Flow, plugin runtime, aggregate library) | AGPL-3.0 |
+| **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | Embedded offline **19-mode kinetic lyric visualizer & 6 background renderers** (v0.8.4, see [Folia.md](ThirdPartyNotices/Folia.md)) & plugin capability schema | AGPL-3.0 |
+| [missuo/kumone](https://github.com/missuo/kumone) | Upstream ancestor project | LGPL-3.0 |
+| [youshen2/MeloX](https://github.com/youshen2/MeloX) | Dual-deck playback engine, AutoMix, verbatim lyrics & scroll transitions | GPL-3.0-only |
+| [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | Beat-tracking Core ML model for AutoMix (converted via MeloX) | CC BY 4.0 |
+| [dimitris-c/AudioStreaming](https://github.com/dimitris-c/AudioStreaming) | Core streaming audio pipeline | MIT |
+| [amll-dev/amll-ttml-db](https://github.com/amll-dev/amll-ttml-db) | Verbatim TTML lyrics (fetched at runtime) | CC0-1.0 |
+| [WXRIW/Lyricify-Lyrics-Helper](https://github.com/WXRIW/Lyricify-Lyrics-Helper) | Multi-provider lyrics fetching & KRC decoding | Apache-2.0 |
+| [sodahub-org/libresoda](https://github.com/sodahub-org/libresoda) · [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api) | Audio/lyric format decryption | AGPL-3.0 |
+| [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) · [lucide-icons/lucide](https://github.com/lucide-icons/lucide) · [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle) | Models, icons & macOS components | MIT / ISC |
+
+Released under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** (adapted GPL-3.0 files retain their original license; see [COPYING](COPYING)). Secondary development & maintenance by **[91vrvd](https://github.com/91vrvd)**. All media rights belong to their respective copyright holders.

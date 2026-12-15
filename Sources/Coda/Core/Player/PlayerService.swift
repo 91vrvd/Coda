@@ -136,6 +136,7 @@ final class PlayerService: ObservableObject {
         didSet {
             updateLyricsCursor(at: livePlaybackTime)
             lyricsCursor.seekRevision &+= 1
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
     var lyricsTimeOffset: TimeInterval { Double(lyricsTimingSteps) / 10 }
@@ -245,6 +246,8 @@ final class PlayerService: ObservableObject {
     }
 
     @Published private(set) var isFMMode = false
+    /// Whether the active queue originated from Recommendations / Daily / FM / Explore / Radar.
+    @Published private(set) var isRecommendationPlayback = false
     /// The QQ listening mode FM is playing; nil is the regular FM feed.
     @Published private(set) var qqFMSceneID: String?
     @Published private(set) var fmUpcoming: [Track] = []
@@ -316,9 +319,22 @@ final class PlayerService: ObservableObject {
     /// karaoke highlighting (the published `progress` is intentionally coarse).
     var livePlaybackTime: TimeInterval {
         if let pendingSeek, engine.itemID == pendingSeek.itemID { return pendingSeek.target }
-        return engine.currentPlaybackTime ?? progress
+        if let current = engine.currentPlaybackTime, current.isFinite {
+            return current
+        }
+        if isPlaying, !isBuffering, let anchor = lastPlaybackClockAnchor {
+            let delta = max(0, ProcessInfo.processInfo.systemUptime - anchor.uptime)
+            let rate = max(0.25, Double(engine.rate))
+            let projected = anchor.time + delta * rate
+            if duration > 0 {
+                return min(projected, duration)
+            }
+            return projected
+        }
+        return progress
     }
-    private var pendingSeek: (target: TimeInterval, itemID: UUID)?
+    private var lastPlaybackClockAnchor: (time: TimeInterval, uptime: TimeInterval)?
+    private var pendingSeek: (target: TimeInterval, itemID: UUID, requestedAt: ContinuousClock.Instant)?
     private var seekCompletion: (@MainActor () -> Void)?
     private var clockSampling: Task<Void, Never>?
     private var lyricsResync: Task<Void, Never>?
@@ -400,10 +416,12 @@ final class PlayerService: ObservableObject {
             PlaybackDiagnostics.note("sleep timer pause")
             self?.pause()
         }
+        #if os(macOS)
         // Stopping after this song means no hand-over into the next one.
         sleepTimer.onStateChange = { [weak self] state in
             if state == .endOfCurrentTrack { self?.cancelAutoMixPreparation() }
         }
+        #endif
         // The iPad uses the system volume control; avoid a second persisted
         // gain underneath it. Other layouts retain their in-app volume control.
         #if os(iOS)
@@ -413,16 +431,16 @@ final class PlayerService: ObservableObject {
         volume = UserDefaults.standard.object(forKey: "player.volume") as? Float ?? 0.8
         #endif
         engine.volume = volume
+        AudioStudioManager.shared.onRenderConfigurationChanged = { [weak self] config in
+            self?.engine.applyStudioConfiguration(config)
+        }
+        AudioStudioManager.shared.broadcast()
         repeatMode = UserDefaults.standard.string(forKey: "player.repeat")
             .flatMap(RepeatMode.init) ?? .off
 
         #if os(iOS)
-        do {
-            try setSessionCategory(mixing: sessionMixesWithOthers)
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            print("Failed to activate audio session: \(error)")
-        }
+        BluetoothAudioMonitor.shared.refreshRoute()
+        ensureAudioSessionActiveForPlayback()
         // @Published delivers before the setting is stored; apply afterwards.
         mixSettingObservation = SettingsManager.shared.$mixWithOtherApps
             .removeDuplicates().dropFirst().sink { [weak self] _ in
@@ -436,6 +454,43 @@ final class PlayerService: ObservableObject {
         ) { [weak self] note in
             MainActor.assumeIsolated {
                 self?.handleAudioInterruption(note)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                self?.handleSecondaryAudioHint(note)
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.hasCurrentTrack {
+                    self.ensureAudioSessionActiveForPlayback()
+                    NowPlayingManager.shared.forceRefresh(player: self)
+                }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                BluetoothAudioMonitor.shared.refreshRoute()
+                if self.wasPlayingBeforeInterruption,
+                   !self.isPlaying,
+                   AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+                    smartCoexistence: SettingsManager.shared.mixWithOtherApps,
+                    hasCurrentTrack: self.hasCurrentTrack,
+                    otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying
+                   ) {
+                    self.wasPlayingBeforeInterruption = false
+                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: false)
+                }
+                self.refreshPlaybackPresentation()
+                if self.clockIsActive {
+                    self.startClockSampling()
+                }
             }
         }
         // Pause when the output route disappears (headphones unplugged).
@@ -454,10 +509,21 @@ final class PlayerService: ObservableObject {
                 guard let self,
                       let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+                BluetoothAudioMonitor.shared.refreshRoute()
                 let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue)
                 PlaybackDiagnostics.note("route change reason=\(reasonValue) outputs=\(outputs) playing=\(self.isPlaying)")
-                guard reason == .oldDeviceUnavailable, self.isPlaying else { return }
-                self.pause()
+                switch reason {
+                case .oldDeviceUnavailable:
+                    if self.isPlaying { self.pause() }
+                case .newDeviceAvailable, .override, .categoryChange:
+                    self.applyMixSetting()
+                    if self.isPlaying {
+                        self.ensureAudioSessionActiveForPlayback()
+                    }
+                    self.refreshCarBluetoothNowPlaying()
+                default:
+                    break
+                }
             }
         }
         // The media server restarted: every audio object is gone, ours too.
@@ -472,6 +538,13 @@ final class PlayerService: ObservableObject {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    let inBg = UIApplication.shared.applicationState == .background
+                    AudioSpectrum.shared.setBackgroundBypass(inBg)
+                    AudioSpectrum.shared.setPowerSaverBypass(SettingsManager.shared.lowPowerMode)
+                    if !inBg {
+                        self.refreshPlaybackPresentation()
+                        if self.clockIsActive { self.startClockSampling() }
+                    }
                     PlaybackDiagnostics.note("app \(label) playing=\(self.isPlaying) engine=\(self.engine.state) "
                         + "resolving=\(self.trackResolution != nil) at=\(Int(self.progress))")
                 }
@@ -527,43 +600,145 @@ final class PlayerService: ObservableObject {
 
     #if os(iOS)
     private var wasPlayingBeforeInterruption = false
-    private var sessionMixesWithOthers = SettingsManager.shared.mixWithOtherApps
+    private var interruptionBeganAt: Date?
+    private var otherAppFinishWatcherTask: Task<Void, Never>?
+    private var interruptionWatcherBgTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var sessionMixesWithOthers = false
     private var mixSettingObservation: AnyCancellable?
+    private var backgroundTransitionTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var carRefreshTask: Task<Void, Never>?
+
+    /// Never pins raw `.mixWithOthers` on the primary playback session — Apple's iOS MediaRemote
+    /// strips Lock Screen, Control Center, and Dynamic Island controls whenever `.mixWithOthers` is set.
+    /// Standard `.playback` yields cleanly to other media apps (Douyin, Bilibili, WeChat voice) and
+    /// automatically reclaims Lock Screen / Dynamic Island & resumes as soon as the other app finishes.
+    private var effectiveSessionMixing: Bool { false }
 
     /// The long-form policy and `mixWithOthers` cannot be combined.
+    /// Falls back gracefully from `.longFormAudio` to `.default` if LiveContainer or a route rejects it.
     private func setSessionCategory(mixing: Bool) throws {
-        try AVAudioSession.sharedInstance().setCategory(
-            .playback, mode: .default,
-            policy: mixing ? .default : .longFormAudio,
-            options: mixing ? .mixWithOthers : [])
+        let session = AVAudioSession.sharedInstance()
+        if mixing {
+            try session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
+            return
+        }
+        do {
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+        } catch {
+            try session.setCategory(.playback, mode: .default, options: [])
+        }
+    }
+
+    private func ensureAudioSessionActiveForPlayback() {
+        let mixing = effectiveSessionMixing
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try setSessionCategory(mixing: mixing)
+            sessionMixesWithOthers = mixing
+            try session.setActive(true)
+        } catch {
+            do {
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } catch {
+                RunLogStore.shared.log(
+                    category: .bluetooth,
+                    level: .error,
+                    message: "激活音频会话失败：\(error.localizedDescription)（当前类别=\(session.category.rawValue)）"
+                )
+            }
+        }
+    }
+
+    /// Keeps the app alive across track changes, error fallbacks, and remote commands while locked
+    /// or connected to a car Bluetooth head unit.
+    func beginRemoteCommandBackgroundGuard(reason: String) {
+        ensureAudioSessionActiveForPlayback()
+        beginBackgroundTransitionTask(reason: reason, startSilentBridge: true)
+    }
+
+    private func beginBackgroundTransitionTask(reason: String, startSilentBridge: Bool = true) {
+        let previous = backgroundTransitionTaskID
+        backgroundTransitionTaskID = UIApplication.shared.beginBackgroundTask(withName: "Coda.\(reason)") { [weak self] in
+            Task { @MainActor in
+                self?.endBackgroundTransitionGuard()
+            }
+        }
+        if previous != .invalid {
+            UIApplication.shared.endBackgroundTask(previous)
+        }
+        if startSilentBridge,
+           SettingsManager.shared.backgroundTransitionKeepAlive,
+           UIApplication.shared.applicationState != .active {
+            ensureAudioSessionActiveForPlayback()
+            backgroundKeepAlive.update(needed: true)
+        }
+    }
+
+    private func endBackgroundTransitionGuard() {
+        let waiting = isPlaying && currentTrack != nil && engine.state != .playing
+        if !waiting || UIApplication.shared.applicationState == .active {
+            backgroundKeepAlive.update(needed: false)
+        }
+        if backgroundTransitionTaskID != .invalid {
+            let id = backgroundTransitionTaskID
+            backgroundTransitionTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+
+    /// Re-asserts audio session policy, remote commands, and Now Playing metadata twice
+    /// (at 0.35s and 1.2s) so LiveContainer, Lock Screen, Dynamic Island, and car Bluetooth
+    /// head units receive song info & controls immediately.
+    func refreshCarBluetoothNowPlaying() {
+        carRefreshTask?.cancel()
+        BluetoothAudioMonitor.shared.refreshRoute()
+        ensureAudioSessionActiveForPlayback()
+        NowPlayingManager.shared.forceRefresh(player: self)
+        let session = AVAudioSession.sharedInstance()
+        RunLogStore.shared.log(
+            category: .bluetooth,
+            level: .info,
+            message: "刷新锁屏/灵动岛/车机元数据：\(currentTrack?.name ?? "无")（输出：\(BluetoothAudioMonitor.shared.outputDeviceName)，会话：\(session.category.rawValue)）"
+        )
+        carRefreshTask = Task { @MainActor [weak self] in
+            for delayMS in [350, 1200] {
+                try? await Task.sleep(for: .milliseconds(delayMS))
+                guard !Task.isCancelled, let self else { return }
+                if self.isPlaying {
+                    self.ensureAudioSessionActiveForPlayback()
+                }
+                NowPlayingManager.shared.forceRefresh(player: self)
+            }
+        }
     }
 
     private func applyMixSetting() {
-        let mixing = SettingsManager.shared.mixWithOtherApps
+        let mixing = effectiveSessionMixing
         guard mixing != sessionMixesWithOthers else { return }
-        // Changing the policy can reroute the output: stop the hardware first
-        // and let the resume reactivate the session and restart the engine.
         let resumes = engine.state == .playing
         if resumes { engine.pause() }
         do {
             try setSessionCategory(mixing: mixing)
+            try AVAudioSession.sharedInstance().setActive(true)
             sessionMixesWithOthers = mixing
         } catch {
-            // Keep the previous behavior, and the switch in step with it.
-            SettingsManager.shared.mixWithOtherApps = sessionMixesWithOthers
+            if !BluetoothAudioMonitor.shared.isRouteBluetoothOrCar {
+                SettingsManager.shared.mixWithOtherApps = sessionMixesWithOthers
+            }
             ToastCenter.shared.show("无法切换播放方式，请稍后重试")
         }
+        NowPlayingManager.shared.reassertRemoteCommands()
         guard resumes else { return }
         engine.play()
         isPlaying = engine.state == .playing || engine.state == .loading
-        NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
+        NowPlayingManager.shared.forceRefresh(player: self)
     }
-
 
     private func handleMediaServicesReset() {
         PlaybackDiagnostics.note("media services reset playing=\(isPlaying)")
-        try? setSessionCategory(mixing: sessionMixesWithOthers)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        ensureAudioSessionActiveForPlayback()
+        NowPlayingManager.shared.reassertRemoteCommands()
         guard isPlaying, let track = currentTrack else { return }
         startPlaying(track, resumeAt: progress)
     }
@@ -580,38 +755,167 @@ final class PlayerService: ObservableObject {
             + "engine=\(engine.state) app=\(Self.appStateName)")
         switch type {
         case .began where wasSuspended:
-            // Not a new interruption: the system took the session while the
-            // app was suspended, and says so once the app runs again. Playback
-            // is still wanted; restart the output instead of pausing.
             guard isPlaying else { return }
             if engine.isReady {
                 engine.pause()
                 engine.play()
             }
         case .began:
+            cancelOtherAppFinishWatcher()
             wasPlayingBeforeInterruption = isPlaying
+            interruptionBeganAt = Date()
             if isPlaying {
-                // Freeze decoding too, so resume can restart the hardware after
-                // the system releases our audio session.
                 engine.pause()
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 persistState()
+                if SettingsManager.shared.mixWithOtherApps {
+                    startOtherAppFinishWatcher()
+                }
             }
         case .ended:
-            let optionsValue = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-            let shouldResume = wasPlayingBeforeInterruption && options.contains(.shouldResume)
+            cancelOtherAppFinishWatcher()
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0)
+            let hasShouldResume = options.contains(.shouldResume)
+            let smartCoexist = SettingsManager.shared.mixWithOtherApps
+            let wasPlaying = wasPlayingBeforeInterruption
+            let elapsed = interruptionBeganAt.map { Date().timeIntervalSince($0) } ?? 0
             wasPlayingBeforeInterruption = false
-            guard shouldResume else { return }
-            engine.play()
-            isPlaying = engine.state == .playing || engine.state == .loading
-            NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
+            interruptionBeganAt = nil
+
+            let settleDelayNS: UInt64 = hasShouldResume ? 0 : 350_000_000
+            Task { @MainActor [weak self] in
+                if settleDelayNS > 0 {
+                    try? await Task.sleep(nanoseconds: settleDelayNS)
+                }
+                guard let self else { return }
+                let otherPlaying = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                if AudioInterruptionRecoveryPolicy.shouldAutoResume(
+                    smartCoexistence: smartCoexist,
+                    wasPlayingBeforeInterruption: wasPlaying,
+                    hasShouldResumeOption: hasShouldResume,
+                    interruptionDuration: elapsed,
+                    otherAudioPlaying: otherPlaying
+                ) {
+                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                } else if AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+                    smartCoexistence: smartCoexist,
+                    hasCurrentTrack: self.hasCurrentTrack,
+                    otherAudioPlaying: otherPlaying
+                ) {
+                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: false)
+                }
+            }
         @unknown default:
             break
         }
     }
+
+    private func handleSecondaryAudioHint(_ note: Notification) {
+        guard SettingsManager.shared.mixWithOtherApps,
+              let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+        if hint == .end {
+            let otherPlaying = AVAudioSession.sharedInstance().isOtherAudioPlaying
+            if AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+                smartCoexistence: true,
+                hasCurrentTrack: hasCurrentTrack,
+                otherAudioPlaying: otherPlaying
+            ) {
+                reclaimNowPlayingAfterOtherAppFinished(resumePlayback: wasPlayingBeforeInterruption)
+                wasPlayingBeforeInterruption = false
+                interruptionBeganAt = nil
+            }
+        }
+    }
+
+    private func startOtherAppFinishWatcher() {
+        cancelOtherAppFinishWatcher()
+        interruptionWatcherBgTaskID = UIApplication.shared.beginBackgroundTask(withName: "Coda.AudioCoexistenceWatcher") { [weak self] in
+            Task { @MainActor in
+                self?.cancelOtherAppFinishWatcher()
+            }
+        }
+        otherAppFinishWatcherTask = Task { @MainActor [weak self] in
+            defer { self?.endInterruptionWatcherBgTask() }
+            var sawOtherAudioActive = false
+            var consecutiveSilentTicks = 0
+            for _ in 0..<28 {
+                try? await Task.sleep(nanoseconds: 900_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard !self.isPlaying, self.wasPlayingBeforeInterruption else { return }
+                let otherPlaying = AVAudioSession.sharedInstance().isOtherAudioPlaying
+                if otherPlaying {
+                    sawOtherAudioActive = true
+                    consecutiveSilentTicks = 0
+                } else if sawOtherAudioActive || (self.interruptionBeganAt.map { Date().timeIntervalSince($0) >= 2.2 } ?? false) {
+                    consecutiveSilentTicks += 1
+                    if AudioInterruptionRecoveryPolicy.shouldTriggerWatcherRecovery(
+                        consecutiveSilentTicks: consecutiveSilentTicks,
+                        otherAudioPlaying: otherPlaying,
+                        smartCoexistence: SettingsManager.shared.mixWithOtherApps
+                    ) {
+                        self.wasPlayingBeforeInterruption = false
+                        self.interruptionBeganAt = nil
+                        self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private func cancelOtherAppFinishWatcher() {
+        otherAppFinishWatcherTask?.cancel()
+        otherAppFinishWatcherTask = nil
+        endInterruptionWatcherBgTask()
+    }
+
+    private func endInterruptionWatcherBgTask() {
+        if interruptionWatcherBgTaskID != .invalid {
+            let id = interruptionWatcherBgTaskID
+            interruptionWatcherBgTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+
+    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+        ensureAudioSessionActiveForPlayback()
+        NowPlayingManager.shared.reassertRemoteCommands()
+        if resumePlayback && hasCurrentTrack {
+            engine.play()
+            isPlaying = engine.state == .playing || engine.state == .loading
+        }
+        NowPlayingManager.shared.forceRefresh(player: self)
+    }
+    #else
+    func refreshCarBluetoothNowPlaying() {
+        BluetoothAudioMonitor.shared.refreshRoute()
+        NowPlayingManager.shared.forceRefresh(player: self)
+    }
     #endif
+
+    /// Batch-append multiple tracks to the Up Next queue without interrupting current playback.
+    @discardableResult
+    func addTracksToPlayNext(_ tracks: [Track]) -> Int {
+        let currentID = currentTrack?.id
+        var existingIDs = Set(playNextList.map(\.id))
+        var appended: [Track] = []
+        appended.reserveCapacity(tracks.count)
+        for track in tracks {
+            if track.id == currentID { continue }
+            guard existingIDs.insert(track.id).inserted else { continue }
+            appended.append(track)
+        }
+        guard !appended.isEmpty else { return 0 }
+        playNextList.append(contentsOf: appended)
+        if currentTrack == nil {
+            advanceToNext(userInitiated: true)
+        } else {
+            ToastCenter.shared.show("已将 \(appended.count) 首歌曲加入待播放列表")
+        }
+        return appended.count
+    }
 
     // MARK: - Entry points
 
@@ -619,12 +923,13 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil) {
+              context: PlayContext? = nil, isRecommendation: Bool? = nil) {
         guard !tracks.isEmpty else { return }
         RunLog.info(.playback, "播放列表 \(tracks.count) 首，从 \(PlaybackDiagnostics.name(track ?? tracks[0])) 开始")
         tracks.forEach { PlatformCatalogStore.shared.restore($0) }
         if let context { recordRecent(context) }
         isFMMode = false
+        isRecommendationPlayback = isRecommendation ?? Self.inferRecommendationSource(source: source, context: context)
         queue = tracks
         self.source = source
         playNextList.removeAll()
@@ -658,7 +963,7 @@ final class PlayerService: ObservableObject {
                     ToastCenter.shared.show(String(localized: "此场景暂无推荐歌曲"))
                     return
                 }
-                self.play(tracks: batch.tracks, source: .qishuiFeed(batch.state, playlistID: nil))
+                self.play(tracks: batch.tracks, source: .qishuiFeed(batch.state, playlistID: nil), isRecommendation: true)
             case .failure(let error):
                 ToastCenter.shared.show(error.localizedDescription)
             }
@@ -710,6 +1015,9 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         } else {
+            #if os(iOS)
+            ensureAudioSessionActiveForPlayback()
+            #endif
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
@@ -731,6 +1039,10 @@ final class PlayerService: ObservableObject {
         }
         engine.pause()
         isPlaying = false
+        lastPlaybackClockAnchor = nil
+        #if os(iOS)
+        endBackgroundTransitionGuard()
+        #endif
         AudioSpectrum.shared.reset()
         NowPlayingManager.shared.updateElapsed(progress, rate: 0)
         persistState()
@@ -739,6 +1051,33 @@ final class PlayerService: ObservableObject {
     func next() {
         RunLog.info(.playback, "下一首（当前 \(currentTrack?.id ?? 0)）")
         advanceToNext(userInitiated: true)
+    }
+
+    /// Auto-advances to the next track when a Chorus Preview snippet completes.
+    func advanceFromChorusPreview() {
+        guard isPlaying else { return }
+        #if os(iOS)
+        beginBackgroundTransitionTask(reason: "chorus-preview-advance")
+        #endif
+        if sleepTimer.consumeEndOfCurrentTrack() {
+            pause()
+            return
+        }
+        RunLog.info(.playback, "高潮速听片段播完，自动切下一首（当前 \(currentTrack?.id ?? 0)）")
+        advanceToNext(userInitiated: false)
+    }
+
+    func markRecommendationPlayback(_ active: Bool) {
+        isRecommendationPlayback = active
+    }
+
+    private static func inferRecommendationSource(source: PlaySource, context: PlayContext?) -> Bool {
+        if case .daily = source { return true }
+        if case .qishuiFeed = source { return true }
+        if let kind = context?.kind, kind == .daily || kind == .fm || kind == .heartbeat {
+            return true
+        }
+        return false
     }
 
     func previous() {
@@ -804,23 +1143,27 @@ final class PlayerService: ObservableObject {
         localHistory.discontinuity()
         for reporter in platformReporters { reporter.willSeek(position: engine.currentPlaybackTime ?? progress) }
         let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
+        ChorusLocatorService.shared.onUserManualSeek(to: target)
         zzTrace("seek target=\(target) item=\(engine.itemID != nil) state=\(engine.state) progress=\(progress)")
         progress = target
         guard let itemID = engine.itemID else {
             updateLyricsCursor(at: target)
             lyricsCursor.seekRevision &+= 1
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
             persistState()
             completion?()
             return
         }
         seekCompletion?()
         cancelAutoMix()
-        pendingSeek = (target, itemID)
+        pendingSeek = (target, itemID, .now)
         seekCompletion = completion
+        lastPlaybackClockAnchor = (target, ProcessInfo.processInfo.systemUptime)
         engine.seek(to: target)
         updateLyricsCursor(at: target)
         lyricsCursor.seekRevision &+= 1
         NowPlayingManager.shared.updateElapsed(target, rate: 0)
+        NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         persistState()
     }
 
@@ -1137,11 +1480,16 @@ final class PlayerService: ObservableObject {
     private func finishSeek() {
         guard let pendingSeek, engine.itemID == pendingSeek.itemID else { return }
         self.pendingSeek = nil
+        let actual = engine.currentPlaybackTime
+        if let actual, actual.isFinite {
+            lastPlaybackClockAnchor = (actual, ProcessInfo.processInfo.systemUptime)
+        }
         progress = livePlaybackTime
         zzTrace("finishSeek progress=\(progress)")
         updateLyricsCursor(at: progress)
         lyricsCursor.seekRevision &+= 1
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(engine.rate))
+        NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         let completion = seekCompletion
         seekCompletion = nil
         completion?()
@@ -1156,6 +1504,7 @@ final class PlayerService: ObservableObject {
         engine.onEnded = nil
         engine.onFailure = nil
         pendingSeek = nil
+        lastPlaybackClockAnchor = nil
         let completion = seekCompletion
         seekCompletion = nil
         engine.clear()
@@ -1211,7 +1560,7 @@ final class PlayerService: ObservableObject {
             return .milliseconds(500)
         }
         #endif
-        return showsLyrics ? .milliseconds(33) : .milliseconds(200)
+        return showsLyrics ? (SettingsManager.shared.lowPowerMode ? .milliseconds(120) : .milliseconds(33)) : .milliseconds(200)
     }
 
     private func syncSpectrumSamplingEnabled() {
@@ -1220,9 +1569,8 @@ final class PlayerService: ObservableObject {
         #else
         let visible = MainWindowVisibility.shared.isVisible
         #endif
-        if AudioSpectrum.isSamplingEnabled != visible {
-            AudioSpectrum.isSamplingEnabled = visible
-        }
+        AudioSpectrum.shared.setBackgroundBypass(!visible)
+        AudioSpectrum.shared.setPowerSaverBypass(SettingsManager.shared.lowPowerMode)
     }
 
     private func superviseSoundGap() {
@@ -1262,9 +1610,31 @@ final class PlayerService: ObservableObject {
     }
 
     private func samplePlaybackClock() {
+        // Recover automatically if a seek already finished on the deck without clearing pendingSeek.
+        if let pending = pendingSeek {
+            if engine.itemID != pending.itemID {
+                pendingSeek = nil
+            } else if engine.state == .playing,
+                      let actual = engine.currentPlaybackTime, actual.isFinite {
+                finishSeek()
+            } else if pending.requestedAt.duration(to: .now) >= .seconds(5.0),
+                      engine.state == .playing || engine.state == .paused {
+                finishSeek()
+            }
+        }
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
-        samplePlaybackReporting(position: seconds, advancing: isPlaying && engine.state == .playing && !isBuffering)
+        let activelyAdvancing = isPlaying && engine.state == .playing && !isBuffering
+        if activelyAdvancing {
+            lastPlaybackClockAnchor = (seconds, ProcessInfo.processInfo.systemUptime)
+        } else {
+            lastPlaybackClockAnchor = nil
+        }
+        samplePlaybackReporting(position: seconds, advancing: activelyAdvancing)
+        if isPlaying, let loopTarget = AudioStudioManager.shared.abLoopJumpTarget(for: seconds) {
+            seek(to: loopTarget)
+            return
+        }
         updateLyricsCursor(at: seconds)
         if let actualDuration = engine.playbackDuration(referenceDuration: currentTrack?.duration ?? duration), abs(actualDuration - duration) > 0.1 {
             duration = actualDuration
@@ -1416,6 +1786,7 @@ final class PlayerService: ObservableObject {
         qishuiFeedDrained = false
         recordRecent(.fm)
         isFMMode = true
+        isRecommendationPlayback = true
         shuffleEnabled = false
         repeatMode = .off
         queue = []
@@ -1549,6 +1920,9 @@ final class PlayerService: ObservableObject {
         }
 
         guard isPlaying else { return }
+        #if os(iOS)
+        beginBackgroundTransitionTask(reason: "track-ended")
+        #endif
 
         if repeatMode == .one, !isFMMode {
             for reporter in platformReporters { reporter.restart() }
@@ -1611,6 +1985,10 @@ final class PlayerService: ObservableObject {
             consecutiveFailures = 0
         }
 
+        let localURL = localLease?.url
+        ChorusLocatorService.shared.onTrackWillStart(track: track)
+        AudioStudioManager.shared.handleTrackChanged(trackKey: "\(track.provider.rawValue):\(track.id)", localFileURL: localURL)
+        Task { await AccompanimentCoordinator.shared.handleTrackChanged(track) }
         NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
         persistState()
 
@@ -1854,14 +2232,48 @@ final class PlayerService: ObservableObject {
         guard isPlaying else {
             clearEngine()
             releaseCurrentPlaybackResources()
+            #if os(iOS)
+            endBackgroundTransitionGuard()
+            #endif
             return
         }
+        #if os(iOS)
+        let inBackground = UIApplication.shared.applicationState != .active
+        let allowBackgroundSkip = SettingsManager.shared.autoSkipUnplayableInBackground
+        if inBackground && !allowBackgroundSkip {
+            isPlaying = false
+            endBackgroundTransitionGuard()
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            return
+        }
+        let maxFailures = allowBackgroundSkip ? 8 : 5
+        if consecutiveFailures < maxFailures {
+            RunLogStore.shared.log(
+                category: .playback,
+                level: .warning,
+                message: "《\(track.name)》无法播放（连续第 \(consecutiveFailures) 首），自动切下一首"
+            )
+            beginBackgroundTransitionTask(reason: "skip-unplayable")
+            advancingAfterFailure = true
+            advanceToNext(userInitiated: false)
+        } else {
+            RunLogStore.shared.log(
+                category: .playback,
+                level: .error,
+                message: "连续 \(consecutiveFailures) 首歌曲无法播放，已自动暂停"
+            )
+            isPlaying = false
+            endBackgroundTransitionGuard()
+            NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+        }
+        #else
         if consecutiveFailures < 5 {
             advancingAfterFailure = true
             advanceToNext(userInitiated: false)
         } else {
             isPlaying = false
         }
+        #endif
     }
 
     private func loadResolvedURL(
@@ -2011,6 +2423,12 @@ final class PlayerService: ObservableObject {
             + (engine.error.map { " error=\(PlaybackFailure.describe($0))" } ?? ""))
         guard generation == resolveGeneration, installationID == engineInstallationID else { return .superseded }
         if loaded {
+            #if os(iOS)
+            if isPlaying {
+                ensureAudioSessionActiveForPlayback()
+            }
+            endBackgroundTransitionGuard()
+            #endif
             itemBecameReady(generation: generation)
             if track.platformSong?.source == .qishui, asset.url.isFileURL,
                let option = AudioQualityOption.qishuiLocal(url: asset.url, level: servedQuality, duration: duration) {
@@ -2020,6 +2438,7 @@ final class PlayerService: ObservableObject {
             updateLyricsCursor(at: progress)
             lyricsCursor.seekRevision &+= 1
             if isPlaying { scrobbleStartIfNeeded() }
+            ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: initialPosition, in: self)
             zzTrace("install loaded t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
         }
         return loaded ? .loaded : .failed
@@ -2218,12 +2637,40 @@ final class PlayerService: ObservableObject {
     }
 
     func loadCurrentLyricsIfNeeded() async {
-        guard lyrics == nil, let track = currentTrack else { return }
+        guard lyrics == nil, !lyricsSourceLoading, let track = currentTrack else { return }
         await loadLyrics(for: track, generation: resolveGeneration)
+    }
+
+    /// Exposes the active local file URL (cache or offline lease) for Karaoke & AI stem separation.
+    func activeLocalAudioURL(for trackID: Int) -> URL? {
+        guard currentTrack?.id == trackID else { return nil }
+        if let local = currentAudioURL, local.isFileURL, FileManager.default.fileExists(atPath: local.path) {
+            return local
+        }
+        if let offline = offlinePlaybackLease?.url, FileManager.default.fileExists(atPath: offline.path) {
+            return offline
+        }
+        return nil
+    }
+
+    /// Exposes the active stream URL so Karaoke/AI separation can cache audio on demand.
+    func activeRemoteAudioURL(for trackID: Int) -> URL? {
+        guard currentTrack?.id == trackID, let url = currentAudioURL, !url.isFileURL else { return nil }
+        return url
     }
 
     private func loadLyrics(for track: Track, generation: Int, userInitiated: Bool = false) async {
         guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+        if !userInitiated,
+           let binding = AccompanimentCoordinator.shared.lyricsBinding(for: track.id),
+           let boundLyrics = binding.parsedLyrics, !boundLyrics.isEmpty {
+            lyrics = boundLyrics
+            let source = LyricsSource.saved(for: track.id)
+            lyricsSource = source
+            resolvedLyricsSource = binding.resolvedSource ?? source
+            updateLyricsCursor(at: livePlaybackTime)
+            return
+        }
         if let pending = lyricsLoad, pending.trackID == track.id, pending.generation == generation {
             await pending.task.value
             return
@@ -2237,7 +2684,8 @@ final class PlayerService: ObservableObject {
         let source = LyricsSource.saved(for: track.id)
         if lyrics == nil { lyricsSource = source }
         lyricsSourceLoading = true
-        let task = Task { await fetchLyrics(for: track, generation: generation, source: source, requestID: requestID, userInitiated: userInitiated) }
+        let lookupTrack = (!userInitiated ? AccompanimentCoordinator.shared.lyricsBinding(for: track.id)?.originalTrack : nil) ?? track
+        let task = Task { await fetchLyrics(for: lookupTrack, generation: generation, source: source, requestID: requestID, userInitiated: userInitiated) }
         lyricsLoad = (track.id, generation, requestID, task)
         await task.value
         if lyricsLoad?.requestID == requestID {
@@ -2611,6 +3059,7 @@ final class PlayerService: ObservableObject {
         updateLyricsCursor(at: progress)
         lyricsCursor.seekRevision &+= 1
         if isPlaying { scrobbleStartIfNeeded() }
+        ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: 0, in: self)
         persistState()
         Task { await loadLyrics(for: track, generation: generation) }
         scheduleUpdatePrefetch()
@@ -2899,13 +3348,13 @@ final class PlayerService: ObservableObject {
     }
 
     /// Reloads a place from the recents list and starts playing it again.
-    func play(context: PlayContext) {
+    func play(context: PlayContext, isRecommendation: Bool? = nil) {
         // Personal FM is a stream, not a fixed list — restart it in place.
         guard context.kind != .fm else { return startFM() }
         Task {
             do {
                 guard let resolved = try await resolve(context) else { return }
-                play(tracks: resolved.tracks, source: resolved.source, context: context)
+                play(tracks: resolved.tracks, source: resolved.source, context: context, isRecommendation: isRecommendation)
             } catch {
                 ToastCenter.shared.show(error.localizedDescription)
             }

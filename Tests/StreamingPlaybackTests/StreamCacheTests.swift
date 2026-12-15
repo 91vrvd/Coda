@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import CodaCore
+@testable import DeckHarness
 
 final class StreamCacheTests: XCTestCase {
     func testOverlappingAndOutOfOrderPlaybackRangesProduceTheOriginalFile() async throws {

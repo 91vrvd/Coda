@@ -16,26 +16,24 @@ struct AboutSections: View {
                 if let commit = info.commit {
                     LabeledContent { Text(commit) } label: { Label("提交", systemImage: "arrow.triangle.branch") }
                 }
-                LabeledContent { Text(info.developer) } label: { Label("开发者", systemImage: "person") }
+                LabeledContent { Text(info.developerWithCustomAccount) } label: { Label("开发者", systemImage: "person") }
             }
             .textSelection(.enabled)
 
             AboutUpdateRows()
 
-            if let url = info.websiteURL {
-                AboutLinkRow(title: "官网", systemImage: "globe", detail: AppAboutInfo.displayAddress(url), url: url)
+            if let url = info.customRepositoryURL ?? info.repositoryURL {
+                AboutLinkRow(title: "GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right",
+                             detail: AppAboutInfo.displayAddress(url), url: url)
             }
             if let url = info.repositoryURL {
-                AboutLinkRow(title: "GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right",
-                             detail: info.repository, url: url)
+                AboutLinkRow(title: "上游原版仓库", systemImage: "arrow.triangle.branch",
+                             detail: AppAboutInfo.displayAddress(url), url: url)
             }
-            if let url = info.communityURL {
-                AboutLinkRow(title: "交流群", systemImage: "bubble.left.and.bubble.right", detail: "Telegram", url: url)
-            }
-            if let url = info.issuesURL {
+            if let url = info.customIssuesURL ?? info.issuesURL {
                 AboutLinkRow(title: "问题反馈", systemImage: "exclamationmark.bubble", detail: nil, url: url)
             }
-            if let url = info.releasesURL {
+            if let url = info.customReleasesURL ?? info.releasesURL {
                 AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: nil, url: url)
             }
 
@@ -61,30 +59,14 @@ struct AboutSections: View {
 }
 
 private struct AboutUpdateRows: View {
-    @EnvironmentObject private var settings: SettingsManager
-    #if os(macOS)
-    @ObservedObject private var updater = UpdaterManager.shared
-    #endif
-
     var body: some View {
-        Toggle(isOn: $settings.autoCheckUpdates) {
-            Label("启动时自动检查更新", systemImage: "clock.arrow.circlepath")
+        HStack(spacing: 10) {
+            Label("官方更新提示已关闭", systemImage: "checkmark.shield")
+            Spacer()
+            Text(AppAboutInfo.customEditionBadge)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
         }
-        Button {
-            #if os(iOS)
-            IOSUpdater.shared.check(interactive: true)
-            #else
-            updater.checkForUpdates()
-            #endif
-        } label: {
-            Label("检查更新", systemImage: "arrow.triangle.2.circlepath")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        #if os(macOS)
-        .disabled(!updater.canCheckForUpdates)
-        #endif
     }
 }
 

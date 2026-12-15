@@ -85,6 +85,7 @@ struct CustomAudioSource: AudioSource {
                     var score = stats.successRate(script.id, platform: platform) * 10
                     if platform == platforms(for: query.origin, declared: everyPlatform).first { score += 20 }
                     if last?.sourceID == script.id, last?.platform == platform { score += 50 }
+                    if stats.shouldDefer(script.id, platform: platform) { score -= 40 }
                     let known = tokenOrder.compactMap { token -> AudioSourceStream? in
                         let pin = CustomSourcePin(sourceID: script.id, sourceName: script.name, platform: platform, token: token)
                         return results.found(query, pin)?.stream
@@ -217,31 +218,45 @@ struct CustomAudioSource: AudioSource {
         return score
     }
 
+    private struct LoadedScriptRuntime: @unchecked Sendable {
+        let runtime: LXScriptRuntime
+        let capabilities: LXScriptRuntime.Capabilities
+    }
+
+    private struct ScriptLoadOutcome: @unchecked Sendable {
+        let id: String
+        let result: Result<LoadedScriptRuntime, Error>
+    }
+
     /// Loads every script once (in parallel) and works out the tiers each
     /// entry asks; a script that fails to load, or a platform it does not
     /// serve, answers no round.
     private static func prepare(_ states: [EntryState], goal: QualityRace.Goal, store: CustomSourceStore) async {
         let scripts = Array(Set(states.map(\.entry.scriptID)))
-        let loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = await withTaskGroup(
-            of: (String, Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>).self) { group in
+        let loaded: [String: Result<LoadedScriptRuntime, Error>] = await withTaskGroup(of: ScriptLoadOutcome.self) { group in
             for id in scripts {
                 group.addTask {
-                    do { return (id, .success(try await store.runtime(for: id))) } catch { return (id, .failure(error)) }
+                    do {
+                        let (runtime, capabilities) = try await store.runtime(for: id)
+                        return ScriptLoadOutcome(id: id, result: .success(LoadedScriptRuntime(runtime: runtime, capabilities: capabilities)))
+                    } catch {
+                        return ScriptLoadOutcome(id: id, result: .failure(error))
+                    }
                 }
             }
-            var loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = [:]
-            for await (id, result) in group { loaded[id] = result }
+            var loaded: [String: Result<LoadedScriptRuntime, Error>] = [:]
+            for await outcome in group { loaded[outcome.id] = outcome.result }
             return loaded
         }
         for state in states {
             switch loaded[state.entry.scriptID] {
-            case .success(let (runtime, capabilities))?:
-                guard let declared = capabilities[state.entry.platform] else {
+            case .success(let bundle)?:
+                guard let declared = bundle.capabilities[state.entry.platform] else {
                     state.firstError = AudioSourceMiss.noStream(String(localized: "不支持\(platformName(state.entry.platform))"))
                     state.done = true
                     continue
                 }
-                state.runtime = runtime
+                state.runtime = bundle.runtime
                 state.tokens = tokens(for: goal.wanted, declared: declared, spatial: goal.spatial)
             case .failure(let error)?:
                 state.firstError = error
@@ -600,7 +615,8 @@ struct CustomAudioSource: AudioSource {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
-        configuration.timeoutIntervalForRequest = 6
+        configuration.timeoutIntervalForRequest = 4.5
+        configuration.timeoutIntervalForResource = 6
         return URLSession(configuration: configuration)
     }()
 
@@ -742,8 +758,8 @@ struct CustomAudioSource: AudioSource {
 
     private static func probe(_ address: URL, ranged: Bool, decryptor: ContentDecryption.StreamDecryptor? = nil) async -> ProbeResult {
         let url = ContentDecryption.remote(address)
-        // Some servers take several seconds to send the first bytes of a large lossless file.
-        var request = URLRequest(url: url, timeoutInterval: 8)
+        // Some servers take a few seconds to send the first bytes of a large lossless file.
+        var request = URLRequest(url: url, timeoutInterval: 4.5)
         if ranged { request.setValue("bytes=0-41", forHTTPHeaderField: "Range") }
         request.setValue(lxUserAgent, forHTTPHeaderField: "User-Agent")
         guard let (bytes, response) = try? await probeSession.bytes(for: request),
@@ -789,7 +805,7 @@ struct CustomAudioSource: AudioSource {
 
     /// 42 bytes from `offset`, or nil when the server will not send them.
     private static func audioBytes(of url: URL, from offset: Int, decryptor: ContentDecryption.StreamDecryptor? = nil) async -> Data? {
-        var request = URLRequest(url: url, timeoutInterval: 8)
+        var request = URLRequest(url: url, timeoutInterval: 4.5)
         request.setValue("bytes=\(offset)-\(offset + 41)", forHTTPHeaderField: "Range")
         request.setValue(lxUserAgent, forHTTPHeaderField: "User-Agent")
         guard let (bytes, response) = try? await probeSession.bytes(for: request),

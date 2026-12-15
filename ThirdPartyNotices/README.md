@@ -6,6 +6,7 @@
 
 | 仓库 | 许可证 | 说明 |
 | --- | --- | --- |
+| [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) | AGPL-3.0-or-later（[LICENSE](../LICENSE)） | 本复刻增强版（`91vrvd/Coda`）的直接上游项目，完整保留原作者版权与许可协议。 |
 | [missuo/kumone](https://github.com/missuo/kumone) | LGPL-3.0（[Kumone-LGPL-3.0.txt](Kumone-LGPL-3.0.txt)） | Coda 的上游项目。保留原作者版权；派生前的版本历史见[上游变更记录](https://github.com/missuo/kumone/blob/main/CHANGELOG.md)。 |
 
 ## 2. 本仓库中集成或改编的代码与资源
@@ -24,6 +25,7 @@
 | [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api)（提取自 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)） | 0.1.2 | AGPL-3.0 | `Core/Decryption/LyricDecryption.swift`（`lrcx` 逐字时间还原） | [Bodian.md](Bodian.md) |
 | [sodahub-org/sodam](https://github.com/sodahub-org/sodam) | `a378433` | 见上游 NOTICE | `Features/Home/QishuiModeIcons` 图标 | [Qishui-API.md](Qishui-API.md) |
 | [lucide-icons/lucide](https://github.com/lucide-icons/lucide) | — | ISC | 播放器、歌词、收藏等按钮图标 | [Lucide.md](Lucide.md) |
+| [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) | v0.8.4 | AGPL-3.0 | `Sources/Coda/Features/Player/FoliaStageBundle/`（离线内嵌 19 套动态歌词舞台与 6 套背景渲染器） | [Folia.md](Folia.md) |
 
 插件系统沿用了 [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)（AGPL-3.0）Folium 2 音源模组的能力 id、成员名与数据形状（`Core/Plugins`、`PluginSDK`）。
 

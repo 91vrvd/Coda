@@ -101,6 +101,10 @@ enum RubyAttributedString {
     private static func font(
         _ size: CGFloat, _ weight: PlatformFont.Weight, _ rounded: Bool
     ) -> PlatformFont {
+        if let customName = LyricFontLibrary.fontName,
+           let custom = PlatformFont(name: customName, size: size) {
+            return custom
+        }
         let base = PlatformFont.systemFont(ofSize: size, weight: weight)
         guard rounded, let descriptor = base.fontDescriptor.withDesign(.rounded) else { return base }
         #if os(macOS)
@@ -148,6 +152,7 @@ enum RubyAttributedString {
 /// asks the framesetter how tall the line will be at the proposed width, which
 /// keeps the view participating in normal SwiftUI sizing and wrapping.
 struct RubyText: View, Animatable {
+    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
     private var segments: [RubySegment]
     private var size: CGFloat
     private var weight: Font.Weight
@@ -194,6 +199,7 @@ struct RubyText: View, Animatable {
     }
 
     var body: some View {
+        let _ = lyricFonts.selection
         let style = RubyAttributedString.Style(
             size: size,
             weight: weight.platform,

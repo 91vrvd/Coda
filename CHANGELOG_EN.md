@@ -1,0 +1,63 @@
+# Changelog (Coda Studio · 91vrvd Fork)
+
+> Language: [中文](CHANGELOG.md) · **English**
+> Forked from **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** (GNU AGPL-3.0). Public source and release builds ship strictly clean with zero bundled third-party audio sources or platform plugins.
+
+---
+
+## v0.1.7-studio.1 (2026-12-15 · First Public Compliant Release)
+
+Rebased cleanly onto upstream **Coda v0.1.7**, consolidating all Studio enhancements from `v0.1.4 → v0.1.7` with strict open-source compliance and full bilingual documentation.
+
+### Major Additions
+- **Unified Cross-Platform Collection (Live Sync-Follow)**:
+  - Automatically merges Liked Songs across all signed-in platforms into one native playlist that updates in real time on account changes, library refreshes, and heart/unheart toggles.
+  - Manage included playlists per platform via **Settings → Merged Collection & Chorus Preview** or the in-playlist **Manage** button; supports cross-platform title+artist deduplication (preserving Live/Remix versions), 3 sort modes (Interleaved / Platform Order / Title), platform filter chips, in-playlist search, and credential-free instant cold-start cache.
+- **Music Chorus Locator & Automatic Chorus-Surfing Preview Mode**:
+  - 3-layer zero-idle chorus resolution (NetEase official millisecond chorus timestamps → universal offline repeated-chorus lyric detector with beat-1 walk-back → golden-section fallback) with glowing scrubber highlights and 1-tap 🔥 jump buttons across Now Playing, Folia, and Driving Mode.
+  - Customizable chorus listening duration (**15s / 30s / 45s / 60s / 90s** presets + **10–180s** slider/stepper, default 30s) and scope (**All Playback** vs **Recommendations & Explore Only**); auto-advances straight to the next song's chorus with iOS background transition keep-alive.
+  - Scrubbing away from the chorus or choosing **Listen Full Track** lets the current track finish in full and resumes chorus-surfing on the next song.
+  - Unified native **iOS long-press 🔥 / macOS right-click 🔥** quick dropdown menu across Now Playing, Folia, Driving Mode, and Recommendations, plus a clear gesture guide in Settings.
+- **Offline Embedded `folia-major` (19 Visualizers + 6 Backgrounds) & Pure Video Casting**:
+  - Embedded [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) v0.8.4 offline with seamless edge-to-edge rendering, normal HUD bar + instant-hide Full-Screen Immersive Mode (customizable 3–120s auto-hide, default 15s).
+  - Dedicated 16:9 external-display / Apple TV second-screen Folia stage on iOS, 1-tap external display full-screen projection on macOS, restored native AirPlay video picker, and LAN QR-code real-time SSE casting with honest status detection and 90s idle shutdown.
+- **Stepless Varispeed Pitch Compensation (0%–100%)**:
+  - Added continuous `AVAudioUnitVarispeed` compensation across `AudioPlayer`, `StemMixerPlayer`, Audio Studio, and Driving Mode to eliminate phase-vocoder artifacts when pitching tracks down, keeping lyric/Folia/Lock-Screen clocks perfectly aligned.
+- **Custom Lyric Fonts & Real WebGL Folia Lyric Share Cards**:
+  - Import local `.ttf / .otf / .ttc` fonts with CoreText dynamic registration and persistent selection.
+  - Long-press lyrics to multi-select lines and render live WebGL frames across all 19 Folia styles, with zoomed preview, editable right signature (default `91vrvd`), and a pinned non-editable **`GitHub:91vrvd`** watermark.
+- **NetEase Podcasts, Direct-Like to Origin Platform & Locate Current Track**:
+  - Browse and play subscribed NetEase Podcasts directly in Library; toggle Direct-Like to save hearts directly to each song's own origin platform; locate currently playing tracks inside long playlists.
+- **Configurable iOS Portrait Lyrics Auto-Fullscreen Delay**:
+  - Replaced the hardcoded 3-second idle collapse with a configurable setting (default **15s**; choices `3 / 5 / 10 / 15 / 20 / 30 / 45 / 60s` or **Never Auto-Fullscreen**).
+
+### Deep Fixes & Engineering Improvements
+- Fixed silent dry playback / zero-reverb preset silence on iOS 17+ devices.
+- Fixed flat/over-compressed output (`AUPeakLimiter` `PreGain = 0.0`, removed double limiting and hidden iOS AutoMix compressor).
+- Fixed pitch-down metallic distortion (`AVAudioUnitTimePitch.overlap` raised to 24 iOS / 32 macOS), AutoMix overwriting speed, and Eco Mode blocking manual tuning.
+- Fixed Folia stage freeze on background switch/focus changes (removed `rAF` hijack, added clock re-lock pulses) and reduced thermal/GPU load.
+- Fixed `SIGABRT` exclusivity crash when dismissing Lyric Share Studio, iPhone preview overflow, and keyboard dismissal.
+- Overhauled song recognition resampling/channel mixing/iOS Bluetooth recovery and restored the search-bar button; filtered signed-out Spotify from aggregated search.
+- Fixed MacBook split-lyrics width threshold (`1180 → 820`) and eliminated repeated macOS Keychain password prompts using local `0600` credential storage.
+- Stripped all bundled custom audio-source JSONs, default source subscriptions, bundled `.codaplugin` packages, and preset plugin indexes for full public open-source compliance.
+
+---
+
+## v0.1.6-Studio (Historical Milestone)
+- Integrated upstream v0.1.6 features: AMLL TTML verbatim lyrics, Listening Report poster export, custom source latency/success ranking, AutoMix hand-over badge, and Master/Atmos quality tiers.
+- Fixed LiveContainer Lock Screen & Control Center playback controls, split text/cover lyric toggles to eliminate Dynamic Island cover flicker, added long-press Dynamic Island floating HUD, and introduced smart audio coexistence recovery.
+- Added Safari-style compact capsule bottom bar, two-finger quick control hub, compact square featured cards with drag reordering, toggleable listening stats with clickable top songs/artists, and unified MP3 download export.
+
+---
+
+## v0.1.5-Studio (Historical Milestone)
+- Merged upstream Coda v0.1.5 while preserving all Studio features and disabling upstream overwrite prompts.
+- Completely rebuilt Karaoke Studio on a 48 kHz PCM preparer, native `AVAudioEngine` pipeline, and vDSP auto-alignment with countdown, pause/resume/restart, bleed-free vocal/instrumental switching, isolated review lyrics, and multitrack remix export.
+- Added Car Bluetooth lyrics sync & offset calibration, Driving Mode with oversized controls, collapsible DSP/tuning cards, and slide-over queue drawer.
+- Added system-audio song recognition, in-app volume controls, custom sleep timer, audition-in-place similar songs, background unplayable-track auto-skip, collapsible/reorderable platform library shelves, Low-Power Eco Mode, crash-safe Run Logs, and Apple-device Pro DSP presets.
+
+---
+
+## v0.1.4-Studio (Initial Studio Baseline)
+- Established the Studio architecture atop Coda v0.1.4: Pro DSP engine & 10-band EQ, online accompaniment & optional local AI stem separation framework, initial Karaoke Studio, search history, semitone pitch & tempo tuning, and multi-platform song recognition.
+- Fixed light/dark contrast glitches, NetEase login crash on iOS, and iOS runtime `TaskGroup` tuple crashes.

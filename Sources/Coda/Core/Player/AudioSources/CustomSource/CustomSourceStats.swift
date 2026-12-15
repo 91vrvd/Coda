@@ -61,23 +61,40 @@ final class CustomSourceStats {
         }
     }
 
+    private var recentFailures: [String: (count: Int, lastAt: Date)] = [:]
+    private var recentSuccesses: [String: Date] = [:]
+
     /// What a request found, for ranking platforms and tiers; nil records nothing.
     func note(_ id: String, platform: String, token: String, found: Bool?) {
         guard let found else { return }
+        let pairKey = "\(id)|\(platform)"
         var stats = entries[id, default: Entry()].platforms[platform] ?? PlatformStats()
         var tier = stats.tokens[token] ?? TokenStats()
         if found {
             stats.ok += 1
             tier.ok += 1
+            recentFailures.removeValue(forKey: pairKey)
+            recentSuccesses[pairKey] = Date()
         } else {
             stats.miss += 1
             tier.miss += 1
             tier.lastMiss = Date()
+            let prev = recentFailures[pairKey]?.count ?? 0
+            recentFailures[pairKey] = (prev + 1, Date())
         }
         stats.tokens[token] = tier
         entries[id, default: Entry()].platforms[platform] = stats
         entries[id]?.lastUsed = Date()
         scheduleSave()
+    }
+
+    /// Defers a script+platform pair for 45 seconds after 2+ recent consecutive misses.
+    func shouldDefer(_ id: String, platform: String, at now: Date = Date()) -> Bool {
+        let pairKey = "\(id)|\(platform)"
+        guard let failure = recentFailures[pairKey], failure.count >= 2 else { return false }
+        if let successAt = recentSuccesses[pairKey], successAt > failure.lastAt { return false }
+        let age = now.timeIntervalSince(failure.lastAt)
+        return age >= 0 && age < 45 && successRate(id, platform: platform) < 0.5
     }
 
     /// How likely a lookup on this platform is to work, from 0 to 1; one half

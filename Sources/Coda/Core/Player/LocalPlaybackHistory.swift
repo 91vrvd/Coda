@@ -128,6 +128,7 @@ final class LocalHistoryRecorder {
     private let log: ListeningLog
     private let clock: () -> TimeInterval
     private let now: () -> Date
+    private let isLoggingEnabled: () -> Bool
     private var track: Track?
     private var listening = PlaybackListeningAccumulator()
     private var recorded = false
@@ -136,11 +137,16 @@ final class LocalHistoryRecorder {
 
     init(history: LocalPlaybackHistory? = nil, log: ListeningLog? = nil,
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-         now: @escaping () -> Date = { .now }) {
+         now: @escaping () -> Date = { .now },
+         isLoggingEnabled: (() -> Bool)? = nil) {
         self.history = history ?? .shared
-        self.log = log ?? .shared
+        let resolvedLog = log ?? .shared
+        self.log = resolvedLog
         self.clock = clock
         self.now = now
+        self.isLoggingEnabled = isLoggingEnabled ?? {
+            resolvedLog === ListeningLog.shared ? SettingsManager.shared.listeningStatsEnabled : true
+        }
     }
 
     func begin(_ track: Track) {
@@ -179,6 +185,7 @@ final class LocalHistoryRecorder {
     }
 
     private func logListening() {
+        guard isLoggingEnabled() else { return }
         guard let track, var event, listening.seconds > loggedSeconds else { return }
         event.seconds = listening.seconds
         self.event = event

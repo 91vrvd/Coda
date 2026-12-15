@@ -73,11 +73,83 @@ final class CustomSourceStore: ObservableObject {
     private var loading: [String: (token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>)] = [:]
     private let fileURL: URL
 
-    init(fileURL: URL = CodaDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json")) {
+    nonisolated static var bundledStudioSourcesURL: URL? {
+        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
+        return bundle.url(forResource: "LXStudioSources", withExtension: "json")
+    }
+
+    nonisolated static var bundledFreeSourcesURL: URL? {
+        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
+        return bundle.url(forResource: "LXFreeSources", withExtension: "json")
+    }
+
+    nonisolated static var bundledCatalogSourcesURL: URL? {
+        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
+        return bundle.url(forResource: "LXCatalog", withExtension: "json")
+    }
+
+    struct BundledFreeCatalog: Codable {
+        let sources: [CustomSource]
+        let preferredNames: [String]
+    }
+
+    private convenience init() {
+        let file = CodaDirectories.applicationSupport("CustomSources").appendingPathComponent("sources.json")
+        self.init(
+            fileURL: file,
+            catalogURL: Self.bundledCatalogSourcesURL,
+            freeSourcesURL: Self.bundledFreeSourcesURL,
+            studioSourcesURL: Self.bundledStudioSourcesURL
+        )
+    }
+
+    init(
+        fileURL: URL,
+        catalogURL: URL? = nil,
+        freeSourcesURL: URL? = nil,
+        studioSourcesURL: URL? = nil
+    ) {
         self.fileURL = fileURL
         if let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([CustomSource].self, from: data) {
             sources = Self.enabledFirst(stored)
+        }
+        importBundledCatalogIfNeeded(studioSourcesURL, markerName: "lx-studio-20261214.installed")
+        importBundledFreeCatalogIfNeeded(freeSourcesURL, markerName: "lx-free-restore-20261215.installed")
+        importBundledCatalogIfNeeded(catalogURL, markerName: "lx-catalog-restore-20261215.installed")
+    }
+
+    private func importBundledFreeCatalogIfNeeded(_ catalogURL: URL?, markerName: String) {
+        let marker = fileURL.deletingLastPathComponent().appendingPathComponent(markerName)
+        guard let catalogURL, !FileManager.default.fileExists(atPath: marker.path) else { return }
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let payload = try JSONDecoder().decode(BundledFreeCatalog.self, from: Data(contentsOf: catalogURL))
+            for item in payload.sources where !sources.contains(where: { $0.id == item.id || $0.name == item.name }) {
+                sources.append(item)
+            }
+            sources = Self.enabledFirst(sources)
+            try JSONEncoder().encode(sources).write(to: fileURL, options: .atomic)
+            try Data().write(to: marker, options: .atomic)
+        } catch {
+            Self.log.error("free catalog import failed: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    private func importBundledCatalogIfNeeded(_ catalogURL: URL?, markerName: String) {
+        let marker = fileURL.deletingLastPathComponent().appendingPathComponent(markerName)
+        guard let catalogURL, !FileManager.default.fileExists(atPath: marker.path) else { return }
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let catalog = try JSONDecoder().decode([CustomSource].self, from: Data(contentsOf: catalogURL))
+            for item in catalog where !sources.contains(where: { $0.id == item.id || $0.name == item.name }) {
+                sources.append(item)
+            }
+            sources = Self.enabledFirst(sources)
+            try JSONEncoder().encode(sources).write(to: fileURL, options: .atomic)
+            try Data().write(to: marker, options: .atomic)
+        } catch {
+            Self.log.error("studio catalog import failed: \(error.localizedDescription, privacy: .public)")
         }
     }
 
@@ -107,13 +179,16 @@ final class CustomSourceStore: ObservableObject {
 
     /// Adds or replaces (by name) a source without loading it.
     @discardableResult
-    private func upsert(script text: String, fallbackName: String, sourceURL: String?) throws -> CustomSource {
+    private func upsert(script text: String, fallbackName: String, sourceURL: String?,
+                        isEnabled: Bool? = nil, matchingID: String? = nil) throws -> CustomSource {
         guard !text.isEmpty else { throw ImportError.empty }
         guard text.utf8.count <= Self.maximumScriptSize else { throw ImportError.tooLarge }
         guard text.contains("lx") else { throw ImportError.notScript }
         let header = Self.header(of: text)
         let name = header["name"].flatMap { $0.isEmpty ? nil : $0 } ?? (fallbackName.isEmpty ? String(localized: "未命名音源") : fallbackName)
-        let existing = sources.firstIndex { $0.name == String(name.prefix(48)) }
+        let existing = sources.firstIndex { item in
+            matchingID.map { $0 == item.id } ?? (item.name == String(name.prefix(48)))
+        }
         let source = CustomSource(
             id: existing.map { sources[$0].id } ?? UUID().uuidString,
             name: String(name.prefix(48)),
@@ -123,7 +198,7 @@ final class CustomSourceStore: ObservableObject {
             homepage: String((header["homepage"] ?? "").prefix(200)),
             script: text,
             sourceURL: sourceURL,
-            isEnabled: existing.map { sources[$0].isEnabled } ?? true,
+            isEnabled: isEnabled ?? existing.map { sources[$0].isEnabled } ?? true,
             importedAt: Date(),
             capabilities: nil)
         if let existing {
@@ -135,6 +210,27 @@ final class CustomSourceStore: ObservableObject {
         unload(source.id)
         save()
         return source
+    }
+
+    func repositorySource(repo: String, path: String) -> CustomSource? {
+        sources.first { item in
+            guard let address = item.sourceURL, let url = URL(string: address),
+                  url.host?.lowercased() == "raw.githubusercontent.com" else { return false }
+            let parts = url.pathComponents.dropFirst()
+            return parts.count >= 4 && parts.prefix(2).joined(separator: "/").lowercased() == repo &&
+                parts.dropFirst(3).joined(separator: "/") == path
+        }
+    }
+
+    @discardableResult
+    func applyRepositoryScript(_ script: String, repo: String, path: String, url: URL) throws -> Bool {
+        let header = Self.header(of: script)
+        guard let name = header["name"], !name.isEmpty, script.contains("lx") else { return false }
+        let previous = repositorySource(repo: repo, path: path)
+        if sources.contains(where: { $0.name == String(name.prefix(48)) && $0.id != previous?.id }) { return false }
+        try upsert(script: script, fallbackName: name, sourceURL: url.absoluteString,
+                   isEnabled: previous?.isEnabled ?? false, matchingID: previous?.id)
+        return true
     }
 
     func importOnline(_ address: String) async throws -> CustomSource {

@@ -175,7 +175,8 @@ enum AlternativeLyricsAPI {
                           onUpdate: (@Sendable (LyricsSelection) async -> Void)? = nil,
                           onChecked: SourceCheck? = nil,
                           loader: @escaping @Sendable (LyricsSource) async throws -> [LyricsCandidate]) async throws -> LyricsSelection {
-        let results = await withTaskGroup(of: (LyricsSource, [LyricsCandidate]?).self) { group in
+        struct ProviderResult { let source: LyricsSource; let candidates: [LyricsCandidate]? }
+        let results = await withTaskGroup(of: ProviderResult.self) { group in
             for source in providers {
                 group.addTask {
                     // nil: the provider failed or ran out of time.
@@ -189,17 +190,17 @@ enum AlternativeLyricsAPI {
                         }
                         let first = await race.next() ?? nil
                         race.cancelAll()
-                        return (source, first)
+                        return ProviderResult(source: source, candidates: first)
                     }
                 }
             }
             var all: [LyricsCandidate] = []
             var previousSource: LyricsSource?
-            for await (source, candidates) in group {
-                guard let candidates else { continue }
+            for await result in group {
+                guard let candidates = result.candidates else { continue }
                 all.append(contentsOf: candidates)
                 guard !Task.isCancelled else { continue }
-                await onChecked?(source, LyricsMatching.best(candidates, for: track) != nil)
+                await onChecked?(result.source, LyricsMatching.best(candidates, for: track) != nil)
                 if let best = LyricsMatching.best(all, for: track), best.source != previousSource {
                     previousSource = best.source
                     await onUpdate?(best)

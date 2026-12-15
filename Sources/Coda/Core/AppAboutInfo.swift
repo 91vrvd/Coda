@@ -31,7 +31,17 @@ struct AppAboutInfo {
     /// The project site is the repository's GitHub Pages address.
     var websiteURL: URL? { Self.pagesURL(for: repository) }
 
-    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(repository)/blob/main/\(path)") }
+    static let customAccountHandle = "91vrvd"
+    static let forkRepository = "\(customAccountHandle)/Coda"
+    static let fixedGitHubWatermark = "GitHub:\(customAccountHandle)"
+    static let customEditionBadge = "91vrvd Studio 开源版"
+    var developerWithCustomAccount: String { "\(developer) · \(Self.customAccountHandle)" }
+    var customRepositoryURL: URL? { URL(string: "https://github.com/\(Self.forkRepository)") }
+    var customWebsiteURL: URL? { URL(string: "https://github.com/\(Self.forkRepository)") }
+    var customIssuesURL: URL? { customRepositoryURL?.appendingPathComponent("issues") }
+    var customReleasesURL: URL? { customRepositoryURL?.appendingPathComponent("releases") }
+
+    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(Self.forkRepository)/blob/main/\(path)") }
 
     static func pagesURL(for repository: String) -> URL? {
         let parts = repository.split(separator: "/")

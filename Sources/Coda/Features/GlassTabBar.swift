@@ -47,8 +47,9 @@ enum WindowLayout {
     /// Maximum width of the floating three-segment landscape bar on very wide screens.
     static let landscapeBarMaxWidth: CGFloat = 1360
     #if os(macOS)
-    // Playback needs more room for two columns than browsing with a sidebar.
-    static let singleColumnPlayerWidth: CGFloat = 1180
+    // Show the classic left-cover + right-lyrics split layout on all normal MacBook
+    // windows (>= 820 pt wide); only collapse to single-column in narrow half-screen panes.
+    static let singleColumnPlayerWidth: CGFloat = 820
     #endif
     static let minimumWidth: CGFloat = 360
 

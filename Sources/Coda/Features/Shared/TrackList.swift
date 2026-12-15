@@ -21,7 +21,7 @@ enum RecommendationContext {
 
 /// Song rows need playback identity and indicator state, never the playback clock.
 @MainActor
-private final class TrackRowPlaybackState: ObservableObject {
+final class TrackRowPlaybackState: ObservableObject {
     struct Snapshot: Equatable {
         var trackID: Int?
         var isPlaying: Bool
@@ -286,6 +286,7 @@ struct TrackRow: View {
         }
         #endif
         .contextMenu { contextMenuItems }
+        .overlay { TrackLocateHighlightOverlay(trackID: track.id) }
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             #if os(iOS)
@@ -917,6 +918,7 @@ struct TrackListView: View {
     var onRecommendationReduced: ((Track, Track) -> Void)?
     var trailingText: ((Track) -> String?)?
     var onLastTrackAppear: (() -> Void)?
+    @Environment(\.isRecommendationSurface) private var isRecommendationSurface
     var selection: Binding<Set<Int>>?
     var layout: Layout = .stack
     var horizontalLayout: HorizontalLayout?
@@ -982,8 +984,9 @@ struct TrackListView: View {
     }
 
     private func rows(in range: Range<Int>) -> some View {
-        ForEach(range.map { (index: $0, id: rowIDs?[$0] ?? String(tracks[$0].id)) }, id: \.id) { index, _ in
-            row(at: index)
+        ForEach(range.map { (index: $0, id: rowIDs?[$0] ?? String(tracks[$0].id)) }, id: \.id) { item in
+            row(at: item.index)
+                .id(item.id)
         }
     }
 
@@ -1005,7 +1008,8 @@ struct TrackListView: View {
             onDeleteFromCloud: onDeleteFromCloud
         ) {
             player.play(tracks: playbackQueue ?? tracks, source: source, startAt: track,
-                        context: context)
+                        context: context,
+                        isRecommendation: (isRecommendationSurface || recommendationContext != nil) ? true : nil)
         }
         return VStack(spacing: 0) {
             if let selection {

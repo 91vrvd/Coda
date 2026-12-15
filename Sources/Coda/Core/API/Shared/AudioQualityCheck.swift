@@ -50,28 +50,50 @@ enum AudioQualityCheck {
         return Int((info >> 41) & 7) + 1
     }
 
+    static let probeTimeoutSeconds: TimeInterval = 3.5
+
     static func remoteTier(url address: String, session: URLSession, bitrate: Double? = nil) async -> AudioQuality? {
         await remoteProbe(url: address, session: session, bitrate: bitrate)?.tier
     }
 
     /// The tier and, for FLAC, the channel count of a remote stream, from
-    /// its first 42 bytes.
+    /// its first 42 bytes, protected by a strict deadline so stalled CDNs fail fast.
     static func remoteProbe(url address: String, session: URLSession,
-                            bitrate: Double? = nil) async -> (tier: AudioQuality?, channels: Int?)? {
+                            bitrate: Double? = nil,
+                            timeout: TimeInterval = AudioQualityCheck.probeTimeoutSeconds) async -> (tier: AudioQuality?, channels: Int?)? {
         guard let url = URL(string: address), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.host != nil else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 5)
-        request.setValue("bytes=0-41", forHTTPHeaderField: "Range")
-        guard let (bytes, response) = try? await session.bytes(for: request),
-              let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
-        var header = Data()
-        do {
-            for try await byte in bytes {
-                header.append(byte)
-                if header.count == 42 { break }
+        struct ProbePayload: Sendable {
+            let tier: AudioQuality?
+            let channels: Int?
+        }
+        let outcome = await withTaskGroup(of: ProbePayload?.self) { group in
+            group.addTask {
+                var request = URLRequest(url: url, timeoutInterval: timeout)
+                request.setValue("bytes=0-41", forHTTPHeaderField: "Range")
+                guard let (bytes, response) = try? await session.bytes(for: request),
+                      let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else { return nil }
+                var header = Data()
+                do {
+                    for try await byte in bytes {
+                        if Task.isCancelled { return nil }
+                        header.append(byte)
+                        if header.count == 42 { break }
+                    }
+                } catch { return nil }
+                return ProbePayload(tier: tier(header: header, mimeType: http.mimeType, bitrate: bitrate),
+                                    channels: flacChannels(header: header))
             }
-        } catch { return nil }
-        return (tier(header: header, mimeType: http.mimeType, bitrate: bitrate), flacChannels(header: header))
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(0.2, timeout) * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let outcome else { return nil }
+        return (outcome.tier, outcome.channels)
     }
 
     /// Tier from the first bytes of a stream (at least 42 for FLAC), e.g. a

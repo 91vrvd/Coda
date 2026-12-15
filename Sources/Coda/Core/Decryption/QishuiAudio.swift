@@ -500,9 +500,10 @@ enum QishuiAudio {
         let parts = parallelDownloadParts
         let step = (size + parts - 1) / parts
         let ranges = (0..<parts).map { index in (index * step)..<min(size, (index + 1) * step) }.filter { !$0.isEmpty }
+        struct DownloadedPiece { let index: Int; let url: URL }
         let pieces: [Int: URL]
         do {
-            pieces = try await withThrowingTaskGroup(of: (Int, URL).self) { group in
+            pieces = try await withThrowingTaskGroup(of: DownloadedPiece.self) { group in
                 for (index, range) in ranges.enumerated() {
                     group.addTask {
                         var request = URLRequest(url: url)
@@ -517,12 +518,12 @@ enum QishuiAudio {
                             try? FileManager.default.removeItem(at: file)
                             throw QishuiAudioError.unavailable
                         }
-                        return (index, file)
+                        return DownloadedPiece(index: index, url: file)
                     }
                 }
                 var collected: [Int: URL] = [:]
                 do {
-                    for try await (index, file) in group { collected[index] = file }
+                    for try await piece in group { collected[piece.index] = piece.url }
                 } catch {
                     collected.values.forEach { try? FileManager.default.removeItem(at: $0) }
                     throw error

@@ -100,6 +100,9 @@ struct MainWindow: View {
     @ObservedObject private var accountSession = MainWindowAccountSession.shared
     @ObservedObject private var windowSettings = MainWindowSettingsState.shared
     @ObservedObject private var collectionsPage = CollectionsPage.shared
+    #if os(macOS)
+    @ObservedObject private var quickHub = StudioQuickHubController.shared
+    #endif
     private var account: AccountStore { AccountStore.shared }
     private var settings: SettingsManager { SettingsManager.shared }
 
@@ -341,6 +344,10 @@ struct MainWindow: View {
         .modifier(OfflinePlaybackAlert(player: player, onDownloads: { openDestination(.downloaded) }))
         .modifier(MeteredDownloadAlert())
         .modifier(AddToPlaylistPresentation())
+        .sheet(isPresented: $quickHub.isPresented) {
+            StudioQuickHubSheet()
+                .environmentObject(player)
+        }
         #endif
         .environment(\.openLogin, loginRouter.action { showLogin = true })
         .environment(\.openDestination, destinationRouter.action(openDestination))

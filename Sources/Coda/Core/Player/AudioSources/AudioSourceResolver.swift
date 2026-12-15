@@ -29,11 +29,11 @@ enum AudioSourceResolver {
     }
 
     /// A platform's own interface.
-    static let sourceTimeout: TimeInterval = 10
+    static let sourceTimeout: TimeInterval = 8
     /// Imported scripts load, search and call their own servers in turn.
-    static let importedTimeout: TimeInterval = 25
+    static let importedTimeout: TimeInterval = 18
     /// Qishui fetches and decrypts the whole file before it answers.
-    static let qishuiTimeout: TimeInterval = 20
+    static let qishuiTimeout: TimeInterval = 16
 
     /// How many winning streams that cannot be decrypted are set aside, one
     /// after another, before the song gives up.
@@ -136,7 +136,8 @@ enum AudioSourceResolver {
         let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
         guard let source = (plugins + platformSources).first(where: { $0.id == id }) else { return [] }
         do {
-            return AudioQualityOption.unified(try await source.qualityOptions(AudioSourceQuery(track: track)))
+            let query = AudioSourceQuery(track: track)
+            return AudioQualityOption.unified(try await withTimeout(6) { try await source.qualityOptions(query) })
         } catch let restriction as PlaybackRestriction {
             throw restriction
         } catch {
@@ -310,11 +311,11 @@ actor AudioSourceFailureMemory {
 /// `slowGrace` seconds the race looks on for one that plays straight away.
 enum QualityRace {
     /// How long a ready answer below the expected tier waits for a better one.
-    static let window: TimeInterval = 6
+    static let window: TimeInterval = 4.0
     /// How long a ready answer that meets the tier waits for the spatial mix.
-    static let spatialWindow: TimeInterval = 3
+    static let spatialWindow: TimeInterval = 2.0
     /// How long a slow answer that meets the goal waits for a quick one.
-    static let slowGrace: TimeInterval = 2
+    static let slowGrace: TimeInterval = 1.2
     /// How much earlier than the race around it a nested race ends, so its
     /// best answer arrives while the outer race is still waiting.
     static let nestedLead: TimeInterval = 0.2

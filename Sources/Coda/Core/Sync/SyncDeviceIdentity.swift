@@ -22,7 +22,26 @@ enum SyncDeviceIdentity {
     }
 
     private static func readOrCreate(service: String) async throws -> UUID {
-        try await Task.detached(priority: .utility) {
+        if CodaIdentity.isRunningUnderUnitTests && service == CodaIdentity.keychainService("sync-device") {
+            return UUID()
+        }
+        #if os(macOS)
+        // Ad-hoc signed macOS builds rotate CDHash each release; storing the production
+        // device UUID in a `0600` Application Support file prevents Keychain password prompts.
+        if service == CodaIdentity.keychainService("sync-device") {
+            let fileURL = CodaPaths.applicationSupport.appendingPathComponent(".sync-device-id")
+            if let text = try? String(contentsOf: fileURL, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+               let existing = UUID(uuidString: text) {
+                return existing
+            }
+            let identity = UUID()
+            try? FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data(identity.uuidString.utf8).write(to: fileURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            return identity
+        }
+        #endif
+        return try await Task.detached(priority: .utility) {
             let query: [String: Any] = [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,

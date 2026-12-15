@@ -12,11 +12,16 @@ struct ListeningReportView: View {
     @State private var palette = ReportGradient.fallback
     @State private var sharing = false
     @State private var confirmsClear = false
+    @ObservedObject private var settings = SettingsManager.shared
+    @Environment(\.openDestination) private var openDestination
+    @Environment(\.dismiss) private var dismiss
+    var showsDoneButton = false
     private var phoneLayout = PhonePageLayout()
     private let player = PlayerService.shared
 
-    init(log: ListeningLog? = nil) {
+    init(log: ListeningLog? = nil, showsDoneButton: Bool = false) {
         _log = ObservedObject(wrappedValue: log ?? .shared)
+        self.showsDoneButton = showsDoneButton
     }
 
     private var report: ListeningReport {
@@ -39,6 +44,35 @@ struct ListeningReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 header(report)
+                if !settings.listeningStatsEnabled {
+                    HStack(spacing: 12) {
+                        Image(systemName: "leaf.fill")
+                            .font(.title3)
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("听歌统计当前已暂停（省电）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("暂停期间不记录新增听歌时长；已有报告仍可浏览、点播与生成分享海报")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("重新开启") {
+                            settings.listeningStatsEnabled = true
+                            ToastCenter.shared.show("已重新开启听歌时长统计")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .controlSize(.small)
+                    }
+                    .padding(14)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                if log.isLoaded {
+                    quickSummaryStrip
+                }
                 if !log.isLoaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
@@ -65,6 +99,13 @@ struct ListeningReportView: View {
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .toolbar {
+            if showsDoneButton {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
         .task { await log.load() }
         .task(id: report.songs.first?.track.album.picUrl) { await loadPalette(report.songs.first?.track.album.picUrl) }
         .onChange(of: period) { _ in offset = 0 }
@@ -146,8 +187,59 @@ struct ListeningReportView: View {
         return String(localized: "\(log.devices.count) 台设备的播放统计")
     }
 
+    private var quickSummaryStrip: some View {
+        let today = log.todaySeconds()
+        let week = log.trailingDaysSeconds(days: 7)
+        let month = log.trailingDaysSeconds(days: 30)
+        let streak = log.currentStreakDays()
+        let columns = [GridItem(.adaptive(minimum: phoneLayout.isEnabled ? 145 : 165), spacing: 10)]
+        return LazyVGrid(columns: columns, spacing: 10) {
+            summaryTile(title: "今日听歌", value: ListeningReport.durationText(today), icon: "sun.max.fill", tint: .orange)
+            summaryTile(title: "近 7 天", value: ListeningReport.durationText(week), icon: "calendar", tint: Theme.accent)
+            summaryTile(title: "近 30 天", value: ListeningReport.durationText(month), icon: "chart.line.uptrend.xyaxis", tint: .blue)
+            summaryTile(
+                title: "连续听歌",
+                value: "\(streak) 天",
+                subtitle: "累计已听 \(log.distinctTrackCount) 首歌",
+                icon: "flame.fill",
+                tint: .purple
+            )
+        }
+    }
+
+    private func summaryTile(title: String, value: String, subtitle: String? = nil, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(tint)
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text(value)
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
     @ViewBuilder
     private var moreActions: some View {
+        Toggle(isOn: $settings.listeningStatsEnabled) {
+            Label("记录听歌统计", systemImage: settings.listeningStatsEnabled ? "chart.bar.fill" : "leaf")
+        }
         if log.devices.count > 1 {
             Picker("设备", selection: $deviceID) {
                 Label("全部设备", systemImage: "rectangle.stack").tag(String?.none)
@@ -228,28 +320,39 @@ struct ListeningReportView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: Theme.Spacing.component, alignment: .top)],
                           spacing: Theme.Spacing.component) {
                     ForEach(Array(artists.enumerated()), id: \.element.id) { index, artist in
-                        VStack(spacing: Theme.Spacing.small) {
-                            CachedAsyncImage(url: artist.coverURL?.resizedImageURL(240))
-                                .frame(width: 72, height: 72)
-                                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.artist, style: .continuous))
-                                .overlay(alignment: .bottomTrailing) {
-                                    Text("\(index + 1)")
-                                        .font(.caption2.weight(.bold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.white)
-                                        .frame(width: 22, height: 22)
-                                        .background(Circle().fill(index < 3 ? Theme.accent : Color.gray))
-                                        .overlay(Circle().stroke(.background, lineWidth: 2))
-                                }
-                            Text(artist.name)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                            Text("\(artist.plays) 次 · \(ListeningReport.durationText(artist.seconds))")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                        Button {
+                            if let id = artist.artistID, id != 0 {
+                                openDestination(.artist(id))
+                            } else {
+                                openArtistByName(artist.name)
+                            }
+                        } label: {
+                            VStack(spacing: Theme.Spacing.small) {
+                                CachedAsyncImage(url: artist.coverURL?.resizedImageURL(240))
+                                    .frame(width: 72, height: 72)
+                                    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.artist, style: .continuous))
+                                    .overlay(alignment: .bottomTrailing) {
+                                        Text("\(index + 1)")
+                                            .font(.caption2.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.white)
+                                            .frame(width: 22, height: 22)
+                                            .background(Circle().fill(index < 3 ? Theme.accent : Color.gray))
+                                            .overlay(Circle().stroke(.background, lineWidth: 2))
+                                    }
+                                Text(artist.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("\(artist.plays) 次 · \(ListeningReport.durationText(artist.seconds))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .contentShape(Rectangle())
                         }
-                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -265,6 +368,20 @@ struct ListeningReportView: View {
             .frame(maxWidth: .infinity, alignment: .center)
             .multilineTextAlignment(.center)
             .padding(.top, Theme.Spacing.small)
+    }
+
+    private func openArtistByName(_ name: String) {
+        Task { @MainActor in
+            let hits = await SongRecognitionService.searchAllFourPlatforms(query: name, fallbackTitle: name, limitPerProvider: 3)
+            for hit in hits {
+                if let matched = hit.track.artists.first(where: { $0.id != 0 && $0.name.localizedCaseInsensitiveContains(name) })
+                    ?? hit.track.artists.first(where: { $0.id != 0 }) {
+                    openDestination(.artist(matched.id))
+                    return
+                }
+            }
+            ToastCenter.shared.show("暂无「\(name)」的歌手详情页")
+        }
     }
 
     private func loadPalette(_ cover: String?) async {

@@ -159,25 +159,26 @@ final class ExploreCategoryModel: ObservableObject {
         let request = generation
         isLoading = true
         for key in targets { states[key]?.error = nil }
+        struct FetchResult { let key: Key; let outcome: Result<ExplorePage, Error> }
         await Task {
-            await withTaskGroup(of: (Key, Result<ExplorePage, Error>).self) { group in
+            await withTaskGroup(of: FetchResult.self) { group in
                 for key in targets {
                     let cursor = states[key]?.next ?? .init()
                     let fetch = fetch
                     group.addTask { @MainActor in
-                        do { return (key, .success(try await fetch(key.source, cursor))) }
-                        catch { return (key, .failure(error)) }
+                        do { return FetchResult(key: key, outcome: .success(try await fetch(key.source, cursor))) }
+                        catch { return FetchResult(key: key, outcome: .failure(error)) }
                     }
                 }
-                for await (key, result) in group {
+                for await item in group {
                     guard generation == request else { continue }
-                    switch result {
+                    switch item.outcome {
                     case .success(let page):
-                        rounds[round][key] = page.playlists
-                        states[key]?.next = page.next
+                        rounds[round][item.key] = page.playlists
+                        states[item.key]?.next = page.next
                         mix()
                     case .failure(let error):
-                        states[key]?.error = error.localizedDescription
+                        states[item.key]?.error = error.localizedDescription
                     }
                 }
             }

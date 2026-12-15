@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Recommendations of every enabled platform on one page.
 struct AggregateHomeView: View {
@@ -50,6 +51,7 @@ struct AggregateHomeView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .environment(\.denseTrackRows, true)
+        .environment(\.isRecommendationSurface, true)
         .background(Theme.LikedMusic.background(colorScheme))
         .appTabRootNavigationTitle(String(localized: "推荐"))
         .task(id: likedKey) {
@@ -73,78 +75,291 @@ struct AggregateHomeView: View {
 /// 「专属精选推荐」: one row of tall cards across all platforms.
 private struct AggregateFeaturedRow: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.slots == rhs.slots && lhs.resetKey == rhs.resetKey
+        lhs.rawSlots == rhs.rawSlots && lhs.resetKey == rhs.resetKey
     }
 
-    private let slots: [AggregateFeatureSlot]
+    private let rawSlots: [AggregateFeatureSlot]
     private let resetKey: String
     private var phoneLayout = PhonePageLayout()
+    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
+    @State private var draggedFeatureID: String?
+    @State private var lastReorderStamp: (from: String, to: String, time: TimeInterval)?
 
     /// Before the first platform's page exists, the row is all placeholders.
     init(slots: [AggregateFeatureSlot], resetKey: String) {
-        self.slots = slots.isEmpty ? (0..<5).map { .placeholder(id: "initial\($0)") } : slots
+        self.rawSlots = slots.isEmpty ? (0..<5).map { .placeholder(id: "initial\($0)") } : slots
         self.resetKey = resetKey
+    }
+
+    private var slots: [AggregateFeatureSlot] {
+        settings.orderedFeatureSlots(rawSlots)
+    }
+
+    private var loadedFeatureIDs: [String] {
+        slots.compactMap { $0.feature?.id }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-            Text("专属精选推荐")
-                .font(Theme.Typography.sectionTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, phoneLayout.contentInset)
-            HorizontalPagingScrollView(itemCount: slots.count, resetKey: resetKey,
-                                       pageSize: 10, horizontalInset: phoneLayout.contentInset,
-                                       spacing: Theme.Spacing.control,
-                                       paginatesLocally: false) { visibleCount in
-                LazyHStack(spacing: Theme.Spacing.control) {
-                    ForEach(slots.prefix(visibleCount)) { slot in
-                        if let feature = slot.feature {
-                            AggregateFeatureCard(feature: feature)
-                                .equatable()
-                        } else {
-                            SkeletonView(cornerRadius: Theme.Radius.cover)
-                                .frame(width: FeaturedCard.width, height: FeaturedCard.height)
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel("正在加载推荐卡片")
+            HStack(spacing: 8) {
+                Text("专属精选推荐")
+                    .font(Theme.Typography.sectionTitle.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                chorusQuickPreviewPill
+                if !settings.featuredCardOrder.isEmpty {
+                    Button("恢复排序") {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            settings.resetFeaturedCardOrder()
                         }
                     }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
                 }
-                .frame(height: FeaturedCard.height)
-            } placeholder: {
-                EmptyView()
             }
-            .compatScrollClipDisabled()
+            .padding(.horizontal, phoneLayout.contentInset)
+
+            if settings.compactFeaturedCards {
+                compactSquareGrid
+            } else {
+                tallHorizontalRow
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("aggregateFeaturedRow")
     }
+
+    private var chorusQuickPreviewPill: some View {
+        let enabled = settings.chorusPreviewModeEnabled
+        let remaining = chorusLocator.previewRemainingSeconds
+        let labelText: String = {
+            if enabled, let rem = remaining, chorusLocator.isPreviewCountdownActive {
+                return "高潮速听 · \(rem)s"
+            }
+            let dur = settings.chorusPreviewDurationSeconds
+            return enabled ? "高潮连播 · \(dur == 60 ? "1分钟" : "\(dur)s")" : "高潮速听 \(dur == 60 ? "1分钟" : "\(dur)s")"
+        }()
+        let pillLabel = HStack(spacing: 4) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: 11, weight: .bold))
+            Text(labelText)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle(enabled ? .white : Theme.accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            enabled ? Theme.accent : Theme.accent.opacity(0.13),
+            in: Capsule()
+        )
+
+        return Group {
+            #if os(iOS)
+            Menu {
+                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
+            } label: {
+                pillLabel
+            } primaryAction: {
+                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
+            }
+            .menuOrder(.fixed)
+            #else
+            Button {
+                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
+            } label: {
+                pillLabel
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
+            }
+            #endif
+        }
+        .help("一键开启/关闭高潮速听连播（右键或长按可快速切换时长）")
+        .accessibilityLabel(enabled ? "关闭高潮速听连播，长按切换时长" : "开启高潮速听连播，长按切换时长")
+    }
+
+    private var tallHorizontalRow: some View {
+        HorizontalPagingScrollView(itemCount: slots.count, resetKey: resetKey,
+                                   pageSize: 10, horizontalInset: phoneLayout.contentInset,
+                                   spacing: Theme.Spacing.control,
+                                   paginatesLocally: false) { visibleCount in
+            LazyHStack(spacing: Theme.Spacing.control) {
+                ForEach(slots.prefix(visibleCount)) { slot in
+                    if let feature = slot.feature {
+                        AggregateFeatureCard(feature: feature, compact: false)
+                            .equatable()
+                            .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
+                            .onDrag {
+                                draggedFeatureID = feature.id
+                                return NSItemProvider(object: feature.id as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.text],
+                                delegate: FeaturedCardReorderDropDelegate(
+                                    targetID: feature.id,
+                                    draggedID: $draggedFeatureID,
+                                    lastReorderStamp: $lastReorderStamp,
+                                    currentIDs: { loadedFeatureIDs },
+                                    onMove: { from, to, ids in
+                                        withAnimation(.spring(duration: 0.25)) {
+                                            settings.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
+                                        }
+                                    }
+                                )
+                            )
+                            .contextMenu {
+                                featuredOrderContextMenu(for: feature)
+                            }
+                    } else {
+                        SkeletonView(cornerRadius: Theme.Radius.cover)
+                            .frame(width: FeaturedCard.width, height: FeaturedCard.height)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("正在加载推荐卡片")
+                    }
+                }
+            }
+            .frame(height: FeaturedCard.height)
+        } placeholder: {
+            EmptyView()
+        }
+        .compatScrollClipDisabled()
+    }
+
+    private var compactSquareGrid: some View {
+        #if os(iOS)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        #else
+        let columns = [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 12)]
+        #endif
+        return LazyVGrid(columns: columns, spacing: 10) {
+            ForEach(slots) { slot in
+                if let feature = slot.feature {
+                    AggregateFeatureCard(feature: feature, compact: true)
+                        .equatable()
+                        .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
+                        .onDrag {
+                            draggedFeatureID = feature.id
+                            return NSItemProvider(object: feature.id as NSString)
+                        }
+                        .onDrop(
+                            of: [UTType.text],
+                            delegate: FeaturedCardReorderDropDelegate(
+                                targetID: feature.id,
+                                draggedID: $draggedFeatureID,
+                                lastReorderStamp: $lastReorderStamp,
+                                currentIDs: { loadedFeatureIDs },
+                                onMove: { from, to, ids in
+                                    withAnimation(.spring(duration: 0.25)) {
+                                        settings.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
+                                    }
+                                }
+                            )
+                        )
+                        .contextMenu {
+                            featuredOrderContextMenu(for: feature)
+                        }
+                } else {
+                    SkeletonView(cornerRadius: 15)
+                        .aspectRatio(1, contentMode: .fit)
+                }
+            }
+        }
+        .padding(.horizontal, phoneLayout.contentInset)
+    }
+
+    @ViewBuilder
+    private func featuredOrderContextMenu(for feature: AggregateFeature) -> some View {
+        let ids = loadedFeatureIDs
+        if let idx = ids.firstIndex(of: feature.id) {
+            if idx > 0 {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[0], currentIDs: ids)
+                    }
+                } label: {
+                    Label("移到最前", systemImage: "arrow.up.to.line")
+                }
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx - 1], currentIDs: ids)
+                    }
+                } label: {
+                    Label("向前移一位", systemImage: "arrow.left")
+                }
+            }
+            if idx + 1 < ids.count {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx + 1], currentIDs: ids)
+                    }
+                } label: {
+                    Label("向后移一位", systemImage: "arrow.right")
+                }
+            }
+            if !settings.featuredCardOrder.isEmpty {
+                Divider()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        settings.resetFeaturedCardOrder()
+                    }
+                } label: {
+                    Label("恢复默认排序", systemImage: "arrow.uturn.backward")
+                }
+            }
+        }
+    }
 }
 
 private struct AggregateFeatureCard: View, Equatable {
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.feature == rhs.feature }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.feature == rhs.feature && lhs.compact == rhs.compact
+    }
 
     let feature: AggregateFeature
+    var compact: Bool = false
     @Environment(\.openDestination) private var openDestination
     @State private var isHovering = false
     @State private var hoverExit: Task<Void, Never>?
     private let player = PlayerService.shared
 
-    init(feature: AggregateFeature) { self.feature = feature }
+    init(feature: AggregateFeature, compact: Bool = false) {
+        self.feature = feature
+        self.compact = compact
+    }
 
     var body: some View {
         Button(action: open) {
-            FeaturedCard(provider: feature.provider, coverURL: feature.coverURL, headline: feature.headline,
-                         caption: feature.caption, detail: feature.detail, hidesMark: isHovering)
-                #if os(macOS)
-                // Inside the label, so the button scales with its card.
-                .overlay(alignment: .topTrailing) { playButton }
-                #endif
+            Group {
+                if compact {
+                    CompactFeaturedSquareCard(
+                        provider: feature.provider,
+                        coverURL: feature.coverURL,
+                        headline: feature.headline
+                    )
+                } else {
+                    FeaturedCard(provider: feature.provider, coverURL: feature.coverURL, headline: feature.headline,
+                                 caption: feature.caption, detail: feature.detail, hidesMark: isHovering)
+                }
+            }
+            #if os(macOS)
+            // Inside the label, so the button scales with its card.
+            .overlay(alignment: .topTrailing) {
+                if !compact { playButton }
+            }
+            #endif
         }
         // FeaturedCard already carries its own shared cached shadow.
         .buttonStyle(InteractiveCardStyle(showShadow: false))
         #if os(iOS)
         // On iOS a button inside another's label may lose its taps.
-        .overlay(alignment: .topTrailing) { playButton }
+        .overlay(alignment: .topTrailing) {
+            if !compact { playButton }
+        }
         #endif
         .scrollAwareHover(perform: hover)
         .onDisappear {
@@ -193,11 +408,106 @@ private struct AggregateFeatureCard: View, Equatable {
         case .qishuiScene: player.playQishuiScene(.defaultRecommendation)
         case .open:
             if !feature.tracks.isEmpty {
-                player.play(tracks: feature.tracks, source: .none)
+                player.play(tracks: feature.tracks, source: .none, isRecommendation: true)
             } else if let id = feature.playlistID {
-                player.play(context: .playlist(id: id, name: feature.headline))
+                player.play(context: .playlist(id: id, name: feature.headline), isRecommendation: true)
             }
         }
+    }
+}
+
+private struct FeaturedCardReorderDropDelegate: DropDelegate {
+    let targetID: String
+    @Binding var draggedID: String?
+    @Binding var lastReorderStamp: (from: String, to: String, time: TimeInterval)?
+    let currentIDs: () -> [String]
+    let onMove: (String, String, [String]) -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggedID, dragged != targetID else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastReorderStamp,
+           ((last.from == dragged && last.to == targetID) || (last.from == targetID && last.to == dragged)),
+           now - last.time < 0.26 {
+            return
+        }
+        lastReorderStamp = (dragged, targetID, now)
+        onMove(dragged, targetID, currentIDs())
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedID = nil
+        lastReorderStamp = nil
+        return true
+    }
+}
+
+private struct CompactFeaturedSquareCard: View {
+    let provider: MusicProvider
+    let coverURL: URL?
+    let headline: String
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                GeometryReader { geo in
+                    let side = max(1, min(geo.size.width, geo.size.height))
+                    ZStack(alignment: .bottomLeading) {
+                        FeaturedCoverArtwork(url: coverURL, fallbackColor: provider.palette[2])
+                            .frame(width: side, height: side)
+                            .clipped()
+                            .overlay(
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .black.opacity(0.08), location: 0),
+                                        .init(color: .black.opacity(0.65), location: 1)
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            )
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 4) {
+                                PlatformMark(provider: provider, size: 12)
+                                Text(provider.shortName)
+                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                    .lineLimit(1)
+                            }
+                            .opacity(0.94)
+                            .shadow(color: .black.opacity(0.35), radius: 2)
+
+                            Spacer(minLength: 4)
+
+                            Text(headline)
+                                .font(.system(size: 12.5, weight: .bold))
+                                .lineLimit(2)
+                                .minimumScaleFactor(0.76)
+                                .multilineTextAlignment(.leading)
+                                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
+                        }
+                        .padding(9)
+                        .frame(width: side, height: side, alignment: .topLeading)
+                    }
+                    .frame(width: side, height: side)
+                    .clipped()
+                }
+            }
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .strokeBorder(.white.opacity(0.16), lineWidth: 0.6)
+            )
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(provider.name)，\(headline)")
     }
 }
 
@@ -597,6 +907,7 @@ private struct AggregateSongsPage: View {
             }
         }
         .loadingCrossfade(isLoading)
+        .environment(\.isRecommendationSurface, true)
         .phoneCoverFlow(title: page.title, tracks: tracks, isLoading: isLoading && error == nil, cover: nil, source: .none, context: nil)
         .modifier(DetailArtworkBackground(artworkURL: tracks.first?.album.picUrl))
         .musicLibraryNavigationTitle(page.title, enabled: true)
@@ -620,7 +931,7 @@ private struct AggregateSongsPage: View {
             PlaylistPrimaryActions(
                 isSaved: false, canSave: false, canPlay: !displayed.isEmpty, isSaving: false,
                 onToggleSaved: {},
-                onPlayAll: { player.play(tracks: displayed, source: .none) },
+                onPlayAll: { player.play(tracks: displayed, source: .none, isRecommendation: true) },
                 showsSaveButton: false
             ) {
                 Menu {

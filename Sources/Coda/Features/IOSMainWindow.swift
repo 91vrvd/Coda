@@ -809,6 +809,7 @@ public struct IOSMainWindow: View {
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
+    @ObservedObject private var islandHUD = DynamicIslandHUDController.shared
     @State private var pendingPlayerDestination: (() -> Void)?
     @State private var destinationRouter = DestinationRouter()
     @State private var loginRouter = ActionRouter()
@@ -819,6 +820,10 @@ public struct IOSMainWindow: View {
     /// A turned iPhone swaps the tab bar for `LandscapeChromeBar`.
     private var isPhoneLandscape: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
+    }
+
+    private var usesSafariCompactBar: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !isPhoneLandscape && settings.safariCompactBottomBar
     }
 
     /// The app's intended scheme, read on this ancestor so the search-active
@@ -885,8 +890,10 @@ public struct IOSMainWindow: View {
             .environment(\.openDestination, destinationRouter.action(openDestination))
             .modifier(PlaybackLifecycle())
             .modifier(PluginInterfaceHost())
-            .modifier(PlayerChromeGate { ScreenAwake(enabled: settings.keepNowPlayingAwake && $0) })
+            .modifier(PlayerChromeGate { ScreenAwake(enabled: !settings.lowPowerMode && settings.keepNowPlayingAwake && $0) })
             .task {
+                // Skip eager Metal shader warmup on launch when Low Power Mode is active.
+                guard !settings.lowPowerMode else { return }
                 // Prepare independently of authentication/download setup and page transitions.
                 _ = await ArtworkFlowRenderer.prepared()
             }
@@ -904,6 +911,23 @@ public struct IOSMainWindow: View {
                 IOSUpdaterSheet()
             }
             .loginSheet(isPresented: $showLogin)
+            .modifier(PlayerChromeGate { QuickHubSheetModifier(enabled: !$0, player: player) })
+            .modifier(CarPlayDynamicLyricsPromptModifier(player: player))
+            .background(TwoFingerLongPressHost {
+                StudioQuickHubController.shared.open()
+            })
+            .background(DynamicIslandPullDownHost(
+                isEnabled: UIDevice.current.userInterfaceIdiom == .phone && settings.dynamicIslandPullDownEnabled
+            ) {
+                islandHUD.open()
+            })
+            .overlay {
+                if islandHUD.isPresented {
+                    DynamicIslandPullDownOverlay()
+                        .environmentObject(player)
+                        .zIndex(999)
+                }
+            }
             .modifier(FirstLaunchOnboarding())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
@@ -1087,22 +1111,34 @@ public struct IOSMainWindow: View {
         }
         .modifier(MiniPlayerAccessoryModifier(
             transitionNamespace: nowPlayingTransition,
-            isEnabled: !isPhoneLandscape
+            isEnabled: !isPhoneLandscape && !usesSafariCompactBar
         ))
     }
 
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        iOS26TabView
-            .tabBarMinimizeBehavior(.never)
-            // Turned, the tab bar gives way to `LandscapeChromeBar`. Neither is done with
-            // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
-            // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
-            // being found as the Now Playing zoom source, so the player grew out of, and
-            // shrank back into, the middle of the screen.
-            .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : 0)
-            .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape))
+        ZStack(alignment: .bottom) {
+            iOS26TabView
+                .tabBarMinimizeBehavior(.never)
+                // Turned, the tab bar gives way to `LandscapeChromeBar`. Neither is done with
+                // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
+                // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
+                // being found as the Now Playing zoom source, so the player grew out of, and
+                // shrank back into, the middle of the screen.
+                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : (usesSafariCompactBar ? 74 : 0))
+                .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape || usesSafariCompactBar))
+
+            if usesSafariCompactBar {
+                SafariCompactBottomBar(
+                    selectedTab: tabSelection,
+                    onReselect: popToRoot,
+                    transitionNamespace: nowPlayingTransition
+                )
+                .padding(.bottom, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
     }
 
     @available(iOS 26.0, *)
@@ -1152,10 +1188,19 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                if usesSafariCompactBar {
+                    SafariCompactBottomBar(
+                        selectedTab: tabSelection,
+                        onReselect: popToRoot,
+                        transitionNamespace: nowPlayingTransition
+                    )
+                    .padding(.bottom, 8)
+                } else {
+                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                        .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                        .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                }
             }
         }
     }
@@ -1531,6 +1576,52 @@ private struct PlayerChromeGate<Gated: ViewModifier>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.modifier(gated(chrome.showNowPlaying))
+    }
+}
+
+private struct QuickHubSheetModifier: ViewModifier {
+    let enabled: Bool
+    let player: PlayerService
+    @ObservedObject private var quickHub = StudioQuickHubController.shared
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(
+            get: { enabled && quickHub.isPresented },
+            set: { if !$0 { quickHub.isPresented = false } }
+        )) {
+            StudioQuickHubSheet()
+                .environmentObject(player)
+        }
+    }
+}
+
+/// Prompts once on iPhone when Apple CarPlay connects so the user can turn on
+/// full-screen Folia dynamic lyrics with a single tap (controlled by Settings).
+private struct CarPlayDynamicLyricsPromptModifier: ViewModifier {
+    let player: PlayerService
+    @ObservedObject private var settings = SettingsManager.shared
+    @State private var showPrompt = false
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .codaCarPlayDidConnect)) { _ in
+                guard settings.carPlayDynamicLyricsPromptEnabled,
+                      !settings.foliaKineticLyricsEnabled else { return }
+                showPrompt = true
+            }
+            .alert("已连接 Apple CarPlay", isPresented: $showPrompt) {
+                Button("立即开启") {
+                    settings.foliaKineticLyricsEnabled = true
+                    player.showNowPlaying = true
+                    ToastCenter.shared.show("已开启全屏 Folia 动态歌词舞台")
+                }
+                Button("不再提醒", role: .destructive) {
+                    settings.carPlayDynamicLyricsPromptEnabled = false
+                }
+                Button("暂不", role: .cancel) {}
+            } message: {
+                Text("是否在手机端一键开启全屏 Folia 动态歌词舞台？车机屏幕将继续遵循苹果 CarPlay 规范展示标准播控与同步歌词。")
+            }
     }
 }
 

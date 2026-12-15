@@ -159,11 +159,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             recorder.keyDown(with: event)
             return nil
         }
-        // Outside recording, unmodified Esc closes the immersive playback page.
-        if event.keyCode == 53,
-           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-           PlayerService.shared.showNowPlaying {
-            PlayerService.shared.showNowPlaying = false
+        // Outside recording, unmodified Esc exits full-screen Folia stage first, then closes Now Playing.
+        let cleanModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        if event.keyCode == 53, cleanModifiers {
+            if FoliaStageFullScreenController.shared.isPresented {
+                FoliaStageFullScreenController.shared.close()
+                return nil
+            }
+            if PlayerService.shared.showNowPlaying {
+                PlayerService.shared.showNowPlaying = false
+                return nil
+            }
+        }
+        // In Folia Stage, digit keys 1-9 quickly switch between the 9 signature stages.
+        if cleanModifiers,
+           PlayerService.shared.showNowPlaying,
+           SettingsManager.shared.foliaKineticLyricsEnabled,
+           let chars = event.charactersIgnoringModifiers,
+           let digit = Int(chars),
+           let mode = FoliaStageMode.fromDigitKey(digit) {
+            SettingsManager.shared.foliaStageModeRaw = mode.rawValue
+            ToastCenter.shared.show("\(mode.badgeNumber) · \(mode.displayName)")
             return nil
         }
         return ShortcutManager.shared.handleKeyEvent(event) ? nil : event

@@ -158,40 +158,76 @@ struct LyricsPanel: View {
 // MARK: - Queue panel
 
 struct QueuePanel: View {
+    private enum QueueTab: String, CaseIterable {
+        case upcoming = "待播清单"
+        case history = "播放历史"
+    }
+
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var history = LocalPlaybackHistory.shared
+    @State private var selectedTab: QueueTab = .upcoming
+    @State private var locateTrigger = 0
 
     var body: some View {
         let upcoming = player.upcomingTracks
-        VStack(spacing: 0) {
-            header(upcomingCount: upcoming.count)
-            Divider().opacity(0.3)
-            if let current = player.currentTrack {
-                ScrollView(showsIndicators: false) {
-                    LazyVStack(alignment: .leading, spacing: Theme.Spacing.micro) {
-                        PlaybackHandoffList()
-                            .padding(.bottom, Theme.Spacing.small)
-                        sectionLabel("正在播放")
-                        QueueRow(track: current, isCurrent: true)
-
-                        if !upcoming.isEmpty {
-                            sectionLabel("即将播放")
-                                .padding(.top, Theme.Spacing.control)
-                            ForEach(Array(upcoming.prefix(100).enumerated()),
-                                    id: \.offset) { index, track in
-                                QueueRow(track: track, isCurrent: false, upcomingIndex: index)
+        ScrollViewReader { proxy in
+            VStack(spacing: 0) {
+                header(upcomingCount: upcoming.count) {
+                    if let current = player.currentTrack {
+                        selectedTab = .upcoming
+                        locateTrigger &+= 1
+                        TrackLocateCoordinator.shared.pulse(trackID: current.id)
+                        Task { @MainActor in
+                            await Task.yield()
+                            withAnimation(.easeInOut(duration: 0.3)) {
+                                proxy.scrollTo("queue-current-track", anchor: .top)
                             }
                         }
                     }
-                    .padding(Theme.Spacing.control)
                 }
-            } else {
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: Theme.Spacing.control) {
-                        PlaybackHandoffList()
-                        EmptyStateView(icon: "list.bullet", title: "播放队列是空的",
-                                       subtitle: "播放一些音乐吧")
+                Picker("", selection: $selectedTab) {
+                    ForEach(QueueTab.allCases, id: \.self) { tab in
+                        Text(tab.rawValue).tag(tab)
                     }
-                    .padding(Theme.Spacing.control)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, Theme.Spacing.component)
+                .padding(.bottom, Theme.Spacing.small)
+                Divider().opacity(0.3)
+                if selectedTab == .upcoming {
+                    if let current = player.currentTrack {
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                                PlaybackHandoffList()
+                                    .padding(.bottom, Theme.Spacing.small)
+                                sectionLabel("正在播放")
+                                QueueRow(track: current, isCurrent: true)
+                                    .id("queue-current-track")
+                                    .overlay { TrackLocateHighlightOverlay(trackID: current.id) }
+
+                                if !upcoming.isEmpty {
+                                    sectionLabel("即将播放")
+                                        .padding(.top, Theme.Spacing.control)
+                                    ForEach(Array(upcoming.prefix(100).enumerated()),
+                                            id: \.offset) { index, track in
+                                        QueueRow(track: track, isCurrent: false, upcomingIndex: index)
+                                    }
+                                }
+                            }
+                            .padding(Theme.Spacing.control)
+                        }
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: Theme.Spacing.control) {
+                                PlaybackHandoffList()
+                                EmptyStateView(icon: "list.bullet", title: "播放队列是空的",
+                                               subtitle: "播放一些音乐吧")
+                            }
+                            .padding(Theme.Spacing.control)
+                        }
+                    }
+                } else {
+                    historyContent
                 }
             }
         }
@@ -203,16 +239,62 @@ struct QueuePanel: View {
             RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
                 .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
         )
+        .task {
+            if !history.isLoaded { await history.load() }
+        }
     }
 
-    private func header(upcomingCount: Int) -> some View {
+    @ViewBuilder
+    private var historyContent: some View {
+        if history.records.isEmpty {
+            ScrollView(showsIndicators: false) {
+                EmptyStateView(icon: "clock.arrow.circlepath", title: "暂无播放历史",
+                               subtitle: "听过的歌曲会显示在这里")
+                    .padding(Theme.Spacing.control)
+            }
+        } else {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                    HStack {
+                        sectionLabel("最近播放")
+                        Spacer()
+                        Button("清空") {
+                            history.clear()
+                        }
+                        .buttonStyle(.plain)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Theme.Spacing.small)
+                    }
+                    ForEach(Array(history.records.prefix(120).enumerated()), id: \.offset) { _, record in
+                        QueueHistoryRow(record: record)
+                    }
+                }
+                .padding(Theme.Spacing.control)
+            }
+        }
+    }
+
+    private func header(upcomingCount: Int, onLocate: @escaping () -> Void) -> some View {
         HStack {
             Text("播放队列")
                 .font(Theme.Typography.cardTitle)
-            Text("\(upcomingCount + (player.hasCurrentTrack ? 1 : 0)) 首")
+            Text(selectedTab == .upcoming ? "\(upcomingCount + (player.hasCurrentTrack ? 1 : 0)) 首" : "\(history.records.count) 首")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
             Spacer()
+            if player.currentTrack != nil {
+                Button(action: onLocate) {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.accent.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.pressable)
+                .help("定位到当前播放的歌曲")
+                .accessibilityLabel("定位到当前播放的歌曲")
+            }
             Button {
                 player.activePanel = nil
             } label: {
@@ -304,5 +386,66 @@ private struct QueueRow: View {
         .background(.primary.opacity(isHovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: Theme.Radius.standard))
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
+    }
+}
+
+private struct QueueHistoryRow: View {
+    let record: RecentSongPlayRecord
+    private var player: PlayerService { .shared }
+    @State private var isHovering = false
+
+    private static let formatter: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .short
+        return f
+    }()
+
+    var body: some View {
+        let track = record.song
+        let isCurrent = player.currentTrack?.id == track.id
+        HStack(spacing: Theme.Spacing.small) {
+            Button {
+                player.playTrack(track)
+            } label: {
+                HStack(spacing: Theme.Spacing.control) {
+                    CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(96), animated: false)
+                        .frame(width: 36, height: 36)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                        Text(track.name)
+                            .font(Theme.Typography.caption.weight(.medium))
+                            .foregroundStyle(isCurrent ? Theme.accent : .primary)
+                            .lineLimit(1)
+                        Text("\(track.artistNames) · \(Self.formatter.localizedString(for: record.playedAt, relativeTo: .now))")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isHovering {
+                Button {
+                    player.addToPlayNext(track)
+                } label: {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.pressable)
+                .help("下一首播放")
+            }
+        }
+        .padding(.horizontal, Theme.Spacing.small)
+        .padding(.vertical, Theme.Spacing.tight)
+        .background(.primary.opacity(isHovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: Theme.Radius.standard))
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
+        .contextMenu {
+            Button("下一首播放") { player.addToPlayNext(track) }
+        }
     }
 }

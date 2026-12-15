@@ -66,7 +66,8 @@ final class HomeDiscoveryModel: ObservableObject {
             }
         }
         let provider = MusicProviderContext.shared.current
-        await withTaskGroup(of: (Slot, Content?).self) { group in
+        struct SlotContent { let slot: Slot; let content: Content? }
+        await withTaskGroup(of: SlotContent.self) { group in
             for slot in slots where server[slot] == nil {
                 group.addTask {
                     let content: Content?
@@ -82,16 +83,16 @@ final class HomeDiscoveryModel: ObservableObject {
                             content = nil
                         }
                     }
-                    return (slot, content)
+                    return SlotContent(slot: slot, content: content)
                 }
             }
             var failures = Set<Slot>()
-            for await (slot, fresh) in group {
+            for await item in group {
                 guard !Task.isCancelled, request == token,
                       binding == MusicProviderContext.shared.authenticationKey else { continue }
-                if let fresh { contents[slot] = fresh }
-                else { failures.insert(slot); failedSlots.insert(slot) }
-                loadingSlots.remove(slot)
+                if let fresh = item.content { contents[item.slot] = fresh }
+                else { failures.insert(item.slot); failedSlots.insert(item.slot) }
+                loadingSlots.remove(item.slot)
             }
             guard !Task.isCancelled, request == token,
                   binding == MusicProviderContext.shared.authenticationKey else { return }
@@ -116,12 +117,13 @@ final class HomeDiscoveryModel: ObservableObject {
     private func fallbackRegional(needed: Bool) async -> Content? {
         guard needed else { return nil }
         let fetch = fetchSongs
-        return await withTaskGroup(of: (Int, [Track]?).self) { group in
+        struct RegionalBatch { let index: Int; let songs: [Track]? }
+        return await withTaskGroup(of: RegionalBatch.self) { group in
             for (index, area) in [7, 96, 8, 16].enumerated() {
-                group.addTask { (index, try? await fetch(area)) }
+                group.addTask { RegionalBatch(index: index, songs: try? await fetch(area)) }
             }
             var batches: [Int: [Track]] = [:]
-            for await (index, songs) in group { if let songs { batches[index] = songs } }
+            for await item in group { if let songs = item.songs { batches[item.index] = songs } }
             guard !batches.isEmpty else { return nil }
             return .songs(Self.mergeSongs((0..<4).compactMap { batches[$0] }, limit: 100))
         }

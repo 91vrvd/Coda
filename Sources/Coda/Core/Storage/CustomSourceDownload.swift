@@ -17,11 +17,19 @@ enum CustomSourceDownload {
         }
     }
 
-    static func resource(track: Track, level: String, accountScope: String) async throws -> OfflineAudioResource {
+    static func resource(track: Track, level: String, accountScope: String,
+                         preferMP3: Bool? = nil) async throws -> OfflineAudioResource {
+        let enforceMP3: Bool
+        if let preferMP3 {
+            enforceMP3 = preferMP3
+        } else {
+            enforceMP3 = await MainActor.run { SettingsManager.shared.unifiedMP3Download }
+        }
         let custom = CustomAudioSource()
         guard await custom.isAvailable() else { throw Failure.noSource }
         guard track.id != 0, track.duration > 0 else { throw OfflineAudioError.unavailable }
-        let quality = AudioQuality(rawValue: level) ?? .exhigh
+        let requested = AudioQuality(rawValue: level) ?? .exhigh
+        let quality: AudioQuality = enforceMP3 ? (requested == .standard ? .standard : .exhigh) : requested
         let outcome = await AudioSourceResolver.attempt(custom, query: AudioSourceQuery(track: track), quality: quality,
                                                     timeout: AudioSourceResolver.importedTimeout)
         try Task.checkCancellation()
@@ -36,16 +44,21 @@ enum CustomSourceDownload {
 
     /// The address one script gives for one platform and tier: what the user
     /// picked in the source list. Retries ask the same script again.
-    static func resource(track: Track, pin: CustomSourcePin, accountScope: String) async throws -> OfflineAudioResource {
+    static func resource(track: Track, pin: CustomSourcePin, accountScope: String,
+                         preferMP3: Bool? = nil) async throws -> OfflineAudioResource {
         guard track.id != 0, track.duration > 0 else { throw OfflineAudioError.unavailable }
         guard await CustomSourceStore.shared.sources.contains(where: { $0.id == pin.sourceID }) else {
             throw AudioSourceMiss.noStream(String(localized: "音源「\(pin.sourceName)」已被删除"))
         }
+        let enforceMP3: Bool
+        if let preferMP3 {
+            enforceMP3 = preferMP3
+        } else {
+            enforceMP3 = await MainActor.run { SettingsManager.shared.unifiedMP3Download }
+        }
         let query = AudioSourceQuery(track: track)
         let wanted = CustomSourcePin.quality(token: pin.token)
-        // The address the source list just showed, while it is fresh; one
-        // that no longer answers is asked for again.
-        if let known = await CustomSourceResults.shared.found(query, pin), known.reached {
+        if !enforceMP3, let known = await CustomSourceResults.shared.found(query, pin), known.reached {
             do {
                 return try await resource(track: track, url: known.stream.url, reported: nil, wanted: wanted,
                                           token: pin.token, accountScope: accountScope)
@@ -55,14 +68,36 @@ enum CustomSourceDownload {
                 await CustomSourceResults.shared.invalidate(query, pin)
             }
         }
-        let (runtime, _) = try await CustomSourceStore.shared.runtime(for: pin.sourceID)
+        let (runtime, capabilities) = try await CustomSourceStore.shared.runtime(for: pin.sourceID)
         guard let info = try await CustomAudioSource.musicInfo(platform: pin.platform, query: query) else {
             throw AudioSourceMiss.noMatch
         }
-        let url = try await CustomAudioSource.ask(pin, info: info, runtime: runtime, query: query).stream.url
-        try Task.checkCancellation()
-        return try await resource(track: track, url: url, reported: nil, wanted: wanted,
-                                  token: pin.token, accountScope: accountScope)
+        let declared = capabilities[pin.platform] ?? []
+        var tokenCandidates: [String] = []
+        if enforceMP3 && pin.token != "128k" && pin.token != "320k" {
+            for mp3Token in ["320k", "128k"] where declared.isEmpty || declared.contains(mp3Token) {
+                tokenCandidates.append(mp3Token)
+            }
+        }
+        if !tokenCandidates.contains(pin.token) {
+            tokenCandidates.append(pin.token)
+        }
+        var lastError: Error?
+        for token in tokenCandidates {
+            do {
+                let candidatePin = CustomSourcePin(sourceID: pin.sourceID, sourceName: pin.sourceName, platform: pin.platform, token: token)
+                let url = try await CustomAudioSource.ask(candidatePin, info: info, runtime: runtime, query: query).stream.url
+                try Task.checkCancellation()
+                return try await resource(track: track, url: url, reported: nil,
+                                          wanted: CustomSourcePin.quality(token: token),
+                                          token: token, accountScope: accountScope)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? AudioSourceMiss.noMatch
     }
 
     private static func resource(track: Track, url: URL, reported: AudioQuality?, wanted: AudioQuality,

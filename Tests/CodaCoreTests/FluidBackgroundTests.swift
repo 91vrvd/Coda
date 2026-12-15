@@ -313,9 +313,14 @@ import Testing
             Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
         }
         func brightness(_ p: [UInt8]) -> Double {
-            stride(from: 0, to: p.count, by: 4).reduce(0.0) {
-                $0 + Double(p[$1]) * 0.114 + Double(p[$1 + 1]) * 0.587 + Double(p[$1 + 2]) * 0.299
-            } / Double(300 * 210)
+            var total = 0.0
+            for index in stride(from: 0, to: p.count, by: 4) {
+                let b = Double(p[index]) * 0.114
+                let g = Double(p[index + 1]) * 0.587
+                let r = Double(p[index + 2]) * 0.299
+                total += b + g + r
+            }
+            return total / Double(300 * 210)
         }
         let flow = try [4, 8, 12, 16, 20].map { difference(start, try render(time: Float($0))) }
         #expect(flow.max()! > 4)

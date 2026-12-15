@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension AggregateMode {
     /// 「我喜欢」 leads, then the lists the user made, then the saved ones.
@@ -91,6 +92,9 @@ struct PlatformPlaylistsView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                 }
+                if provider == .netease && account.isLoggedIn(on: .netease) {
+                    NeteasePodcastLibraryShelf(inset: Theme.Layout.contentInset)
+                }
                 PlayerClearanceSpacer()
             }
             .padding(.top, Theme.Spacing.component)
@@ -116,6 +120,7 @@ struct AggregateLibrarySections: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var collections = AggregateCollections.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
     var sectionSpacing: CGFloat = Theme.Spacing.control
     /// The enclosing List already insets its section contents.
@@ -128,11 +133,20 @@ struct AggregateLibrarySections: View {
     @State private var removing: LibraryPlaylistEntry?
     @State private var creatingFor: MusicProvider?
     @State private var newPlaylistName = ""
+    @State private var draggingProvider: MusicProvider?
+    @State private var lastPlatformReorderStamp: (from: MusicProvider, to: MusicProvider, time: TimeInterval)?
 
     private var inset: CGFloat { insetsHeaders ? Theme.Layout.contentInset : 0 }
 
     var body: some View {
+        if settings.mergedCollectionEnabled && !mode.providers.isEmpty {
+            MergedCollectionLibraryBanner()
+                .padding(.horizontal, inset)
+        }
         playlistSection
+        if layout == .merged && account.isLoggedIn(on: .netease) {
+            NeteasePodcastLibraryShelf(inset: inset)
+        }
         if !collections.albums.isEmpty { albumSection }
     }
 
@@ -202,57 +216,164 @@ struct AggregateLibrarySections: View {
     // MARK: - By platform
 
     /// One shelf per signed-in platform, keeping the user's order within each.
+    /// Long-press & drag any platform header up/down to reorder platform priority.
     private func platformShelves(_ entries: [LibraryPlaylistEntry]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.section) {
             ForEach(mode.providers) { provider in
                 platformShelf(provider, entries: entries.filter { $0.provider == provider })
+                    .opacity(draggingProvider == provider ? 0.55 : 1)
+                    .onDrop(
+                        of: [UTType.text],
+                        delegate: PlatformShelfReorderDropDelegate(
+                            target: provider,
+                            dragged: $draggingProvider,
+                            lastStamp: $lastPlatformReorderStamp,
+                            onMove: { from, to in
+                                withAnimation(.spring(duration: 0.25)) {
+                                    _ = mode.moveProvider(dragged: from, toTarget: to)
+                                }
+                            },
+                            onFinish: {
+                                Task { await mode.adoptBase() }
+                            }
+                        )
+                    )
             }
         }
     }
 
     private func platformShelf(_ provider: MusicProvider, entries: [LibraryPlaylistEntry]) -> some View {
         let error = mode.libraries[provider]?.error
+        let collapsed = settings.isLibraryProviderCollapsed(provider)
+        let canReorderPlatforms = mode.providers.count > 1
         return VStack(alignment: .leading, spacing: sectionSpacing) {
-            PlatformSectionHeader(provider: provider, count: entries.count) {
-                openDestination(.platformPlaylists(provider))
+            HStack(spacing: Theme.Spacing.small) {
+                HStack(spacing: 6) {
+                    PlatformSectionHeader(provider: provider, count: entries.count) {
+                        openDestination(.platformPlaylists(provider))
+                    }
+                    if canReorderPlatforms {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onDrag {
+                    draggingProvider = provider
+                    return NSItemProvider(object: provider.rawValue as NSString)
+                }
+                .contextMenu {
+                    if canReorderPlatforms {
+                        platformOrderContextMenu(for: provider)
+                    }
+                }
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        settings.toggleLibraryProviderCollapsed(provider)
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(collapsed ? "展开" : "收起")
+                        Image(systemName: collapsed ? "chevron.down" : "chevron.up")
+                    }
+                    .font(Theme.Typography.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(collapsed ? "展开\(provider.name)歌单" : "收起\(provider.name)歌单")
             }
             .padding(.horizontal, inset)
-            if entries.isEmpty {
-                Group {
-                    if mode.loadingProviders.contains(provider) {
-                        ProgressView()
-                    } else if let error {
-                        HStack(spacing: Theme.Spacing.small) {
-                            Text(error).lineLimit(2)
-                            Button("重试") { Task { await mode.refresh(force: true) } }
+            if !collapsed {
+                if entries.isEmpty {
+                    Group {
+                        if mode.loadingProviders.contains(provider) {
+                            ProgressView()
+                        } else if let error {
+                            HStack(spacing: Theme.Spacing.small) {
+                                Text(error).lineLimit(2)
+                                Button("重试") { Task { await mode.refresh(force: true) } }
+                            }
+                        } else {
+                            Text("暂无歌单")
                         }
-                    } else {
-                        Text("暂无歌单")
-                    }
-                }
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 120)
-            } else {
-                HomeCoverShelf(items: entries, cardWidth: Theme.Layout.cardSize, rows: 1) { entry in
-                    Button { openDestination(.playlist(entry.playlist.id)) } label: {
-                        PlaylistCoverCard(playlist: entry.playlist, badge: entry.provider,
-                                          badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"))
-                    }
-                    .buttonStyle(.interactiveCard)
-                    .contextMenu { playlistMenu(entry) }
-                }
-                if let error {
-                    HStack(spacing: Theme.Spacing.small) {
-                        Text(error).lineLimit(2).foregroundStyle(.secondary)
-                        Button("重试") { Task { await mode.refresh(force: true) } }
                     }
                     .font(Theme.Typography.secondary)
-                    .padding(.horizontal, inset)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                } else {
+                    HomeCoverShelf(items: entries, cardWidth: Theme.Layout.cardSize, rows: 1) { entry in
+                        Button { openDestination(.playlist(entry.playlist.id)) } label: {
+                            PlaylistCoverCard(playlist: entry.playlist, badge: entry.provider,
+                                              badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"))
+                        }
+                        .buttonStyle(.interactiveCard)
+                        .contextMenu { playlistMenu(entry) }
+                    }
+                    if let error {
+                        HStack(spacing: Theme.Spacing.small) {
+                            Text(error).lineLimit(2).foregroundStyle(.secondary)
+                            Button("重试") { Task { await mode.refresh(force: true) } }
+                        }
+                        .font(Theme.Typography.secondary)
+                        .padding(.horizontal, inset)
+                    }
+                }
+                if provider == .netease && account.isLoggedIn(on: .netease) {
+                    NeteasePodcastLibraryShelf(inset: inset)
+                        .padding(.top, Theme.Spacing.small)
                 }
             }
         }
         .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func platformOrderContextMenu(for provider: MusicProvider) -> some View {
+        let active = mode.providers
+        if let idx = active.firstIndex(of: provider) {
+            if idx > 0 {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        _ = mode.moveProvider(dragged: provider, toTarget: active[0])
+                    }
+                    Task { await mode.adoptBase() }
+                } label: {
+                    Label("置顶该平台", systemImage: "arrow.up.to.line")
+                }
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        _ = mode.moveProvider(dragged: provider, toTarget: active[idx - 1])
+                    }
+                    Task { await mode.adoptBase() }
+                } label: {
+                    Label("上移一位", systemImage: "arrow.up")
+                }
+            }
+            if idx + 1 < active.count {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        _ = mode.moveProvider(dragged: provider, toTarget: active[idx + 1])
+                    }
+                    Task { await mode.adoptBase() }
+                } label: {
+                    Label("下移一位", systemImage: "arrow.down")
+                }
+            }
+            Divider()
+        }
+        let collapsed = settings.isLibraryProviderCollapsed(provider)
+        Button {
+            withAnimation(.snappy(duration: 0.22)) {
+                settings.toggleLibraryProviderCollapsed(provider)
+            }
+        } label: {
+            Label(collapsed ? "展开平台歌单" : "收起平台歌单", systemImage: collapsed ? "chevron.down" : "chevron.up")
+        }
     }
 
     /// Marks tell the platforms apart only once there is more than one.
@@ -455,12 +576,20 @@ struct AggregateLibrarySections: View {
     @ViewBuilder
     private var emptyState: some View {
         Group {
-            if !mode.loadingProviders.isEmpty {
+            if account.isRefreshingLibrary || !mode.loadingProviders.isEmpty {
                 ProgressView()
             } else if mode.providers.contains(where: { mode.libraries[$0]?.error != nil }) {
                 EmptyView()
             } else {
-                Text("暂无歌单")
+                VStack(spacing: Theme.Spacing.small) {
+                    Text(account.sublistsError ?? String(localized: "暂无歌单"))
+                        .multilineTextAlignment(.center)
+                    Button("刷新歌单") {
+                        Task { await account.refreshLibrary(force: true) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
         }
         .font(Theme.Typography.secondary)
@@ -652,5 +781,36 @@ private struct LibraryPlaylistOrderSheet: View {
             #endif
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PlatformShelfReorderDropDelegate: DropDelegate {
+    let target: MusicProvider
+    @Binding var dragged: MusicProvider?
+    @Binding var lastStamp: (from: MusicProvider, to: MusicProvider, time: TimeInterval)?
+    let onMove: (MusicProvider, MusicProvider) -> Void
+    let onFinish: () -> Void
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged, dragged != target else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = lastStamp,
+           ((last.from == dragged && last.to == target) || (last.from == target && last.to == dragged)),
+           now - last.time < 0.26 {
+            return
+        }
+        lastStamp = (dragged, target, now)
+        onMove(dragged, target)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragged = nil
+        lastStamp = nil
+        onFinish()
+        return true
     }
 }

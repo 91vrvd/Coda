@@ -77,6 +77,7 @@ struct MusicLibraryLoadingView: View {
     @ScaledMetric(relativeTo: .body) private var regularRowHeight: CGFloat = Theme.Layout.trackRowHeight
     @ScaledMetric(relativeTo: .body) private var denseRowHeight: CGFloat = Theme.Layout.denseTrackRowHeight
     @Environment(\.denseTrackRows) private var denseRows
+    @ObservedObject private var playback = TrackRowPlaybackState.shared
     private var rowHeight: CGFloat { denseRows ? denseRowHeight : regularRowHeight }
 
     init(rowsPerColumn: Int = 6, scrollsHorizontally: Bool = false, showsHorizontalPanel: Bool = true,
@@ -138,6 +139,7 @@ private struct MusicLibraryLoadingRow: View {
     @ScaledMetric(relativeTo: .body) private var regularArtworkSize: CGFloat = Theme.Layout.trackArtworkSize
     @ScaledMetric(relativeTo: .body) private var denseArtworkSize: CGFloat = Theme.Layout.denseTrackArtworkSize
     @Environment(\.denseTrackRows) private var denseRows
+    @ObservedObject private var playback = TrackRowPlaybackState.shared
     private var artworkSize: CGFloat { denseRows ? denseArtworkSize : regularArtworkSize }
 
     var body: some View {
@@ -185,6 +187,7 @@ struct MusicTrackPanel: View {
     @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = Theme.Layout.trackRowHeight
     @ScaledMetric(relativeTo: .body) private var denseRowHeight: CGFloat = Theme.Layout.denseTrackRowHeight
     @Environment(\.denseTrackRows) private var denseRows
+    @ObservedObject private var playback = TrackRowPlaybackState.shared
 
     var phoneLayout = PhonePageLayout()
     private var isCompact: Bool { phoneLayout.isEnabled }
@@ -196,6 +199,14 @@ struct MusicTrackPanel: View {
         } else {
             songList()
                 .musicLibraryTrackPanel(true)
+                .preference(
+                    key: TrackLocateCandidateKey.self,
+                    value: TrackLocateHelper.findTarget(
+                        in: tracks,
+                        rowIDs: rowIDs,
+                        playingTrackID: playback.snapshot.trackID
+                    )
+                )
         }
     }
 

@@ -174,6 +174,13 @@ final class PluginManager: ObservableObject {
     private static let awaitingKey = "plugins.awaitingApproval"
     private static let trustsSyncedKey = "plugins.trustsSynced"
     private static let startingKey = "plugins.startingPlugin"
+    private static let bundledDismissedKey = "plugins.bundledDismissed"
+
+    private static let bundledInstallOrder: [String] = [
+        "netease", "qq", "kugou", "qishui", "bodian", "kuwo", "spotify", "youtube-music"
+    ]
+
+    private static let defaultPluginIndexes: [(name: String, url: String)] = []
 
     private struct Registry: Codable {
         var plugins: [InstalledPlugin] = []
@@ -193,6 +200,8 @@ final class PluginManager: ObservableObject {
         let task = Task { @MainActor in
             PluginInterface.shared.install()
             load()
+            installDefaultIndexesIfNeeded()
+            installBundledPluginsIfNeeded()
             #if DEBUG
             loadDevelopmentPlugins()
             #endif
@@ -210,6 +219,125 @@ final class PluginManager: ObservableObject {
         }
         bootstrapTask = task
         await task.value
+    }
+
+    static var bundledPluginURLs: [URL] {
+        let urls = Bundle.module.urls(forResourcesWithExtension: "codaplugin", subdirectory: "BundledPlugins") ?? []
+        let orderIndex = Dictionary(uniqueKeysWithValues: bundledInstallOrder.enumerated().map { ($1, $0) })
+        return urls.sorted { lhs, rhs in
+            let lID = lhs.deletingPathExtension().lastPathComponent
+            let rID = rhs.deletingPathExtension().lastPathComponent
+            let lRank = orderIndex[lID] ?? Int.max
+            let rRank = orderIndex[rID] ?? Int.max
+            if lRank != rRank { return lRank < rRank }
+            return lID < rID
+        }
+    }
+
+    private func installDefaultIndexesIfNeeded() {
+        var added = false
+        for item in Self.defaultPluginIndexes where !indexes.contains(where: { $0.url == item.url }) {
+            indexes.append(PluginIndex(url: item.url, name: item.name, entries: []))
+            added = true
+        }
+        if added { save() }
+    }
+
+    /// Installs the 8 pre-audited platform plugins (NetEase, QQ, Kugou, Qishui,
+    /// Bodian, Kuwo, Spotify, YouTube Music) on first launch unless the user
+    /// explicitly uninstalled one of them.
+    func installBundledPluginsIfNeeded(forceRestore: Bool = false) {
+        if forceRestore {
+            UserDefaults.standard.removeObject(forKey: Self.bundledDismissedKey)
+        }
+        let dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.bundledDismissedKey) ?? [])
+        var changed = false
+        let fileManager = FileManager.default
+        let hostVersion = SemanticVersion(PluginManifest.appVersion) == nil ? "0.1.7" : PluginManifest.appVersion
+
+        for packageURL in Self.bundledPluginURLs {
+            let expectedID = packageURL.deletingPathExtension().lastPathComponent
+            if !forceRestore && dismissed.contains(expectedID) { continue }
+            guard let data = try? Data(contentsOf: packageURL) else { continue }
+            let stagingDir = PluginDirectories.staging.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            do {
+                try fileManager.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+                defer { try? fileManager.removeItem(at: stagingDir) }
+                try PluginArchive.extract(data, to: stagingDir)
+                let manifestData = try Data(contentsOf: stagingDir.appendingPathComponent("plugin.json"))
+                let manifest = try JSONDecoder().decode(PluginManifest.self, from: manifestData)
+                try manifest.validate(hostVersion: hostVersion)
+                guard fileManager.fileExists(atPath: stagingDir.appendingPathComponent(manifest.main).path) else {
+                    continue
+                }
+                if !forceRestore && dismissed.contains(manifest.id) { continue }
+
+                // Skip already-installed plugins of same or newer version unless force-restoring missing files.
+                if let existing = plugin(manifest.id) {
+                    let existingVersion = SemanticVersion(existing.manifest.version)
+                    let bundledVersion = SemanticVersion(manifest.version)
+                    if let existingVersion, let bundledVersion, existingVersion >= bundledVersion,
+                       fileManager.fileExists(atPath: PluginDirectories.package(manifest.id).path) {
+                        continue
+                    }
+                    stop(manifest.id)
+                }
+
+                // Skip if another user-installed plugin already owns any source id.
+                let conflicts = manifest.sources.contains { src in
+                    if let other = owner(ofSource: src.id), other.id != manifest.id { return true }
+                    return false
+                }
+                if conflicts { continue }
+
+                let digest = try PluginArchive.digest(of: stagingDir)
+                let signature = PluginArchive.signature(in: stagingDir).flatMap { $0.verifies(digest: digest) ? $0 : nil }
+                let target = PluginDirectories.package(manifest.id)
+                if fileManager.fileExists(atPath: target.path) {
+                    _ = try fileManager.replaceItemAt(target, withItemAt: stagingDir)
+                } else {
+                    try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fileManager.moveItem(at: stagingDir, to: target)
+                }
+
+                let legacy = Array((manifest.legacy ?? [:]).keys)
+                let installed = InstalledPlugin(
+                    manifest: manifest,
+                    digest: digest,
+                    origin: .file("内置 · \(manifest.name.localized)"),
+                    installedAt: Date(),
+                    pinnedKey: signature?.publicKey,
+                    approvedDigest: digest,
+                    legacyGrants: legacy,
+                    signedBy: signature?.publicKey
+                )
+                plugins.removeAll { $0.id == manifest.id }
+                plugins.append(installed)
+                for source in manifest.sources where states[source.id] == nil || forceRestore {
+                    states[source.id] = .enabled
+                }
+                changed = true
+            } catch {
+                try? fileManager.removeItem(at: stagingDir)
+                Self.log.error("bundled plugin \(expectedID, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        if changed {
+            plugins.sort { $0.manifest.name.localized.localizedStandardCompare($1.manifest.name.localized) == .orderedAscending }
+            save()
+            if isBootstrapped {
+                for plugin in plugins where plugin.isApproved && isInUse(plugin) && runtimes[plugin.id] == nil {
+                    start(plugin.id)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func restoreBundledPlugins() async {
+        installBundledPluginsIfNeeded(forceRestore: true)
+        installDefaultIndexesIfNeeded()
+        RunLog.info(.plugin, "已恢复并启用内置 8 平台插件")
     }
 
     private func load() {
@@ -596,6 +724,11 @@ final class PluginManager: ObservableObject {
         stop(id)
         guard let plugin = plugin(id) else { return }
         if !synced, !plugin.isDevelopment { SyncService.shared.recordRemoval(id, from: .plugins) }
+        if !synced, Self.bundledInstallOrder.contains(id) {
+            var dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.bundledDismissedKey) ?? [])
+            dismissed.insert(id)
+            UserDefaults.standard.set(Array(dismissed), forKey: Self.bundledDismissedKey)
+        }
         setAwaitingApproval(id, nil)
         for source in plugin.manifest.sources { states[source.id] = nil }
         plugins.removeAll { $0.id == id }

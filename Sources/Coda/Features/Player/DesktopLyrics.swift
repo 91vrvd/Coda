@@ -134,6 +134,7 @@ private struct DesktopLyricsBox: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
 
     private var currentLine: LyricLine? {
         guard player.isPlaying || PlayerService.shared.progress > 0,
@@ -150,7 +151,7 @@ private struct DesktopLyricsBox: View {
                 VStack(spacing: 5) {
                     if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {
                         Text(romaji)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .font(lyricFonts.font(size: 15, weight: .semibold, rounded: true))
                             .foregroundStyle(.white.opacity(0.78))
                             .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                             .contentTransition(.opacity)
@@ -167,7 +168,7 @@ private struct DesktopLyricsBox: View {
                     .contentTransition(.opacity)
                     if settings.showLyricsTranslation, let translation = line.translation {
                         Text(translation)
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .font(lyricFonts.font(size: 16, weight: .semibold, rounded: true))
                             .foregroundStyle(.white.opacity(0.78))
                             .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                             .contentTransition(.opacity)

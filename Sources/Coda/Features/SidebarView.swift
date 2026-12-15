@@ -15,10 +15,13 @@ struct SidebarView: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var accountManager = MusicAccountManager.shared
     @ObservedObject private var aggregateMode = AggregateMode.shared
+    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var playlistOrder = PlaylistOrderStore.shared
     @ScaledMetric(relativeTo: .headline) private var identityTextSize: CGFloat = 14
     @ScaledMetric(relativeTo: .title2) private var sectionTextSize: CGFloat = 20
     @State private var newPlaylistProvider: MusicProvider?
     @State private var newPlaylistName = ""
+    @State private var reorderProvider: MusicProvider?
     @State private var showAccountSwitcher = false
     @State private var isHoveringIdentity = false
     @State private var gearTurns: Double = 0
@@ -68,15 +71,18 @@ struct SidebarView: View {
 
                 ForEach(aggregateMode.providers) { provider in
                     let playlists = sidebarPlaylists(of: provider)
+                    let collapsed = settings.isLibraryProviderCollapsed(provider)
                     if !playlists.isEmpty || provider.supports(.playlistCreation) {
                         SidebarSection {
-                            ForEach(playlists) { entry in
-                                playlistRow(entry).transition(playlistTransition)
+                            if !collapsed {
+                                ForEach(playlists) { entry in
+                                    playlistRow(entry).transition(playlistTransition)
+                                }
                             }
                         } header: {
-                            platformHeader(provider)
+                            platformHeader(provider, count: playlists.count, isCollapsed: collapsed)
                         }
-                        .modifier(PlaylistEditAnimation(ids: playlists.map(\.id), owner: libraryOwner))
+                        .modifier(PlaylistEditAnimation(ids: collapsed ? [] : playlists.map(\.id), owner: libraryOwner))
                     }
                 }
             }
@@ -92,25 +98,60 @@ struct SidebarView: View {
     /// One platform's playlists in the library page's order, its 「我喜欢」 first.
     private func sidebarPlaylists(of provider: MusicProvider) -> [PlaylistEntry] {
         let likedID = provider == account.provider ? account.likedSongsPlaylist?.id : nil
-        return aggregateMode.orderedPlaylists(of: provider, likedID: likedID)
-            .map { PlaylistEntry(playlist: $0, provider: provider) }
+        let ordered = playlistOrder.ordered(aggregateMode.orderedPlaylists(of: provider, likedID: likedID), for: provider)
+        return ordered.map { PlaylistEntry(playlist: $0, provider: provider) }
     }
 
-    private func platformHeader(_ provider: MusicProvider) -> some View {
+    private func platformHeader(_ provider: MusicProvider, count: Int, isCollapsed: Bool) -> some View {
         HStack(spacing: 8) {
             PlatformMark(provider: provider, size: 20)
             Text(provider.name)
                 .font(.system(size: sectionTextSize, weight: .bold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
             Spacer(minLength: 4)
+            Button {
+                withAnimation(AppAnimation.quick) {
+                    settings.toggleLibraryProviderCollapsed(provider)
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(isCollapsed ? "展开" : "收起")
+                    Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                }
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.primary.opacity(0.06), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(isCollapsed ? "展开\(provider.name)歌单" : "收起\(provider.name)歌单")
+            if count > 1 {
+                Button {
+                    reorderProvider = provider
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: SidebarLayout.hitSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("排序歌单")
+            }
             if provider.supports(.playlistCreation) {
                 Button {
                     newPlaylistProvider = provider
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 16, weight: .medium))
-                        .frame(width: SidebarLayout.hitSize, height: SidebarLayout.hitSize)
+                        .frame(width: 30, height: SidebarLayout.hitSize)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -191,6 +232,10 @@ struct SidebarView: View {
             Button("取消", role: .cancel) { newPlaylistName = "" }
         } message: { provider in
             Text(provider.name)
+        }
+        .sheet(item: $reorderProvider) { provider in
+            StudioSidebarPlaylistOrderSheet(provider: provider)
+                .environmentObject(account)
         }
     }
 

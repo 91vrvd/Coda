@@ -12,10 +12,15 @@ final class UpdaterManager: ObservableObject {
 
     private let controller: SPUStandardUpdaterController?
 
+    /// Disabled in local Studio custom builds so Sparkle never overwrites local features with stock releases.
+    static let upstreamUpdatesDisabled = true
+
     private init() {
-        guard let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
+        guard !Self.upstreamUpdatesDisabled,
+              let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String, !key.isEmpty,
               Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String != nil else {
             controller = nil
+            canCheckForUpdates = false
             return
         }
         let controller = SPUStandardUpdaterController(

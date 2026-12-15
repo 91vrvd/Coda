@@ -25,13 +25,42 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var currentEntryID: AudioEntryId?
     private var initialSeek: TimeInterval?
     private var isSeeking = false
+    private var seekWatchdog: Task<Void, Never>?
     private var wantsPlayback = false
-    private var playbackRate: Float = 1
+    /// AutoMix beat-matching tempo multiplier (default 1.0); multiplied with `studioConfig.rate`
+    /// so resume / AutoMix transitions never clobber the user's speed or varispeed tuning.
+    private var deckTempoMultiplier: Float = 1.0
     private var outputVolume: Float = 1
+    private var studioChain: StudioAudioChain?
+    private var studioConfig: StudioRenderConfiguration = .bypass
     var httpDataSink: ((HTTPAudioDataChunk) -> Void)?
     var sampleSink: ((AVAudioPCMBuffer) -> Void)?
-    /// The three-band EQ AutoMix moves during a hand-over; flat otherwise.
+    /// The three-band EQ AutoMix moves during a hand-over; flat and detached otherwise.
     private let autoMixEqualizer = AutoMixEqualizerProcessor()
+
+    private var effectiveTimePitchRate: Float {
+        min(max(studioConfig.rate * deckTempoMultiplier, 0.25), 4.0)
+    }
+
+    func applyStudioConfiguration(_ config: StudioRenderConfiguration) {
+        studioConfig = config
+        studioChain?.apply(config)
+        syncEffectGraph()
+    }
+
+    private func syncEffectGraph() {
+        guard let player else { return }
+        var nodes = studioChain?.streamingNodes(for: studioConfig) ?? []
+        if let eqNode = autoMixEqualizer.activeNode {
+            nodes.append(eqNode)
+        }
+        player.applyStudioNodes(
+            nodes,
+            rate: effectiveTimePitchRate,
+            pitch: studioConfig.pitchCents,
+            varispeed: studioConfig.varispeedRate
+        )
+    }
 
     var hasCurrentItem: Bool { itemID != nil }
     var sourceURL: URL? { source }
@@ -56,12 +85,12 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         return duration
     }
     var rate: Float {
-        get { state == .playing ? playbackRate : 0 }
+        get { state == .playing ? deckTempoMultiplier : 0 }
         set {
             if newValue == 0 { pause() }
             else {
-                playbackRate = newValue
-                player?.rate = newValue
+                deckTempoMultiplier = newValue
+                player?.rate = effectiveTimePitchRate
                 play()
             }
         }
@@ -102,16 +131,27 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         let format = await AudioPlaybackFormat.load(from: source)
         // The start deadline may have passed while the format was read.
         guard itemID == id, error == nil, !Task.isCancelled else { return false }
+        let chain = StudioAudioChain(includeOutputLimiter: true)
+        chain.apply(studioConfig)
+        studioChain = chain
+        autoMixEqualizer.resetGains()
+        let initialNodes = chain.streamingNodes(for: studioConfig)
         let player = AudioPlayer(
             configuration: AudioPlayerConfiguration(
                 bufferSizeInSeconds: max(bufferDuration, 8),
                 secondsRequiredToStartPlaying: 0.3, gracePeriodAfterSeekInSeconds: 0.1),
-            outputFormat: format, httpDataSink: httpDataSink)
+            outputFormat: format, httpDataSink: httpDataSink,
+            initialNodes: initialNodes)
         self.player = player
         channelCount = format?.channelCount ?? 2
         player.volume = 0
         player.delegate = self
-        autoMixEqualizer.attach(to: player)
+        player.applyStudioNodes(
+            initialNodes,
+            rate: effectiveTimePitchRate,
+            pitch: studioConfig.pitchCents,
+            varispeed: studioConfig.varispeedRate
+        )
         if let sampleSink {
             player.frameFiltering.add(entry: "coda.spectrum") { buffer, _ in sampleSink(buffer) }
         }
@@ -143,7 +183,8 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     func play(atRate rate: Float) { self.rate = rate }
 
     func setAutoMixEqualizer(lowGain: Float, midGain: Float, highGain: Float) {
-        autoMixEqualizer.setGains(low: lowGain, mid: midGain, high: highGain)
+        let topologyChanged = autoMixEqualizer.setGains(low: lowGain, mid: midGain, high: highGain)
+        if topologyChanged { syncEffectGraph() }
     }
 
     func resetAutoMixEqualizer() { setAutoMixEqualizer(lowGain: 0, midGain: 0, highGain: 0) }
@@ -163,6 +204,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         finishedPosition = nil
         player.volume = 0
         transition(to: .loading)
+        startSeekWatchdog(for: player)
         if player.state == .stopped, let source {
             initialSeek = max(seconds, 0)
             currentEntryID = nil
@@ -173,7 +215,48 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         player.resume()
     }
 
+    /// Safety net guaranteeing a seek can never leave `isSeeking == true` permanently
+    /// if the underlying audio engine settles to `.playing` without emitting a fresh transition.
+    private func startSeekWatchdog(for targetPlayer: AudioPlayer) {
+        seekWatchdog?.cancel()
+        let startedAt = ContinuousClock.now
+        seekWatchdog = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard !Task.isCancelled, let self, self.player === targetPlayer, self.isSeeking else { return }
+                let elapsed = startedAt.duration(to: .now)
+                if self.initialSeek == nil, targetPlayer.state == .playing,
+                   (!targetPlayer.isSeeking || elapsed >= .seconds(2.5)) {
+                    self.completePendingSeek(on: targetPlayer)
+                    return
+                }
+                if elapsed >= .seconds(6.0) {
+                    if targetPlayer.state == .playing || targetPlayer.state == .paused {
+                        self.completePendingSeek(on: targetPlayer)
+                    }
+                    return
+                }
+            }
+        }
+    }
+
+    private func completePendingSeek(on player: AudioPlayer) {
+        seekWatchdog?.cancel()
+        seekWatchdog = nil
+        let completedSeek = isSeeking
+        isSeeking = false
+        if !wantsPlayback { player.pause() }
+        player.volume = outputVolume
+        transition(to: wantsPlayback ? .playing : .paused)
+        startingID = nil
+        loadContinuation?.resume(returning: true)
+        loadContinuation = nil
+        if completedSeek { onSeekCompleted?() }
+    }
+
     func clear() {
+        seekWatchdog?.cancel()
+        seekWatchdog = nil
         itemID = nil
         itemIdentifier = nil
         source = nil
@@ -185,7 +268,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         initialSeek = nil
         isSeeking = false
         wantsPlayback = false
-        playbackRate = 1
+        deckTempoMultiplier = 1
         error = nil
         startingID = nil
         resetAutoMixEqualizer()
@@ -214,15 +297,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         switch newState {
         case .playing:
             guard initialSeek == nil, !player.isSeeking, player.state == .playing else { return }
-            let completedSeek = isSeeking
-            isSeeking = false
-            if !wantsPlayback { player.pause() }
-            player.volume = outputVolume
-            transition(to: wantsPlayback ? .playing : .paused)
-            startingID = nil
-            loadContinuation?.resume(returning: true)
-            loadContinuation = nil
-            if completedSeek { onSeekCompleted?() }
+            completePendingSeek(on: player)
         case .bufferring, .running:
             transition(to: .loading)
         case .paused:
@@ -277,22 +352,45 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
 @MainActor
 final class AutoMixEqualizerProcessor {
     private var equalizer: AVAudioUnitEQ?
+    private var gains: (low: Float, mid: Float, high: Float) = (0, 0, 0)
 
-    func attach(to player: AudioPlayer) {
-        let equalizer = AVAudioUnitEQ(numberOfBands: 3)
-        for (band, frequency) in zip(equalizer.bands, [120.0, 1_500, 7_000]) {
+    var activeNode: AVAudioUnitEQ? {
+        let isActive = abs(gains.low) >= 0.05 || abs(gains.mid) >= 0.05 || abs(gains.high) >= 0.05
+        guard isActive else { return nil }
+        return ensureEqualizer()
+    }
+
+    func resetGains() {
+        gains = (0, 0, 0)
+        if let equalizer {
+            for band in equalizer.bands { band.gain = 0 }
+        }
+    }
+
+    /// Returns `true` when active topology changes (flat <-> engaged).
+    @discardableResult
+    func setGains(low: Float, mid: Float, high: Float) -> Bool {
+        let wasActive = abs(gains.low) >= 0.05 || abs(gains.mid) >= 0.05 || abs(gains.high) >= 0.05
+        gains = (low, mid, high)
+        let isActive = abs(low) >= 0.05 || abs(mid) >= 0.05 || abs(high) >= 0.05
+        if isActive {
+            let eq = ensureEqualizer()
+            for (band, gain) in zip(eq.bands, [low, mid, high]) { band.gain = gain }
+        }
+        return wasActive != isActive
+    }
+
+    private func ensureEqualizer() -> AVAudioUnitEQ {
+        if let equalizer { return equalizer }
+        let eq = AVAudioUnitEQ(numberOfBands: 3)
+        for (band, frequency) in zip(eq.bands, [120.0, 1_500, 7_000]) {
             band.filterType = .parametric
             band.frequency = Float(frequency)
             band.bandwidth = 1.4
             band.gain = 0
             band.bypass = false
         }
-        self.equalizer = equalizer
-        player.attach(nodes: [equalizer])
-    }
-
-    func setGains(low: Float, mid: Float, high: Float) {
-        guard let equalizer else { return }
-        for (band, gain) in zip(equalizer.bands, [low, mid, high]) { band.gain = gain }
+        self.equalizer = eq
+        return eq
     }
 }
