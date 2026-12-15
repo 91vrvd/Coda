@@ -36,6 +36,31 @@
 
 ---
 
+## ✨ 18 Major Additions, Upgrades & Deep Fixes (At a Glance)
+
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **18 major feature areas / 28+ upgrades & real-device fixes** right on the front page (full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+
+1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
+2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
+3. **🔥 1-Tap Music Chorus / Climax Jump (3-Layer Locator)**: Official millisecond chorus timestamps (NetEase) + universal offline repeated-chorus lyric detection walking back to beat 1 + golden-section instrumental fallback, with glowing scrubber highlights.
+4. **⚡ Automatic Chorus-Surfing Preview Mode**: Custom chorus duration (`15s / 30s / 45s / 60s / 90s` presets or `10–180s` slider/stepper, default 30s) & scope (**All Playback** vs **Recommendations & Explore**); auto-skips straight from chorus to chorus! **Long-press 🔥 on iOS / Right-click 🔥 on macOS** anywhere for the native quick menu (toggle, Listen Full Track, switch duration).
+5. **❤️ Unified Cross-Platform Collection (Live Sync-Follow)**: Auto-merges Liked Songs across all signed-in platforms into one native playlist that sync-follows account changes, refreshes, and heart toggles in real time; pick any playlist from any platform, deduplicate identical tracks (preserving Live/Remix), and choose 3 sort modes.
+6. **🌈 Offline Embedded `folia-major` (19 Kinetic Lyric Stages + 6 Backgrounds)**: Offline [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major) v0.8.4 WebGL/Canvas stages, edge-to-edge with zero black borders, customizable Full-Screen Immersive auto-hide (default 15s), and thermal GPU throttling.
+7. **📺 Folia Pure Video Casting & Dedicated 16:9 TV Second Screen**: Apple AirPlay Video Mirroring (dedicated pure 16:9 full-screen TV stage on iOS leaving iPhone free; 1-tap full-screen external display on macOS) + LAN QR-code real-time SSE casting.
+8. **🖼️ Long-Press Multi-Line Folia WebGL Lyric Share Cards**: Long-press any lyric line to pick multiple lines and render live WebGL frames across all 19 Folia styles with zoomed preview and customizable signature.
+9. **🔤 Custom Lyric Font Importer**: Import local `.ttf / .otf / .ttc` font files with CoreText dynamic registration, live preview, restart persistence, and 1-tap reset.
+10. **🎤 Instrumental Accompaniment, Opt-in Local AI Stems & Rebuilt Karaoke Studio**: Search matched online instrumentals with original synced lyrics (no model download required), optional local AI vocal separation, and a completely rebuilt 48 kHz PCM + `AVAudioEngine` + vDSP auto-aligned Karaoke Studio with countdown, pause/restart, bleed-free vocal/instrumental switching, live monitoring, reverb/denoise, isolated review lyrics & multitrack export.
+11. **🚗 Blind-Touch Driving Mode + Car Bluetooth Lyrics Calibration + Apple CarPlay**: Auto-launches oversized controls on car Bluetooth connection with collapsible DSP/tuning, oversized chorus bar & queue drawer; fixes missing car metadata, broken skip controls, stalled next-track playback & Bluetooth lyric lag, adding offset calibration and CarPlay support.
+12. **🏝️ Lock Screen, Control Center & Dynamic Island Fixes + LiveContainer Compatibility**: Restores Lock Screen/Control Center controls in LiveContainer, fixes stalled failed-track skips, splits text/cover lyric toggles to eliminate Dynamic Island cover flicker, adds long-press Dynamic Island floating HUD & smart multi-app audio coexistence recovery.
+13. **🎙️ Song Recognition (Microphone + System Audio)**: Dedicated recognition button right in the search bar supporting external audio, humming, and internal system audio capture.
+14. **📻 NetEase Podcasts & Direct-Like to Origin Platform**: Browse/play subscribed NetEase Podcasts directly in Library; Direct-Like saves hearts straight back to each song's origin platform.
+15. **🔍 Search History, Audition-in-Place Similar Songs & Locate Playing Track**: Persistent local search history, audition Similar Songs without leaving lyrics + Add All to Up Next, locate currently playing track in long playlists, and collapsible/reorderable platform shelves.
+16. **📱 Safari-Style Compact Capsule Bar & Two-Finger Quick Hub**: Collapses iPhone portrait bottom bar into a minimal capsule (Home / Library / swipe-up Explore / swipe-skip), two-finger long-press quick hub, and compact square reorderable featured cards.
+17. **⏱️ Configurable iOS Portrait Lyrics Auto-Fullscreen Delay, Enhanced Report & Sleep Timer**: Replaces hardcoded 3s auto-collapse with configurable `3–60s` or **Never Auto-Fullscreen** (default 15s), plus in-app volume controls, battery-saving stats toggle, clickable top songs/artists, and custom sleep timer.
+18. **🍃 Low-Power Eco Mode & Deep Reliability Fixes**: 1-tap Eco Mode reduces heat & drain; eliminated iOS 17+ silent dry playback, flat/double-limited audio, pitch-down distortion, repeated macOS Keychain password prompts, sheet-close `SIGABRT` crashes, light/dark contrast glitches & MacBook split-lyrics width threshold — verified by **768/768** passing tests.
+
+---
+
 ## Table of Contents
 
 - [1. Full Feature Additions, Upgrades & Deep Fixes by 91vrvd (With Entry Points & Usage)](#1-full-feature-additions-upgrades--deep-fixes-by-91vrvd-with-entry-points--usage)
