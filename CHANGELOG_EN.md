@@ -1,4 +1,4 @@
-# Changelog (Coda Studio · 91vrvd Fork)
+# Changelog (Coda 7obu Enhanced · Coda 7obu 增强版 · 91vrvd Fork)
 
 > Language: [中文](CHANGELOG.md) · **English**
 > Forked from **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** (GNU AGPL-3.0). Public source and release builds ship strictly clean with zero bundled third-party audio sources or platform plugins.

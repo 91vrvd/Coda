@@ -2,9 +2,9 @@
   <img src="docs/assets/icon.png" width="128" alt="Coda Icon">
 </p>
 
-<h1 align="center">Coda Studio (91vrvd Fork)</h1>
+<h1 align="center">Coda 7obu Enhanced · Coda 7obu 增强版</h1>
 
-<h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition</h3>
+<h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition (91vrvd Fork)</h3>
 
 <p align="center">
   <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a>

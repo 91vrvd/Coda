@@ -1,4 +1,4 @@
-# 更新日志（Coda Studio · 91vrvd Fork）
+# 更新日志（Coda 7obu 增强版 · Coda 7obu Enhanced · 91vrvd Fork）
 
 > 语言切换：**中文** · [English](CHANGELOG_EN.md)
 > 本项目基于上游 **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)**（AGPL-3.0）持续二次开发；公开版源码与安装包严格遵循零内置第三方音源与插件的合规标准。

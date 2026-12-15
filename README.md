@@ -2,9 +2,9 @@
   <img src="docs/assets/icon.png" width="128" alt="Coda 图标">
 </p>
 
-<h1 align="center">Coda Studio (91vrvd Fork)</h1>
+<h1 align="center">Coda 7obu 增强版 · Coda 7obu Enhanced</h1>
 
-<h3 align="center">好的音乐，没有“围墙” · 全场景专业听歌、动态歌词、K 歌与高潮速听增强版</h3>
+<h3 align="center">好的音乐，没有“围墙” · 全场景专业听歌、动态歌词、K 歌与高潮速听增强版（91vrvd Fork）</h3>
 
 <p align="center">
   <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a>
