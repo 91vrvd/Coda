@@ -36,9 +36,9 @@
 
 ---
 
-## ✨ 18 Major Additions, Upgrades & Deep Fixes (At a Glance)
+## ✨ 19 Major Additions, Upgrades & Deep Fixes (At a Glance)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **18 major feature areas / 28+ upgrades & real-device fixes** right on the front page (full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **19 major feature areas / 30+ upgrades & real-device fixes** (latest release **`v1.1.1`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -57,7 +57,8 @@
 15. **🔍 Search History, Audition-in-Place Similar Songs & Locate Playing Track**: Persistent local search history, audition Similar Songs without leaving lyrics + Add All to Up Next, locate currently playing track in long playlists, and collapsible/reorderable platform shelves.
 16. **📱 Safari-Style Compact Capsule Bar & Two-Finger Quick Hub**: Collapses iPhone portrait bottom bar into a minimal capsule (Home / Library / swipe-up Explore / swipe-skip), two-finger long-press quick hub, and compact square reorderable featured cards.
 17. **⏱️ Configurable iOS Portrait Lyrics Auto-Fullscreen Delay, Enhanced Report & Sleep Timer**: Replaces hardcoded 3s auto-collapse with configurable `3–60s` or **Never Auto-Fullscreen** (default 15s), plus in-app volume controls, battery-saving stats toggle, clickable top songs/artists, and custom sleep timer.
-18. **🍃 Low-Power Eco Mode & Deep Reliability Fixes**: 1-tap Eco Mode reduces heat & drain; eliminated iOS 17+ silent dry playback, flat/double-limited audio, pitch-down distortion, repeated macOS Keychain password prompts, sheet-close `SIGABRT` crashes, light/dark contrast glitches & MacBook split-lyrics width threshold — verified by **768/768** passing tests.
+18. **🧩 Customizable Player Action Bar (15 Actions) & Headphone Auto-Resume (New in v1.1.1)**: Add, remove, and reorder up to 15 practical mini-actions in **Settings → Customize Player Action Bar** with live preview & 3 presets (Pro EQ, Karaoke, Sleep Timer, Similar Songs, Lyric Share, Speed Menu, 1-Tap A-B Loop, 1-Tap Download, Add to Playlist; auto horizontal scroll when > 6); iPhone, iPad & Mac automatically pause on headphone removal and auto-resume when worn back within 15 minutes.
+19. **🍃 Low-Power Eco Mode, Thermal Overhaul & Legacy Device Hardening**: Strict on-demand Folia lifecycle with explicit `WEBGL_lose_context` GPU release when closed or on classic lyrics; demand/thermal-gated FFT eliminates idle heat; fixed iPad Air 7 & legacy device stage freezes, frozen progress bars, missing Run Log exit button, iOS 17+ silent dry playback, flat/double-limited audio, pitch-down distortion & repeated macOS Keychain prompts — verified by **760/760** macOS + iOS tests.
 
 ---
 
@@ -169,7 +170,7 @@ Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https
 Download the clean, compliant builds from **[Releases](https://github.com/91vrvd/Coda/releases)**:
 
 ### macOS (Apple Silicon / Intel, macOS 15+)
-1. Download `Coda-0.1.7-Studio-Public-macOS.zip`, unzip it, and drag `Coda.app` into `/Applications`.
+1. Download `Coda-1.1.1-macOS-arm64.zip`, unzip it, and drag `Coda.app` into `/Applications`.
 2. Because community builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run this command once in Terminal:
    ```bash
    xattr -cr /Applications/Coda.app
@@ -177,7 +178,7 @@ Download the clean, compliant builds from **[Releases](https://github.com/91vrvd
    Or allow it in **System Settings → Privacy & Security**.
 
 ### iOS / iPadOS (iOS 16+)
-1. Download the unsigned `Coda-0.1.7-Studio-Public-iOS.ipa`.
+1. Download the unsigned `Coda-1.1.1-iOS.ipa`.
 2. Sideload with **AltStore**, **SideStore**, **TrollStore**, or **LiveContainer**.
 
 ### Quick Tips

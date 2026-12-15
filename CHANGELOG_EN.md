@@ -5,7 +5,7 @@
 
 ---
 
-## v0.1.7-studio.2 (2026-12-16 · Thermal & Legacy Stability, iPad Air 7 Fix, Headphone Auto-Resume & Customizable Action Bar)
+## v1.1.1 (2026-12-16 · Based on Upstream Coda v0.1.7 · Thermal & Legacy Stability, iPad Air 7 Fix, Headphone Auto-Resume & Customizable Action Bar)
 
 Addresses 6 real-device stability/thermal issues and introduces full Now Playing utility bar customization across iPhone, iPad, and macOS:
 
