@@ -36,7 +36,23 @@
 
 ---
 
-## ✨ 19 Major Additions, Upgrades & Deep Fixes (At a Glance)
+## 🆕 Release Updates & Fix Log (At a Glance)
+
+### `v1.1.1` (2026-12-16 · Latest · Based on Upstream Coda v0.1.7)
+- **New · Customizable Now Playing Utility Bar (15 Actions)**: Visit **Settings → Customize Player Action Bar** to preview live, add/remove, and reorder 15 practical mini-actions with 3 presets and 1-tap reset — adding **Pro EQ / Audio Studio, Karaoke Room, Sleep Timer, Similar Songs, Lyric Share Card, Speed Menu, 1-Tap A-B Loop, 1-Tap Download (with downloaded indicator), and Add to Playlist** alongside the 6 defaults (auto horizontal scroll on mobile when > 6).
+- **New · Headphone Remove-to-Pause & Put-Back Auto-Resume (iPhone, iPad & Mac)**: Tracks AirPods, Bluetooth, USB, and wired headphone disconnections across iOS/iPadOS (`AVAudioSession` + ear detection) and macOS (CoreAudio + 3.5mm jack), auto-resuming within 15 minutes when worn back while strictly respecting manual pauses and other playing apps.
+- **Fixed · Run Log Sheet Missing Exit Button & iPad Top-Bar Overlap**: Wrapped modal Run Log views in `NavigationStack` with Close/Done buttons and visible iPadOS navigation bar background.
+- **Fixed · iPad Air 7 & Legacy Device Folia Stage Picker Freeze**: Consolidated 3 stacked `.sheet` modifiers into a single `ActiveSheet` state machine, paused live WebGL while modals are open, added device-aware pixel-budget capping (`<= 1.1M` px on iPad, low-power shaders & `<= 24 FPS` on `< 5 GB RAM` / iOS 16 legacy devices), plus WebContent crash-loop fallback protection.
+- **Fixed · Overheating & Zero Background Folia Usage**: Strictly mounts Folia only when enabled & Now Playing is visible, actively invokes `WEBGL_lose_context` on teardown; gated 1024-pt FFT strictly on foreground active playback with a visible visualizer; wired Home flowing covers to Eco Mode and thermal pressure.
+- **Fixed · Frozen Progress Bar While Audio Plays**: Guarded `AudioPlaybackDeck` `startAt > 0` seeks with the seek watchdog, isolated Folia's scrubber & clock readout into `PlaybackClock`-observing subviews without `WKWebView` re-renders, and hardened `NowPlayingScrubber`.
+
+### `v0.1.7-studio.1` (2026-12-15 · First Public Compliant Release)
+- **New**: Unified Cross-Platform Collection (Live Sync-Follow), 3-layer Chorus Locator & Automatic Chorus-Surfing Preview (iOS long-press / macOS right-click 🔥 menu), offline embedded `folia-major` (19 stages + 6 backgrounds) & pure video TV casting, 38 Pro Audio DSP presets + 10-band EQ, Stepless Varispeed Pitch Compensation (0%–100%), rebuilt 48 kHz Karaoke Studio, custom lyric font importer & real WebGL Folia Lyric Share Cards, Driving Mode & CarPlay, NetEase Podcasts, Direct-Like to origin platform, Safari capsule bottom bar, and configurable iOS portrait lyrics auto-fullscreen delay (default 15s).
+- **Fixed**: iOS 17+ silent dry playback, flat/double-limited audio, pitch-down metallic artifacts, Folia freeze on background switch, Lyric Share `SIGABRT` crash, LiveContainer Lock Screen controls, Dynamic Island cover flicker, Song Recognition & repeated macOS Keychain password prompts.
+
+---
+
+## ✨ 19 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
 > Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **19 major feature areas / 30+ upgrades & real-device fixes** (latest release **`v1.1.1`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
@@ -139,11 +155,13 @@ Built incrementally atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) a
 
 | Feature | Highlights & Engineering Details | Where to Find & How to Use |
 | :--- | :--- | :--- |
+| **Customizable Player Action Bar (15 Actions)** | Live toolbar preview to add, remove, and reorder 15 practical mini-actions with 3 presets & 1-tap reset — adding **Pro EQ/Audio Studio, Karaoke, Sleep Timer, Similar Songs, Lyric Share, Speed Menu, 1-Tap A-B Loop, 1-Tap Download, and Add to Playlist** alongside the 6 defaults (auto horizontal scroll when > 6). | **Settings → Customize Player Action Bar** or Quick Hub |
+| **Headphone Remove-to-Pause & Auto-Resume (iOS & macOS)** | Monitors AirPods, Bluetooth, USB, and wired headphones across iOS/iPadOS and macOS (CoreAudio + 3.5mm jack), auto-resuming within 15 minutes when worn back while strictly respecting manual pauses and other playing apps. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** (ON by default) |
 | **Safari-Style Compact Capsule Bar & Two-Finger Quick Hub** | Collapses iPhone portrait bottom bar into a minimal capsule (left: Home, right: Library, swipe up: Explore, swipe left/right: skip tracks, tap blank area to dismiss search keyboard); two-finger long-press anywhere or top-left Settings icon opens the quick control hub. | **Settings → General → Safari Compact Bottom Bar** |
 | **Compact Featured Square Grid & Drag-to-Reorder** | Toggle Recommendations' featured shelf into a compact square grid with long-press drag reordering. | **Settings → Appearance / General** & Recommendations |
 | **Configurable Portrait Lyrics Auto-Fullscreen Delay (iOS)** | Replaced the hardcoded 3-second collapse timer with a configurable setting (default **15s**, choices: `3 / 5 / 10 / 15 / 20 / 30 / 45 / 60s` or **Never Auto-Fullscreen**). | iOS **Settings → General → Portrait Lyrics Auto-Fullscreen Delay** |
 | **In-App Volume Controls & Custom Sleep Timer** | Toggleable in-app volume slider synced with system volume HUD; custom minute countdown, target clock time, or end-of-current-track sleep timer. | Now Playing volume bar & Sleep Timer menu |
-| **Low-Power Eco Mode, Run Logs & Desktop Polish** | 1-tap Eco Mode pauses motion covers, Folia 3D, FFT spectrum, and heavy rendering; crash-safe **Run Log** viewer/exporter; eliminated repeated macOS Keychain password prompts via local `0600` credential storage; fixed light/dark contrast issues and MacBook split-lyrics width threshold. | **Settings → Performance & Eco Mode** & **Run Logs** |
+| **Thermal Overhaul, Legacy Hardening, Eco Mode & Run Logs** | Strict on-demand Folia mounting with explicit `WEBGL_lose_context` teardown; demand/thermal-gated FFT; iPad & `< 5 GB`/iOS 16 pixel-budget & crash-loop protection; fixed Run Log exit & iPad status-bar overlap, frozen progress bars, repeated macOS Keychain prompts, light/dark contrast & MacBook split-lyrics threshold. | **Settings → Performance & Eco Mode** & **Run Logs** |
 
 ---
 
@@ -212,7 +230,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 5. Version Iteration History
 
-See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-Studio`:
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1` and `v1.1.1`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
 
