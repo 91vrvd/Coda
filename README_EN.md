@@ -7,7 +7,7 @@
 <h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition (91vrvd Fork)</h3>
 
 <p align="center">
-  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a>
+  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">Downloads</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 Report Bug / Request Feature</a>
 </p>
 
 <p align="center">

@@ -7,7 +7,7 @@
 <h3 align="center">好的音乐，没有“围墙” · 全场景专业听歌、动态歌词、K 歌与高潮速听增强版（91vrvd Fork）</h3>
 
 <p align="center">
-  <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a>
+  <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">下载安装包</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 问题反馈 / 提建议</a>
 </p>
 
 <p align="center">

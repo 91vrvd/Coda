@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📦 下载最新版本 / Download Latest Release
+    url: https://github.com/91vrvd/Coda/releases/latest
+    about: 提交问题前，建议先确认是否已升级到最新版安装包 / Check if the latest release already fixes your issue
+  - name: 📋 查看完整更新日志 / View Changelog
+    url: https://github.com/91vrvd/Coda/blob/main/CHANGELOG.md
+    about: 查看每个版本新增功能与已修复问题 / Browse all added features and fixes

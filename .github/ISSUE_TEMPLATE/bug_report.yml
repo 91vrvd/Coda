@@ -1,0 +1,61 @@
+name: 🐛 Bug 反馈 / Bug Report
+description: 遇到闪退、无声、卡顿、发热、界面错位或功能异常请选这里 / Report a bug, crash, or glitch
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了更快定位并修复问题，请尽量填写以下信息（**可以直接把截图和导出的「运行日志」拖进下方输入框**）。
+        > 提示：App 内 **「设置 → 运行日志 → 复制到剪贴板 / 导出到文件」** 不会记录你的 Cookie、登录令牌或密码，可放心附上。
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 使用设备 / Device Platform
+      options:
+        - iPhone
+        - iPad
+        - Mac (Apple Silicon / M 系列)
+        - Mac (Intel)
+    validations:
+      required: true
+
+  - type: input
+    id: device_and_os
+    attributes:
+      label: 具体机型与系统版本 / Device Model & OS Version
+      description: 例如：iPhone 17 Pro Max · iOS 26.4 / iPad Air 7 · iPadOS 18.5 / MacBook Pro M4 · macOS 15.4
+      placeholder: "例：iPhone 15 Pro · iOS 18.3"
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Coda 版本号与安装方式 / App Version & Install Method
+      description: 例如：v1.1.1（AltStore / SideStore / TrollStore / LiveContainer / 直接拖入应用程序）
+      placeholder: "例：v1.1.1 · LiveContainer"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与复现步骤 / What happened & How to reproduce
+      description: 请尽量说清楚你点了什么、看到了什么异常，以及能不能稳定复现
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 出现的问题是 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs_and_screenshots
+    attributes:
+      label: 截图 / 录屏 / 运行日志（可选，强烈建议） / Screenshots or Run Logs (Optional)
+      description: 可直接粘贴或拖入截图；若涉及闪退、发烫、进度条或播放异常，请附上「设置 → 运行日志」内容
+      placeholder: "在此粘贴截图或运行日志..."
+    validations:
+      required: false
