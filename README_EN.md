@@ -38,7 +38,12 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.2.0` (2026-12-17 · Latest · macOS Universal Intel+ARM, AltStore Source, Apple Music Collapsible Bar, Smart Bluetooth & Background CPU Fix)
+### `v1.2.1` (2026-12-17 · Latest · Hotfix for macOS 15–27 Launch Crash Outside Build Machine)
+- **Critical Fix · Eliminated Immediate Launch & Folia Stage Crash on macOS 15 Sequoia through macOS 27**:
+  - Fixed the fatal `EXC_BREAKPOINT (SIGTRAP)` crash in `PluginManager.bundledPluginURLs` and `FoliaBundleSchemeHandler` caused by calling SwiftPM's auto-generated `Bundle.module` directly (which only looks at `.app` root or the build machine's `.build` directory rather than `Contents/Resources/Coda_CodaCore.bundle`, crashing immediately on every other user's Mac across macOS 15.x and 26/27).
+  - Introduced a unified, crash-safe `CodaResourceBundle` locator across all resource bundle call sites that resolves `Contents/Resources/Coda_CodaCore.bundle` (macOS) and `.app/Coda_CodaCore.bundle` (iOS) safely without touching `Bundle.module` inside packaged `.app` bundles.
+
+### `v1.2.0` (2026-12-17 · macOS Universal Intel+ARM, AltStore Source, Apple Music Collapsible Bar, Smart Bluetooth & Background CPU Fix)
 - **New · macOS Universal Binary (Apple Silicon + Intel) & AltStore / SideStore Source**: Ships **`Coda-1.2.0-macOS-Universal.zip`** natively supporting both M-series and Intel (`x86_64`) Macs, plus official **`altstore.json`** feeds for one-tap sideloading updates.
 - **New · Pure Vanilla Mode (3-Tap Version Easter Egg)**: One toggle hides every enhanced feature for an ultra-lightweight stock experience; triple-tap the Version row in **Settings → About** anytime to bring enhanced controls back.
 - **New · Apple Music (iOS 26) Collapsible Liquid Glass Bottom Bar + 3-Way Tab Bar Picker**: Rebuilt both Apple Music and Safari collapsible bottom bars as single continuous Liquid Glass morphing containers with synchronous scroll tracking and zero bottom-bounce jitter; pick **Standard / Apple Music / Safari Capsule** in Settings.
@@ -64,7 +69,7 @@
 
 ## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **22 major feature areas / 40+ upgrades & real-device fixes** (latest release **`v1.2.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **22 major feature areas / 40+ upgrades & real-device fixes** (latest release **`v1.2.1`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -201,7 +206,7 @@ Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https
 Download the clean, compliant builds from **[Releases](https://github.com/91vrvd/Coda/releases)**:
 
 ### macOS (Universal Apple Silicon + Intel `x86_64`, macOS 15+)
-1. Download **`Coda-1.2.0-macOS-Universal.zip`** (native Universal binary for both Apple Silicon and Intel Macs), unzip it, and drag `Coda.app` into `/Applications`.
+1. Download **`Coda-1.2.1-macOS-Universal.zip`** (native Universal binary for both Apple Silicon and Intel Macs, fixing the macOS 15–27 resource bundle launch crash), unzip it, and drag `Coda.app` into `/Applications`.
 2. Because community builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run this command once in Terminal:
    ```bash
    xattr -cr /Applications/Coda.app
@@ -214,7 +219,7 @@ Download the clean, compliant builds from **[Releases](https://github.com/91vrvd
   - Release Permalink: `https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`
   - Repo Raw Mirror: `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`
 - **Option 2 (Manual IPA Sideloading)**:
-  1. Download the unsigned **`Coda-1.2.0-iOS.ipa`**.
+  1. Download the unsigned **`Coda-1.2.1-iOS.ipa`**.
   2. Sideload with **AltStore**, **SideStore**, **TrollStore**, **LiveContainer**, or **zContainer**.
 
 ### Quick Tips
@@ -249,7 +254,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 5. Version Iteration History
 
-See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, and `v1.2.0`:
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, and `v1.2.1`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
 

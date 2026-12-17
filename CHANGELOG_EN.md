@@ -5,6 +5,17 @@
 
 ---
 
+## v1.2.1 (2026-12-17 · Hotfix: Eliminate Startup Crash on macOS 15–27 Outside the Build Machine)
+
+Root-caused and resolved the startup `SIGTRAP` crash reported on macOS 15.7.7 and Issue #11 (macOS 27.3):
+
+### Critical Fix
+- **Fixed Fatal `NSBundle.module` Assertion Failure on Packaged macOS Apps (`macOS 15+`)**:
+  - Root Cause: `PluginManager.bundledPluginURLs` (invoked unconditionally on launch) and `FoliaBundleSchemeHandler` evaluated SwiftPM's synthesized `Bundle.module` directly. Because macOS packaging embeds `Coda_CodaCore.bundle` inside `Contents/Resources/` rather than the `.app` root, `Bundle.module` fell back to the hardcoded build-machine `.build` path and fired `Swift.fatalError` on every end-user Mac running macOS 15 Sequoia through macOS 27.
+  - Fix: Introduced `CodaResourceBundle` across all resource bundle call sites (`PluginManager`, `FoliaStageWebView`, `AutoMixAudioAnalyzer`, `ListeningModeCard`, `CustomSourceStore`) to resolve `Contents/Resources/Coda_CodaCore.bundle` (macOS) and `.app/Coda_CodaCore.bundle` (iOS) safely without ever invoking `Bundle.module` inside a packaged `.app`.
+
+---
+
 ## v1.2.0 (2026-12-17 · macOS Universal Intel+ARM, AltStore Source, Apple Music Collapsible Bar, Smart Bluetooth & Background CPU Fix)
 
 A major cross-platform release spanning macOS Universal (Apple Silicon + Intel), iOS / iPadOS 16–27, and Apple CarPlay, addressing top community requests and deep runtime bottlenecks:

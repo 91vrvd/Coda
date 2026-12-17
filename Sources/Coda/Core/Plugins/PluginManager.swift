@@ -222,7 +222,8 @@ final class PluginManager: ObservableObject {
     }
 
     static var bundledPluginURLs: [URL] {
-        let urls = Bundle.module.urls(forResourcesWithExtension: "codaplugin", subdirectory: "BundledPlugins") ?? []
+        guard !bundledInstallOrder.isEmpty, let bundle = CodaResourceBundle.current else { return [] }
+        let urls = bundle.urls(forResourcesWithExtension: "codaplugin", subdirectory: "BundledPlugins") ?? []
         let orderIndex = Dictionary(uniqueKeysWithValues: bundledInstallOrder.enumerated().map { ($1, $0) })
         return urls.sorted { lhs, rhs in
             let lID = lhs.deletingPathExtension().lastPathComponent

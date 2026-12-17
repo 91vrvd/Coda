@@ -638,9 +638,7 @@ actor AutoMixAudioAnalyzer {
     /// The compiled BeatNet model. The macOS packaging script embeds SwiftPM
     /// bundles in Contents/Resources; the iOS app carries it at its root.
     nonisolated static var bundledModelURL: URL? {
-        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle")
-            .flatMap(Bundle.init(url:)) ?? .module
-        return bundle.url(forResource: "BeatNetBDA", withExtension: "mlmodelc", subdirectory: "BeatNet")
+        CodaResourceBundle.current?.url(forResource: "BeatNetBDA", withExtension: "mlmodelc", subdirectory: "BeatNet")
     }
 
     private func loadModel() throws -> MLModel {

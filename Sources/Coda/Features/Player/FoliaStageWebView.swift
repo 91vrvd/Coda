@@ -210,7 +210,7 @@ final class FoliaBundleSchemeHandler: NSObject, WKURLSchemeHandler {
     private let activeTasks = OSAllocatedUnfairLock(initialState: Set<ObjectIdentifier>())
 
     static var bundleDirectoryURL: URL? {
-        if let url = Bundle.module.url(forResource: "FoliaStageBundle", withExtension: nil) {
+        if let url = CodaResourceBundle.current?.url(forResource: "FoliaStageBundle", withExtension: nil) {
             return url
         }
         if let fallback = Bundle.main.resourceURL?

@@ -78,18 +78,15 @@ final class CustomSourceStore: ObservableObject {
     private let fileURL: URL
 
     nonisolated static var bundledStudioSourcesURL: URL? {
-        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
-        return bundle.url(forResource: "LXStudioSources", withExtension: "json")
+        CodaResourceBundle.current?.url(forResource: "LXStudioSources", withExtension: "json")
     }
 
     nonisolated static var bundledFreeSourcesURL: URL? {
-        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
-        return bundle.url(forResource: "LXFreeSources", withExtension: "json")
+        CodaResourceBundle.current?.url(forResource: "LXFreeSources", withExtension: "json")
     }
 
     nonisolated static var bundledCatalogSourcesURL: URL? {
-        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle").flatMap(Bundle.init(url:)) ?? .module
-        return bundle.url(forResource: "LXCatalog", withExtension: "json")
+        CodaResourceBundle.current?.url(forResource: "LXCatalog", withExtension: "json")
     }
 
     struct BundledFreeCatalog: Codable {

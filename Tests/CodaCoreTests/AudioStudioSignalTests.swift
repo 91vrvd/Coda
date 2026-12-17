@@ -1416,4 +1416,66 @@ struct AudioStudioSignalTests {
         let afterBounceBack = policy.update(relativeOffsetY: 598, isUserInteracting: true, maxScrollableOffset: 600)
         #expect(afterBounceBack)
     }
+
+    @Test("CodaResourceBundle resolves Contents/Resources on packaged macOS apps without fatal Bundle.module fallback")
+    func resourceBundleResolvesPackagedMacOSAndIOSSafely() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("coda-bundle-res-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        func makeMinimalBundle(at url: URL, id: String, executable: String? = nil) throws {
+            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+            var dict: [String: Any] = [
+                "CFBundleIdentifier": id,
+                "CFBundleInfoDictionaryVersion": "6.0",
+                "CFBundlePackageType": executable != nil ? "APPL" : "BNDL",
+                "CFBundleVersion": "1"
+            ]
+            if let executable {
+                dict["CFBundleExecutable"] = executable
+            }
+            let plistData = try PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)
+            let contents = executable != nil && url.path.contains("MockMac.app")
+                ? url.appendingPathComponent("Contents", isDirectory: true)
+                : url
+            try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+            try plistData.write(to: contents.appendingPathComponent("Info.plist"))
+        }
+
+        // 1. Packaged macOS .app layout: Coda.app/Contents/Resources/Coda_CodaCore.bundle
+        let macAppURL = root.appendingPathComponent("MockMac.app", isDirectory: true)
+        try makeMinimalBundle(at: macAppURL, id: "com.test.mockmac", executable: "Coda")
+        let macResources = macAppURL.appendingPathComponent("Contents/Resources", isDirectory: true)
+        let macResourceBundleURL = macResources.appendingPathComponent(CodaResourceBundle.bundleDirectoryName, isDirectory: true)
+        try makeMinimalBundle(at: macResourceBundleURL, id: "com.test.codacore.mac")
+
+        let macMainBundle = try #require(Bundle(url: macAppURL))
+        let resolvedMac = CodaResourceBundle.resolveBundle(
+            mainBundle: macMainBundle,
+            anchorBundle: nil,
+            allowModuleFallback: false
+        )
+        #expect(resolvedMac?.bundleURL.standardizedFileURL == macResourceBundleURL.standardizedFileURL)
+
+        // 2. Packaged iOS .app layout: CodaIOS.app/Coda_CodaCore.bundle
+        let iosAppURL = root.appendingPathComponent("MockIOS.app", isDirectory: true)
+        try makeMinimalBundle(at: iosAppURL, id: "com.test.mockios", executable: "CodaIOS")
+        let iosResourceBundleURL = iosAppURL.appendingPathComponent(CodaResourceBundle.bundleDirectoryName, isDirectory: true)
+        try makeMinimalBundle(at: iosResourceBundleURL, id: "com.test.codacore.ios")
+
+        let iosMainBundle = try #require(Bundle(url: iosAppURL))
+        let resolvedIOS = CodaResourceBundle.resolveBundle(
+            mainBundle: iosMainBundle,
+            anchorBundle: nil,
+            allowModuleFallback: false
+        )
+        #expect(resolvedIOS?.bundleURL.standardizedFileURL == iosResourceBundleURL.standardizedFileURL)
+
+        // 3. Packaged .app missing Coda_CodaCore.bundle returns nil safely without triggering fatal Bundle.module.
+        let emptyAppURL = root.appendingPathComponent("EmptyApp.app", isDirectory: true)
+        try makeMinimalBundle(at: emptyAppURL, id: "com.test.emptyapp", executable: "Empty")
+        let emptyMainBundle = try #require(Bundle(url: emptyAppURL))
+        let resolvedEmpty = CodaResourceBundle.resolveBundle(mainBundle: emptyMainBundle, anchorBundle: nil)
+        #expect(resolvedEmpty == nil)
+    }
 }

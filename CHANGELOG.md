@@ -5,6 +5,17 @@
 
 ---
 
+## v1.2.1（2026-12-17 · 热修复：彻底解决 macOS 15+ 及所有非编译机 Mac 启动闪退）
+
+根据用户实机 macOS 15.7.7 崩溃日志与社区 Issue #11 反馈，定位并根治了导致非编译机启动即闪退的资源包定位问题：
+
+### 关键修复
+- **彻底修复 `NSBundle.module` 致命崩溃（macOS 15 Sequoia ～ macOS 27 全系统适配）**：
+  - 根因定位：`PluginManager.bundledPluginURLs`（应用启动初始化必经路径）与 `FoliaBundleSchemeHandler` 直接调用 SwiftPM 生成的 `Bundle.module`，而打包脚本将 `Coda_CodaCore.bundle` 放入标准的 `Coda.app/Contents/Resources/` 目录，SwiftPM 的 `Bundle.module` 仅查找 `.app` 根目录与原编译机构建路径，导致打包版在任意用户 Mac（含 macOS 15.7.7 与 macOS 27.3）上启动即触发 `EXC_BREAKPOINT (SIGTRAP)` 闪退。
+  - 解决方案：新增统一安全资源包定位器 `CodaResourceBundle`，优先解析 `Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle")`（macOS 为 `Contents/Resources/`、iOS 为 `.app/` 根目录），在打包 `.app` 内永不回落到含本机构建路径的 `Bundle.module`，彻底保障 macOS 15+ 跨机便携稳定运行。
+
+---
+
 ## v1.2.0（2026-12-17 · macOS Intel+M 双架构通用版 + AltStore 源 + Apple Music 收缩底栏 + 蓝牙智能分级 + 后台高 CPU 根治）
 
 面向全平台（macOS Universal 通用双架构 + iOS / iPadOS 16–27 + CarPlay）的年度大版本升级，同时正式响应多项社区 Issue 建议：

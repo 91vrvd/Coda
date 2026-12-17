@@ -266,10 +266,7 @@ struct ListeningModeMood: Equatable {
 /// Mode icons bundled from Qishui.
 enum ListeningModeIcons {
     private static var resourceURLs: [URL] {
-        // The macOS packaging script embeds SwiftPM bundles in Contents/Resources.
-        let bundle = Bundle.main.url(forResource: "Coda_CodaCore", withExtension: "bundle")
-            .flatMap(Bundle.init(url:)) ?? .module
-        return bundle.urls(forResourcesWithExtension: "png", subdirectory: "QishuiModeIcons") ?? []
+        CodaResourceBundle.current?.urls(forResourcesWithExtension: "png", subdirectory: "QishuiModeIcons") ?? []
     }
 
     #if os(macOS)

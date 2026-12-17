@@ -38,7 +38,12 @@
 
 ## 🆕 历次版本更新与修复记录（不用翻日志，直接看这里）
 
-### `v1.2.0`（2026-12-17 · 最新版 · macOS Intel+M 双架构通用版 + AltStore 源 + Apple Music 收缩底栏 + 蓝牙智能分级 + 后台耗电根治）
+### `v1.2.1`（2026-12-17 · 最新版 · 紧急修复 macOS 15+ 及非本机 Mac 启动闪退）
+- **关键修复 · 彻底根治所有 Mac（macOS 15 Sequoia ～ macOS 27）启动秒退与打开 Folia 舞台崩溃**：
+  - 修复 `PluginManager.bundledPluginURLs` 与 `FoliaBundleSchemeHandler` 直接调用 SwiftPM `Bundle.module` 导致的 `SIGTRAP / _assertionFailure` 致命崩溃（此前在离开编译机后、`Bundle.module` 找不到 `Coda.app/` 根目录的 `Coda_CodaCore.bundle` 而立即闪退，同时影响 macOS 15.x 与 macOS 26/27）。
+  - 新增统一安全资源定位器 `CodaResourceBundle`，全端优先解析 `Coda.app/Contents/Resources/Coda_CodaCore.bundle`（iOS 解析 `.app/Coda_CodaCore.bundle`）并做缺包降级保护，离线移走编译目录独立启动验真通过，彻底恢复 Intel & Apple Silicon 全版本 macOS（15.0+）稳定性。
+
+### `v1.2.0`（2026-12-17 · macOS Intel+M 双架构通用版 + AltStore 源 + Apple Music 收缩底栏 + 蓝牙智能分级 + 后台耗电根治）
 - **新增 · macOS 双架构通用包 & AltStore / SideStore 订阅源**：macOS 正式提供 **Apple Silicon + Intel (`x86_64`) Universal 通用版**；iOS 正式提供 **`altstore.json` 软件源**，侧载工具添加一次即可自动检查后续更新。
 - **新增 · 纯净原版模式（关于页连点 3 次版本号彩蛋）**：一键隐藏全部增强功能、回归轻量原版极致省电；随时在「设置 → 关于」连续点击版本号 3 次重新唤醒。
 - **新增 · Apple Music 风格（iOS 26）滚动收缩底栏 + 底部导航三选一**：全新单一连续液态玻璃几何收缩动效（无跳变、无触底回弹抖动），并重构 Safari 极简胶囊滚动收缩；设置页支持「标准底栏 / Apple Music 风格 / Safari 极简胶囊」自由切换。
@@ -64,7 +69,7 @@
 
 ## ✨ 22 大核心新增与重磅升级一览（全量亮点）
 
-> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **22 大方向 / 40+ 项重磅升级与底层修复**（最新版本 **`v1.2.0`**，完整版本演进详见 [CHANGELOG.md](CHANGELOG.md)，详细入口与用法见下方功能表）：
+> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **22 大方向 / 40+ 项重磅升级与底层修复**（最新版本 **`v1.2.1`**，完整版本演进详见 [CHANGELOG.md](CHANGELOG.md)，详细入口与用法见下方功能表）：
 
 1. **🎛️ 38 套专业音乐音效 + 10 段均衡器**：内置人声增强、重低音、3D/8D 空间声场、音乐厅/录音室/演唱会、苹果母带 Hi-Fi、哈曼 2019 及 iPhone/MacBook/AirPods 专属声学校准，本地 DSP 实时处理，关音效零开销原声直通。
 2. **🎚️ 专业升降调 / 变速 + 独家「变速无极补偿（0%～100%）」**：支持按半音升降调、精细音分微调（含 432Hz）、目标 BPM 变速、人声共振峰、声道平衡、单曲记忆、AB 段落循环与节拍器；独创 `AVAudioUnitVarispeed` 无极补偿滑块，大幅消除降调电音。
@@ -209,7 +214,7 @@
 前往本仓库 **[Releases](https://github.com/91vrvd/Coda/releases)** 下载对应平台的合规发布包：
 
 ### macOS（Apple Silicon + Intel 通用双架构，macOS 15+）
-1. 下载 **`Coda-1.2.0-macOS-Universal.zip`**（原生同时包含 `arm64` Apple Silicon 与 `x86_64` Intel 架构），解压后将 `Coda.app` 拖入「应用程序（`/Applications`）」文件夹。
+1. 下载 **`Coda-1.2.1-macOS-Universal.zip`**（原生同时包含 `arm64` Apple Silicon 与 `x86_64` Intel 架构，已彻底修复 macOS 15–27 独立环境启动资源包定位闪退），解压后将 `Coda.app` 拖入「应用程序（`/Applications`）」文件夹。
 2. 由于开源版本采用本地 ad-hoc 签名、未经 Apple 公证，首次打开若系统提示「无法验证开发者」或「已损坏」，请在终端执行一次以下命令解除隔离标记即可正常打开：
    ```bash
    xattr -cr /Applications/Coda.app
@@ -222,7 +227,7 @@
   - Release 永久直链：`https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`
   - 仓库 Raw 镜像：`https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`
 - **方式二（手动下载 IPA 侧载）**：
-  1. 下载未签名的 **`Coda-1.2.0-iOS.ipa`**。
+  1. 下载未签名的 **`Coda-1.2.1-iOS.ipa`**。
   2. 使用 **AltStore / SideStore / TrollStore / LiveContainer / zContainer** 等合规自签工具安装到你的设备。
 
 ### 首次使用提示
@@ -257,7 +262,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 五、迭代版本历史
 
-完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1 → v1.2.0` 每一轮功能升级与真机 Bug 根治记录）请查看：
+完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1 → v1.2.0 → v1.2.1` 每一轮功能升级与真机 Bug 根治记录）请查看：
 - 中文更新日志：[CHANGELOG.md](CHANGELOG.md)
 - English Changelog：[CHANGELOG_EN.md](CHANGELOG_EN.md)
 
