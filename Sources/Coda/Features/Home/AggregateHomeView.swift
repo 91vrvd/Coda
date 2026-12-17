@@ -34,6 +34,9 @@ struct AggregateHomeView: View {
                             .equatable()
                             .pageSection(kind: "home-featured", estimatedHeight: 380)
                             .pageHeaderTopPadding(8)
+                        AggregateRoamingBannerCard()
+                            .padding(.horizontal, phoneLayout.contentInset)
+                            .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
                         ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
@@ -107,8 +110,10 @@ private struct AggregateFeaturedRow: View, Equatable {
                     .font(Theme.Typography.sectionTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                chorusQuickPreviewPill
-                if !settings.featuredCardOrder.isEmpty {
+                if settings.enhancedFeaturesEnabled {
+                    chorusQuickPreviewPill
+                }
+                if settings.enhancedFeaturesEnabled && !settings.featuredCardOrder.isEmpty {
                     Button("恢复排序") {
                         withAnimation(.easeInOut(duration: 0.2)) {
                             settings.resetFeaturedCardOrder()

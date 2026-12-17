@@ -217,6 +217,178 @@ enum CarBluetoothLyricsMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// User-assigned or auto-inferred category for a connected Bluetooth audio device.
+enum BluetoothDeviceKind: String, CaseIterable, Identifiable, Codable, Sendable {
+    case car
+    case headphones
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .car: return String(localized: "车载蓝牙 / 车机")
+        case .headphones: return String(localized: "耳机 / 音箱")
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .car: return "🚗 车载"
+        case .headphones: return "🎧 耳机"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .car: return "car.fill"
+        case .headphones: return "airpodspro"
+        }
+    }
+}
+
+/// Policy controlling whether connecting Bluetooth auto-opens Driving Mode.
+enum BluetoothDrivingTriggerMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case carDevicesOnly
+    case allBluetooth
+    case manualOnly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .carDevicesOnly: return String(localized: "仅已标记的车载蓝牙自动弹出（推荐）")
+        case .allBluetooth: return String(localized: "所有蓝牙设备连接时自动弹出")
+        case .manualOnly: return String(localized: "关闭自动弹出（仅手动点 🚗 进入）")
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .carDevicesOnly: return String(localized: "仅车载蓝牙")
+        case .allBluetooth: return String(localized: "全部蓝牙")
+        case .manualOnly: return String(localized: "仅手动切换")
+        }
+    }
+}
+
+/// Pure, deterministic classifier for distinguishing car head units from headphones/speakers.
+enum BluetoothDeviceClassifier {
+    private static let headphoneKeywords: [String] = [
+        "airpods", "beats", "earpods", "buds", "freebuds", "enco", "wh-1000", "wf-1000",
+        "bose", "qc35", "qc45", "quietcomfort", "sony", "sennheiser", "headphone", "headset",
+        "earphone", "earbud", "marshall", "jbl", "homepod", "speaker", "soundbar", "pod",
+        "耳机", "音箱", "音响", "小爱", "天猫精灵"
+    ]
+
+    private static let carKeywords: [String] = [
+        "car", "carplay", "mycar", "bmw", "benz", "mercedes", "audi", "tesla", "byd",
+        "nio", "xpeng", "lixiang", "li auto", "zeekr", "xiaomi su7", "su7", "huawei",
+        "hicar", "toyota", "honda", "nissan", "volkswagen", "vw ", "mazda", "ford",
+        "porsche", "lexus", "volvo", "geely", "changan", "haval", "lynk", "sync",
+        "handsfree", "hands-free", "mbux", "idrive", "uconnect", "mygig", "car_bt",
+        "车载", "汽车", "车机", "比亚迪", "理想", "蔚来", "小鹏", "问界", "极氪", "奔驰", "宝马", "奥迪", "特斯拉"
+    ]
+
+    static func inferKind(name: String, isCarAudioPort: Bool) -> BluetoothDeviceKind {
+        if isCarAudioPort { return .car }
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return .headphones }
+        if headphoneKeywords.contains(where: { normalized.contains($0) }) {
+            return .headphones
+        }
+        if carKeywords.contains(where: { normalized.contains($0) }) {
+            return .car
+        }
+        return .headphones
+    }
+
+    static func effectiveKind(
+        deviceName: String,
+        isCarAudioPort: Bool,
+        overrides: [String: BluetoothDeviceKind]
+    ) -> BluetoothDeviceKind {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, let explicit = overrides[trimmed] {
+            return explicit
+        }
+        return inferKind(name: trimmed, isCarAudioPort: isCarAudioPort)
+    }
+
+    static func shouldAutoEnterDrivingMode(
+        enhancedFeaturesEnabled: Bool,
+        triggerMode: BluetoothDrivingTriggerMode,
+        isBluetoothOrCarConnected: Bool,
+        deviceKind: BluetoothDeviceKind,
+        dismissedSessionKey: String?,
+        currentSessionKey: String?
+    ) -> Bool {
+        guard enhancedFeaturesEnabled, isBluetoothOrCarConnected else { return false }
+        if let currentSessionKey, !currentSessionKey.isEmpty, dismissedSessionKey == currentSessionKey {
+            return false
+        }
+        switch triggerMode {
+        case .manualOnly:
+            return false
+        case .allBluetooth:
+            return true
+        case .carDevicesOnly:
+            return deviceKind == .car
+        }
+    }
+}
+
+/// Pure 3-tap-within-window easter egg tracker for toggling Pure Vanilla Mode ↔ Enhanced Studio Mode.
+/// Three selectable portrait bottom bar styles on iPhone (Settings › 外观与界面).
+enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
+    case native
+    case appleMusicCollapsible
+    case safariCompact
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .native: return "系统原生底栏"
+        case .appleMusicCollapsible: return "Apple Music 滚动收缩底栏"
+        case .safariCompact: return "Safari 极简胶囊底栏"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .native:
+            return "经典苹果原生底部导航与悬浮播放条"
+        case .appleMusicCollapsible:
+            return "顶部悬浮播控 + 左「推荐/探索/搜索」胶囊 + 右独立「音乐库」圆钮；下滑时播控自动沉入左右圆钮中间缩成单行"
+        case .safariCompact:
+            return "左推荐、右音乐库，中间迷你播控上划进探索、左右滑切歌；下滑时自动收成极简贴底胶囊"
+        }
+    }
+}
+
+/// Pure hysteresis state machine deciding whether the 3-tap version easter egg
+/// in Settings › 关于 unlocks or restores Enhanced Studio Mode.
+struct VanillaModeEasterEggTracker {
+    static let requiredTaps = 3
+    static let windowSeconds: TimeInterval = 2.5
+
+    private(set) var tapTimestamps: [Date] = []
+
+    mutating func registerTap(at now: Date = Date()) -> Bool {
+        tapTimestamps = tapTimestamps.filter { now.timeIntervalSince($0) <= Self.windowSeconds }
+        tapTimestamps.append(now)
+        if tapTimestamps.count >= Self.requiredTaps {
+            tapTimestamps.removeAll()
+            return true
+        }
+        return false
+    }
+
+    mutating func reset() {
+        tapTimestamps.removeAll()
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -310,6 +482,37 @@ final class SettingsManager: ObservableObject {
         static let lyricsAutoFullscreenSeconds = "settings.lyricsAutoFullscreenSeconds"
         static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"
         static let playerActionBarItems = "settings.playerActionBarItems"
+        static let enhancedFeaturesEnabled = "settings.enhancedFeaturesEnabled"
+        static let enhancedEasterEggUnlocked = "settings.enhancedEasterEggUnlocked"
+        static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
+        static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
+        static let lockScreenFullScreenArtworkEnabled = "settings.lockScreenFullScreenArtworkEnabled"
+        static let detailMotionCoversEnabled = "settings.detailMotionCoversEnabled"
+        static let safariBarScrollCollapseEnabled = "settings.safariBarScrollCollapseEnabled"
+        static let bluetoothDrivingTriggerMode = "settings.bluetoothDrivingTriggerMode"
+        static let bluetoothDeviceClassifications = "settings.bluetoothDeviceClassifications"
+        static let knownBluetoothDevices = "settings.knownBluetoothDevices"
+        static let carPlayNowPlayingLyricsEnabled = "settings.carPlayNowPlayingLyricsEnabled"
+        static let localPlaylistsEnabled = "settings.localPlaylistsEnabled"
+        static let aggregateRoamingEnabled = "settings.aggregateRoamingEnabled"
+        static let aggregateRoamingProviders = "settings.aggregateRoamingProviders"
+        static let aggregateRoamingModes = "settings.aggregateRoamingModes"
+        static let preferOriginPlatformSource = "settings.preferOriginPlatformSource"
+        static let duetLyricsRightAligned = "settings.duetLyricsRightAligned"
+        static let titleMarqueeEnabled = "settings.titleMarqueeEnabled"
+        static let compactIPhoneTrackSubtitle = "settings.compactIPhoneTrackSubtitle"
+        static let wifiPrefetchCount = "settings.wifiPrefetchCount"
+        static let cellularPrefetchCount = "settings.cellularPrefetchCount"
+        static let homeSnapshotCacheEnabled = "settings.homeSnapshotCacheEnabled"
+        static let iPadLastSidePanelRaw = "settings.iPadLastSidePanelRaw"
+        static let separateSearchTabEnabled = "settings.separateSearchTabEnabled"
+        static let iosBottomBarStyle = "settings.iosBottomBarStyle"
+        static let motionCoverFallbackBreathingEnabled = "settings.motionCoverFallbackBreathingEnabled"
+        static let localAudioLibraryEnabled = "settings.localAudioLibraryEnabled"
+        static let remoteAnnouncementsEnabled = "settings.remoteAnnouncementsEnabled"
+        static let lyricsTapMiniCoverReturnsToCover = "settings.lyricsTapMiniCoverReturnsToCover"
+        static let iPhoneLastNowPlayingShowsLyrics = "settings.iPhoneLastNowPlayingShowsLyrics"
+        static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -512,12 +715,287 @@ final class SettingsManager: ObservableObject {
 
     /// The AutoMix master switch (MeloX AutoMix, both platforms). Opt-in:
     /// AutoMix analyzes the upcoming track's audio, which costs CPU and,
-    /// for streamed tracks, an extra download.
+    /// for streamed tracks, an extra download. Mutually exclusive with Gapless.
     @Published var automixEnabled: Bool {
         didSet {
             RunLog.setting("AutoMix", oldValue, automixEnabled)
             UserDefaults.standard.set(automixEnabled, forKey: Keys.automix)
+            if automixEnabled && gaplessPlaybackEnabled {
+                gaplessPlaybackEnabled = false
+            }
             AudioStudioManager.shared.broadcast()
+        }
+    }
+
+    /// Single-engine 0ms true gapless playback without crossfade/BPM stretching.
+    /// Mutually exclusive with AutoMix.
+    @Published var gaplessPlaybackEnabled: Bool {
+        didSet {
+            RunLog.setting("无间隙播放", oldValue, gaplessPlaybackEnabled)
+            UserDefaults.standard.set(gaplessPlaybackEnabled, forKey: Keys.gaplessPlaybackEnabled)
+            if gaplessPlaybackEnabled && automixEnabled {
+                automixEnabled = false
+            }
+        }
+    }
+
+    // MARK: - 纯净原版模式与三连击彩蛋
+
+    /// Master switch for ALL Studio enhanced features.
+    /// When `false` ("纯净原版模式"), all custom UI, extra Settings sections, DSP effects,
+    /// Folia stage, Driving Mode, Chorus locator, and background HUD helpers stay dormant & hidden
+    /// for a stock-vanilla ultra-clean, ultra-battery-saving experience.
+    /// Tapping the version number 3 times in About reveals/restores Enhanced Mode.
+    @Published var enhancedFeaturesEnabled: Bool {
+        didSet {
+            RunLog.setting("增强版功能模式", oldValue, enhancedFeaturesEnabled)
+            UserDefaults.standard.set(enhancedFeaturesEnabled, forKey: Keys.enhancedFeaturesEnabled)
+            AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode || !enhancedFeaturesEnabled)
+            AudioStudioManager.shared.broadcast()
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaEnhancedFeaturesChanged, object: enhancedFeaturesEnabled)
+        }
+    }
+
+    /// Tracks whether the hidden developer/enhanced toggle in About has been revealed via 3-tap version easter egg.
+    @Published var enhancedEasterEggUnlocked: Bool {
+        didSet {
+            UserDefaults.standard.set(enhancedEasterEggUnlocked, forKey: Keys.enhancedEasterEggUnlocked)
+        }
+    }
+
+    /// Convenience alias for gating enhanced UI surfaces.
+    var isEnhancedActive: Bool { enhancedFeaturesEnabled }
+
+    /// Switches into Pure Vanilla Mode ("纯净原版模式"), hiding all enhanced UI & turning off
+    /// heavy background features for maximum cleanliness and battery life.
+    func enterPureVanillaMode() {
+        enhancedEasterEggUnlocked = false
+        enhancedFeaturesEnabled = false
+    }
+
+    /// Restores Enhanced Mode after unlocking via the 3-tap version easter egg.
+    func enableEnhancedFeaturesFromEasterEgg() {
+        enhancedEasterEggUnlocked = true
+        enhancedFeaturesEnabled = true
+    }
+
+    // MARK: - 下载标签 / 锁屏全屏封面 / 详情动效 / 蓝牙设备分级 / CarPlay 歌词 / 本地歌单 / 聚合漫游
+
+    /// Automatically writes song title, artist, album, track/disc numbers, and HD cover art
+    /// into downloaded MP3 / FLAC / M4A files.
+    @Published var embedAudioMetadataOnDownload: Bool {
+        didSet {
+            RunLog.setting("下载自动写入标签与封面", oldValue, embedAudioMetadataOnDownload)
+            UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
+        }
+    }
+
+    /// Enables iOS 26+ full-screen animated lock screen cover (3:4 / 1:1) and high-res full-screen static cover.
+    @Published var lockScreenFullScreenArtworkEnabled: Bool {
+        didSet {
+            RunLog.setting("锁屏全屏封面与动态封面", oldValue, lockScreenFullScreenArtworkEnabled)
+            UserDefaults.standard.set(lockScreenFullScreenArtworkEnabled, forKey: Keys.lockScreenFullScreenArtworkEnabled)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+        }
+    }
+
+    /// Plays Apple Music motion covers at the top of Album and Artist detail pages when `motionCoverEnabled` is on.
+    @Published var detailMotionCoversEnabled: Bool {
+        didSet {
+            RunLog.setting("专辑/歌手页动态封面", oldValue, detailMotionCoversEnabled)
+            UserDefaults.standard.set(detailMotionCoversEnabled, forKey: Keys.detailMotionCoversEnabled)
+        }
+    }
+
+    /// Shrinks the Safari compact bottom bar when scrolling down and expands it when scrolling up.
+    @Published var safariBarScrollCollapseEnabled: Bool {
+        didSet {
+            RunLog.setting("Safari 底栏滚动自动收缩", oldValue, safariBarScrollCollapseEnabled)
+            UserDefaults.standard.set(safariBarScrollCollapseEnabled, forKey: Keys.safariBarScrollCollapseEnabled)
+        }
+    }
+
+    /// Controls which Bluetooth devices trigger Driving Mode automatically.
+    @Published var bluetoothDrivingTriggerMode: BluetoothDrivingTriggerMode {
+        didSet {
+            RunLog.setting("蓝牙车载触发策略", oldValue, bluetoothDrivingTriggerMode)
+            UserDefaults.standard.set(bluetoothDrivingTriggerMode.rawValue, forKey: Keys.bluetoothDrivingTriggerMode)
+            let legacyAuto = bluetoothDrivingTriggerMode != .manualOnly
+            if autoDrivingModeOnBluetooth != legacyAuto {
+                autoDrivingModeOnBluetooth = legacyAuto
+            }
+        }
+    }
+
+    /// User-tagged classification (`car` vs `headphones`) keyed by Bluetooth output device name.
+    @Published var bluetoothDeviceClassifications: [String: BluetoothDeviceKind] {
+        didSet {
+            if let data = try? JSONEncoder().encode(bluetoothDeviceClassifications) {
+                UserDefaults.standard.set(data, forKey: Keys.bluetoothDeviceClassifications)
+            }
+        }
+    }
+
+    /// Recently seen Bluetooth output device names so users can classify each device in Settings.
+    @Published var knownBluetoothDevices: [String] {
+        didSet {
+            UserDefaults.standard.set(knownBluetoothDevices, forKey: Keys.knownBluetoothDevices)
+        }
+    }
+
+    func recordBluetoothDevice(_ rawName: String, isCarAudioPort: Bool) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if !knownBluetoothDevices.contains(name) {
+            var updated = knownBluetoothDevices
+            updated.insert(name, at: 0)
+            if updated.count > 20 { updated = Array(updated.prefix(20)) }
+            knownBluetoothDevices = updated
+        }
+        if bluetoothDeviceClassifications[name] == nil {
+            bluetoothDeviceClassifications[name] = BluetoothDeviceClassifier.inferKind(name: name, isCarAudioPort: isCarAudioPort)
+        }
+    }
+
+    func classification(forBluetoothDevice rawName: String, isCarAudioPort: Bool) -> BluetoothDeviceKind {
+        BluetoothDeviceClassifier.effectiveKind(
+            deviceName: rawName,
+            isCarAudioPort: isCarAudioPort,
+            overrides: bluetoothDeviceClassifications
+        )
+    }
+
+    func setBluetoothDeviceKind(_ kind: BluetoothDeviceKind, for rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var updated = bluetoothDeviceClassifications
+        updated[name] = kind
+        bluetoothDeviceClassifications = updated
+        if !knownBluetoothDevices.contains(name) {
+            knownBluetoothDevices.insert(name, at: 0)
+        }
+        RunLog.info(.settings, "已将蓝牙设备「\(name)」设为 \(kind.displayName)")
+    }
+
+    func removeKnownBluetoothDevice(_ rawName: String) {
+        knownBluetoothDevices.removeAll { $0 == rawName }
+        bluetoothDeviceClassifications.removeValue(forKey: rawName)
+    }
+
+    /// Shows live synced lyrics inside Apple CarPlay Now Playing and adds a "词" lyrics button on CarPlay.
+    @Published var carPlayNowPlayingLyricsEnabled: Bool {
+        didSet {
+            RunLog.setting("CarPlay 播放页实时歌词", oldValue, carPlayNowPlayingLyricsEnabled)
+            UserDefaults.standard.set(carPlayNowPlayingLyricsEnabled, forKey: Keys.carPlayNowPlayingLyricsEnabled)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
+
+    /// Enables device-local offline playlists independent of any cloud music account.
+    @Published var localPlaylistsEnabled: Bool {
+        didSet {
+            RunLog.setting("本地歌单功能", oldValue, localPlaylistsEnabled)
+            UserDefaults.standard.set(localPlaylistsEnabled, forKey: Keys.localPlaylistsEnabled)
+        }
+    }
+
+    /// Enables Cross-Platform Aggregate Roaming Radio ("聚合漫游").
+    @Published var aggregateRoamingEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台聚合漫游", oldValue, aggregateRoamingEnabled)
+            UserDefaults.standard.set(aggregateRoamingEnabled, forKey: Keys.aggregateRoamingEnabled)
+        }
+    }
+
+    /// Empty array = use all signed-in platforms; non-empty = explicit subset of `MusicProvider.rawValue`.
+    @Published var aggregateRoamingProviders: [String] {
+        didSet {
+            UserDefaults.standard.set(aggregateRoamingProviders, forKey: Keys.aggregateRoamingProviders)
+        }
+    }
+
+    /// Per-provider roaming mode raw identifier (e.g. `"netease": "heartbeat"`, `"qq": "guess"`).
+    @Published var aggregateRoamingModes: [String: String] {
+        didSet {
+            UserDefaults.standard.set(aggregateRoamingModes, forKey: Keys.aggregateRoamingModes)
+        }
+    }
+
+    /// Prefers the track's originating platform official API before racing other platforms/custom sources.
+    @Published var preferOriginPlatformSource: Bool {
+        didSet {
+            RunLog.setting("优先使用歌曲所属原平台音源", oldValue, preferOriginPlatformSource)
+            UserDefaults.standard.set(preferOriginPlatformSource, forKey: Keys.preferOriginPlatformSource)
+        }
+    }
+
+    /// Right-aligns secondary/duet vocal lines in Apple Music style verbatim lyrics.
+    @Published var duetLyricsRightAligned: Bool {
+        didSet {
+            UserDefaults.standard.set(duetLyricsRightAligned, forKey: Keys.duetLyricsRightAligned)
+        }
+    }
+
+    /// Smoothly scrolls overflowing track titles and artist names instead of static ellipsis truncation.
+    @Published var titleMarqueeEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(titleMarqueeEnabled, forKey: Keys.titleMarqueeEnabled)
+        }
+    }
+
+    /// Shows cleaner artist-only subtitles in iPhone song lists (hiding redundant album name on narrow screens).
+    @Published var compactIPhoneTrackSubtitle: Bool {
+        didSet {
+            UserDefaults.standard.set(compactIPhoneTrackSubtitle, forKey: Keys.compactIPhoneTrackSubtitle)
+        }
+    }
+
+    /// Prefetch queue count on Wi-Fi / wired networks (0...5).
+    @Published var wifiPrefetchCount: Int {
+        didSet {
+            let clamped = min(max(wifiPrefetchCount, 0), 5)
+            if clamped != wifiPrefetchCount { wifiPrefetchCount = clamped; return }
+            RunLog.setting("Wi-Fi 自动预缓存首数", oldValue, wifiPrefetchCount)
+            UserDefaults.standard.set(wifiPrefetchCount, forKey: Keys.wifiPrefetchCount)
+        }
+    }
+
+    /// Prefetch queue count on cellular / metered networks (0...3).
+    @Published var cellularPrefetchCount: Int {
+        didSet {
+            let clamped = min(max(cellularPrefetchCount, 0), 3)
+            if clamped != cellularPrefetchCount { cellularPrefetchCount = clamped; return }
+            RunLog.setting("蜂窝网络自动预缓存首数", oldValue, cellularPrefetchCount)
+            UserDefaults.standard.set(cellularPrefetchCount, forKey: Keys.cellularPrefetchCount)
+        }
+    }
+
+    func preferredPrefetchCount(expensiveNetwork: Bool) -> Int {
+        if lowPowerMode { return 0 }
+        return expensiveNetwork ? cellularPrefetchCount : wifiPrefetchCount
+    }
+
+    /// Caches Home first-screen snapshot on disk so cold relaunch opens instantaneously without blank wait.
+    @Published var homeSnapshotCacheEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(homeSnapshotCacheEnabled, forKey: Keys.homeSnapshotCacheEnabled)
+        }
+    }
+
+    /// Remembers the last opened iPad side panel (lyrics / queue / comments).
+    @Published var iPadLastSidePanelRaw: String {
+        didSet {
+            UserDefaults.standard.set(iPadLastSidePanelRaw, forKey: Keys.iPadLastSidePanelRaw)
+        }
+    }
+
+    /// Optional separate Search tab on bottom navigation (in addition to Home / Explore / Library).
+    @Published var separateSearchTabEnabled: Bool {
+        didSet {
+            RunLog.setting("底栏独立搜索标签", oldValue, separateSearchTabEnabled)
+            UserDefaults.standard.set(separateSearchTabEnabled, forKey: Keys.separateSearchTabEnabled)
         }
     }
 
@@ -531,7 +1009,13 @@ final class SettingsManager: ObservableObject {
 
     /// Match albums with Apple Music's motion artwork on iOS and macOS (off by default to save power).
     @Published var motionCoverEnabled: Bool {
-        didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
+        didSet {
+            RunLog.setting("动态封面", oldValue, motionCoverEnabled)
+            UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover)
+            if motionCoverEnabled && !oldValue {
+                MotionCoverStore.shared.clearNegativeCache()
+            }
+        }
     }
 
     #if os(iOS)
@@ -634,8 +1118,79 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// When true, portrait iPhone uses the Apple Music / Safari compact bottom bar.
+    /// Kept synced with `iosBottomBarStyle` for backwards compatibility.
     @Published var safariCompactBottomBar: Bool {
-        didSet { UserDefaults.standard.set(safariCompactBottomBar, forKey: Keys.safariCompactBottomBar) }
+        didSet {
+            UserDefaults.standard.set(safariCompactBottomBar, forKey: Keys.safariCompactBottomBar)
+            if safariCompactBottomBar && iosBottomBarStyle == .native {
+                iosBottomBarStyle = .safariCompact
+            } else if !safariCompactBottomBar && iosBottomBarStyle == .safariCompact {
+                iosBottomBarStyle = .native
+            }
+        }
+    }
+
+    /// Portrait iPhone bottom navigation style: Native, Apple Music Collapsible (Issue #9), or Safari Compact.
+    @Published var iosBottomBarStyle: IOSBottomBarStyle {
+        didSet {
+            RunLog.setting("iPhone 底部栏样式", oldValue.rawValue, iosBottomBarStyle.rawValue)
+            UserDefaults.standard.set(iosBottomBarStyle.rawValue, forKey: Keys.iosBottomBarStyle)
+            let isSafari = (iosBottomBarStyle == .safariCompact)
+            if safariCompactBottomBar != isSafari {
+                safariCompactBottomBar = isSafari
+            }
+        }
+    }
+
+    /// When Motion Cover is ON and Apple Music has no official video for a release,
+    /// gently animate the artwork with an Apple-like slow breathing zoom/drift.
+    @Published var motionCoverFallbackBreathingEnabled: Bool {
+        didSet {
+            RunLog.setting("动态封面无官方视频轻呼吸兜底", oldValue, motionCoverFallbackBreathingEnabled)
+            UserDefaults.standard.set(motionCoverFallbackBreathingEnabled, forKey: Keys.motionCoverFallbackBreathingEnabled)
+        }
+    }
+
+    /// Shows the "最近播放" playlists/albums horizontal shelf inside Library (default OFF for a clean library).
+    @Published var showRecentCollectionsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示最近播放歌单栏", oldValue, showRecentCollectionsSection)
+            UserDefaults.standard.set(showRecentCollectionsSection, forKey: Keys.showRecentCollectionsSection)
+        }
+    }
+
+    /// Shows the Local Audio File Scanner & Player (MP3/FLAC/M4A/WAV) across macOS & iOS Library.
+    /// Default OFF; turning OFF hides all local audio sections completely on both Mac and iPhone.
+    @Published var localAudioLibraryEnabled: Bool {
+        didSet {
+            RunLog.setting("显示本机本地音乐扫描", oldValue, localAudioLibraryEnabled)
+            UserDefaults.standard.set(localAudioLibraryEnabled, forKey: Keys.localAudioLibraryEnabled)
+        }
+    }
+
+    /// Allows checking GitHub `announcement.json` on launch for developer holiday greetings / notices.
+    @Published var remoteAnnouncementsEnabled: Bool {
+        didSet {
+            RunLog.setting("接收开发者远端公告与节日提示", oldValue, remoteAnnouncementsEnabled)
+            UserDefaults.standard.set(remoteAnnouncementsEnabled, forKey: Keys.remoteAnnouncementsEnabled)
+        }
+    }
+
+    /// Issue #7(3): Tapping the compact mini-cover in portrait Lyrics view switches back to the
+    /// large cover artwork view (while tapping the large cover still navigates to the Album page).
+    @Published var lyricsTapMiniCoverReturnsToCover: Bool {
+        didSet {
+            RunLog.setting("歌词页点小封面切回大封面", oldValue, lyricsTapMiniCoverReturnsToCover)
+            UserDefaults.standard.set(lyricsTapMiniCoverReturnsToCover, forKey: Keys.lyricsTapMiniCoverReturnsToCover)
+        }
+    }
+
+    /// Issue #7(1): Remembers whether iPhone Now Playing was last showing Lyrics or Large Cover.
+    @Published var iPhoneLastNowPlayingShowsLyrics: Bool {
+        didSet {
+            UserDefaults.standard.set(iPhoneLastNowPlayingShowsLyrics, forKey: Keys.iPhoneLastNowPlayingShowsLyrics)
+        }
     }
 
     @Published var dynamicIslandPullDownEnabled: Bool {
@@ -826,7 +1381,7 @@ final class SettingsManager: ObservableObject {
     @Published var lowPowerMode: Bool {
         didSet {
             UserDefaults.standard.set(lowPowerMode, forKey: Keys.lowPowerMode)
-            AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode)
+            AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode || !enhancedFeaturesEnabled)
             AudioStudioManager.shared.broadcast()
             NotificationCenter.default.post(name: .codaLowPowerModeChanged, object: lowPowerMode)
             RunLogStore.shared.log(
@@ -1032,7 +1587,50 @@ final class SettingsManager: ObservableObject {
         // Keep upstream update checks off by default in Studio builds.
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? false
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
-        automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
+        let storedAutomix = defaults.object(forKey: Keys.automix) as? Bool ?? false
+        automixEnabled = storedAutomix
+        gaplessPlaybackEnabled = (defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool ?? false) && !storedAutomix
+        let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
+        enhancedFeaturesEnabled = storedEnhanced
+        enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
+        embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
+        lockScreenFullScreenArtworkEnabled = defaults.object(forKey: Keys.lockScreenFullScreenArtworkEnabled) as? Bool ?? true
+        detailMotionCoversEnabled = defaults.object(forKey: Keys.detailMotionCoversEnabled) as? Bool ?? true
+        safariBarScrollCollapseEnabled = defaults.object(forKey: Keys.safariBarScrollCollapseEnabled) as? Bool ?? true
+        let legacyAutoDriving = defaults.object(forKey: Keys.autoDrivingModeOnBluetooth) as? Bool ?? true
+        if let rawTrigger = defaults.string(forKey: Keys.bluetoothDrivingTriggerMode),
+           let parsedTrigger = BluetoothDrivingTriggerMode(rawValue: rawTrigger) {
+            bluetoothDrivingTriggerMode = parsedTrigger
+        } else {
+            bluetoothDrivingTriggerMode = legacyAutoDriving ? .carDevicesOnly : .manualOnly
+        }
+        if let data = defaults.data(forKey: Keys.bluetoothDeviceClassifications),
+           let decoded = try? JSONDecoder().decode([String: BluetoothDeviceKind].self, from: data) {
+            bluetoothDeviceClassifications = decoded
+        } else {
+            bluetoothDeviceClassifications = [:]
+        }
+        knownBluetoothDevices = defaults.stringArray(forKey: Keys.knownBluetoothDevices) ?? []
+        carPlayNowPlayingLyricsEnabled = defaults.object(forKey: Keys.carPlayNowPlayingLyricsEnabled) as? Bool ?? true
+        localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
+        localPlaylistsEnabled = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool ?? false
+        showRecentCollectionsSection = defaults.object(forKey: Keys.showRecentCollectionsSection) as? Bool ?? false
+        remoteAnnouncementsEnabled = defaults.object(forKey: Keys.remoteAnnouncementsEnabled) as? Bool ?? true
+        lyricsTapMiniCoverReturnsToCover = defaults.object(forKey: Keys.lyricsTapMiniCoverReturnsToCover) as? Bool ?? true
+        iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
+        motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
+        aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
+        aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
+        aggregateRoamingModes = (defaults.dictionary(forKey: Keys.aggregateRoamingModes) as? [String: String]) ?? [:]
+        preferOriginPlatformSource = defaults.object(forKey: Keys.preferOriginPlatformSource) as? Bool ?? false
+        duetLyricsRightAligned = defaults.object(forKey: Keys.duetLyricsRightAligned) as? Bool ?? true
+        titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
+        compactIPhoneTrackSubtitle = defaults.object(forKey: Keys.compactIPhoneTrackSubtitle) as? Bool ?? true
+        wifiPrefetchCount = min(max(defaults.object(forKey: Keys.wifiPrefetchCount) as? Int ?? 2, 0), 5)
+        cellularPrefetchCount = min(max(defaults.object(forKey: Keys.cellularPrefetchCount) as? Int ?? 0, 0), 3)
+        homeSnapshotCacheEnabled = defaults.object(forKey: Keys.homeSnapshotCacheEnabled) as? Bool ?? true
+        iPadLastSidePanelRaw = defaults.string(forKey: Keys.iPadLastSidePanelRaw) ?? ""
+        separateSearchTabEnabled = defaults.object(forKey: Keys.separateSearchTabEnabled) as? Bool ?? false
         loudnessCompensationEnabled = defaults.object(forKey: Keys.loudnessCompensation) as? Bool ?? true
         Keys.legacyAutoMixKeys.forEach { key in
             if key != Keys.loudnessCompensation { defaults.removeObject(forKey: key) }
@@ -1085,7 +1683,14 @@ final class SettingsManager: ObservableObject {
         lockScreenCoverLyricsEnabled = defaults.object(forKey: Keys.lockScreenCoverLyricsEnabled) as? Bool ?? false
         #endif
         lockScreenLyricsMode = defaults.string(forKey: Keys.lockScreenLyricsMode).flatMap(CarBluetoothLyricsMode.init) ?? .artist
-        safariCompactBottomBar = defaults.object(forKey: Keys.safariCompactBottomBar) as? Bool ?? false
+        let storedSafariBar = defaults.object(forKey: Keys.safariCompactBottomBar) as? Bool ?? false
+        safariCompactBottomBar = storedSafariBar
+        if let rawStyle = defaults.string(forKey: Keys.iosBottomBarStyle),
+           let parsedStyle = IOSBottomBarStyle(rawValue: rawStyle) {
+            iosBottomBarStyle = parsedStyle
+        } else {
+            iosBottomBarStyle = storedSafariBar ? .safariCompact : .native
+        }
         #if os(iOS)
         dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? true
         #else
@@ -1125,13 +1730,15 @@ final class SettingsManager: ObservableObject {
         } else {
             playerActionBarItems = PlayerActionBarItem.defaultItems
         }
-        AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode)
+        AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode || !enhancedFeaturesEnabled)
     }
 }
 
 extension Notification.Name {
     static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
     static let codaCarPlayDidConnect = Notification.Name("coda.carPlayDidConnect")
+    static let codaCarPlaySettingsChanged = Notification.Name("coda.carPlaySettingsChanged")
+    static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
 }
 
 /// Pure policy governing smart audio coexistence with third-party apps (Douyin, Bilibili,
@@ -1180,9 +1787,9 @@ enum PlaybackClockPolicy {
         hasVerbatimLyrics: Bool,
         lowPowerMode: Bool
     ) -> Int {
-        guard isPlaying else { return 500 }
-        guard isForegroundActive else { return 500 }
-        guard isPlayerSurfaceVisible else { return 200 }
+        guard isPlaying else { return 1000 }
+        guard isForegroundActive else { return 1000 }
+        guard isPlayerSurfaceVisible else { return 250 }
         if !lowPowerMode && hasVerbatimLyrics {
             return 40
         }

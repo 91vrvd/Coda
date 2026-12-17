@@ -56,6 +56,7 @@ struct NowPlayingView: View {
     #endif
 
     @Environment(\.accessibilityReduceMotion) private var reducePlayerMotion
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var motionCover = MotionCoverModel()
     #if os(macOS)
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -86,8 +87,8 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var playerVoiceOverEnabled
     #endif
     @State private var showLyricsOnMobile = false
-    private enum IPadPanel { case lyrics, queue, comments }
-    @State private var iPadPanel: IPadPanel = .lyrics
+    private enum IPadPanel: String { case lyrics, queue, comments }
+    @State private var iPadPanel: IPadPanel = IPadPanel(rawValue: SettingsManager.shared.iPadLastSidePanelRaw) ?? .lyrics
     @State private var iPadComments: SongCommentsStore?
     @State private var playlistTrack: Track?
     private enum ActionBarSheet: Identifiable {
@@ -111,32 +112,42 @@ struct NowPlayingView: View {
     }
 
     @State private var manualDrivingMode = false
-    @State private var dismissedAutoDrivingForConnection = false
+    @State private var dismissedDrivingSessionKey: String? = nil
     @State private var activeActionSheet: ActionBarSheet?
     @ObservedObject private var fullScreenStage = FoliaStageFullScreenController.shared
 
     private var isDrivingModeActive: Bool {
-        manualDrivingMode || (settings.autoDrivingModeOnBluetooth && bluetooth.isRouteBluetoothOrCar && !dismissedAutoDrivingForConnection)
+        guard settings.enhancedFeaturesEnabled else { return false }
+        return manualDrivingMode || bluetooth.shouldAutoTriggerDrivingMode(dismissedSessionKey: dismissedDrivingSessionKey)
+    }
+
+    private func exitDrivingModeForCurrentSession() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            manualDrivingMode = false
+            dismissedDrivingSessionKey = bluetooth.currentConnectionSessionID ?? "manual"
+        }
     }
 
     private func toggleDrivingMode() {
+        guard settings.enhancedFeaturesEnabled else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
             if isDrivingModeActive {
                 manualDrivingMode = false
-                dismissedAutoDrivingForConnection = true
+                dismissedDrivingSessionKey = bluetooth.currentConnectionSessionID ?? "manual"
             } else {
-                dismissedAutoDrivingForConnection = false
+                dismissedDrivingSessionKey = nil
                 manualDrivingMode = true
             }
         }
     }
 
     private func toggleFoliaDynamicLyrics() {
+        guard settings.enhancedFeaturesEnabled else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
             if !settings.foliaKineticLyricsEnabled {
                 if isDrivingModeActive {
                     manualDrivingMode = false
-                    dismissedAutoDrivingForConnection = true
+                    dismissedDrivingSessionKey = bluetooth.currentConnectionSessionID ?? "manual"
                 }
                 settings.foliaKineticLyricsEnabled = true
             } else {
@@ -158,16 +169,11 @@ struct NowPlayingView: View {
 
                 if isDrivingModeActive {
                     DrivingModePlayerView(
-                        onExitDrivingMode: {
-                            withAnimation(.easeInOut(duration: 0.25)) {
-                                manualDrivingMode = false
-                                dismissedAutoDrivingForConnection = true
-                            }
-                        },
+                        onExitDrivingMode: exitDrivingModeForCurrentSession,
                         onCloseNowPlaying: close
                     )
                     .transition(.opacity)
-                } else if settings.foliaKineticLyricsEnabled && player.showNowPlaying {
+                } else if settings.enhancedFeaturesEnabled && settings.foliaKineticLyricsEnabled && player.showNowPlaying {
                     FoliaSeamlessStageView(
                         palette: colors,
                         artworkImage: artworkImage,
@@ -206,10 +212,15 @@ struct NowPlayingView: View {
                 }
             }
             #endif
-            .onChange(of: bluetooth.isRouteBluetoothOrCar) { connected in
-                if connected {
-                    dismissedAutoDrivingForConnection = false
+            .onChange(of: bluetooth.currentConnectionSessionID) { sessionID in
+                // Only clear the dismissal lock once Bluetooth truly disconnects;
+                // route jitter within the same connection will never yank the user back.
+                if sessionID == nil {
+                    dismissedDrivingSessionKey = nil
                 }
+            }
+            .onChange(of: iPadPanel) { panel in
+                settings.iPadLastSidePanelRaw = panel.rawValue
             }
             #if os(macOS)
             .overlay(alignment: .top) {
@@ -416,7 +427,7 @@ struct NowPlayingView: View {
                     if let cover = motionCover.cover, usesPortraitLayout(size: size) {
                         // Mounted but paused behind the lyrics, so returning to the
                         // artwork shows a frame at once.
-                        NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying,
+                        NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying && scenePhase == .active,
                                               onReady: { motionCover.markReady(cover) })
                             .opacity(immersive ? 1 : 0)
                             .animation(.easeInOut(duration: 0.45), value: immersive)
@@ -438,10 +449,23 @@ struct NowPlayingView: View {
     private var motionCoverEnabled: Bool {
         guard !settings.foliaKineticLyricsEnabled else { return false }
         #if os(iOS)
-        return UIDevice.current.userInterfaceIdiom == .phone && settings.motionCoverEnabled && !settings.lowPowerMode && !reducePlayerMotion
-        #else
-        return settings.motionCoverEnabled && !settings.lowPowerMode && !reducePlayerMotion
+        guard scenePhase != .background else { return false }
         #endif
+        return settings.motionCoverEnabled && !settings.lowPowerMode && !reducePlayerMotion
+    }
+
+    private var showsBreathingFallbackMotion: Bool {
+        #if os(iOS)
+        let surfaceActive = scenePhase == .active
+        #else
+        let surfaceActive = windowVisibility.isVisible
+        #endif
+        return motionCoverEnabled
+            && settings.motionCoverFallbackBreathingEnabled
+            && !motionCover.isReady(for: player.currentTrack)
+            && player.isPlaying
+            && player.showNowPlaying
+            && surfaceActive
     }
 
     #if os(iOS)
@@ -848,6 +872,7 @@ struct NowPlayingView: View {
             let displayedFrame = frame.insetBy(dx: pausedInset, dy: pausedInset)
             let motionReady = motionCover.isReady(for: player.currentTrack)
             NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: expanded, isPlaying: player.isPlaying)
+                .modifier(MotionCoverBreathingModifier(active: expanded && showsBreathingFallbackMotion))
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
@@ -864,7 +889,28 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
-        if let album = player.currentTrack?.album, album.id != 0 {
+        if !expanded && settings.enhancedFeaturesEnabled && settings.lyricsTapMiniCoverReturnsToCover {
+            // Issue #7(3): Tapping the compact cover in portrait Lyrics view switches back to the
+            // large artwork view (while tapping the large cover still opens the Album detail page).
+            Button {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    portraitControlsCollapsed = false
+                }
+                playlistTrack = nil
+                iPadPanel = .lyrics
+                showsSingleColumnLyrics = false
+            } label: {
+                Color.clear
+                    .frame(width: size, height: size)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .noFocusRing()
+            .accessibilityLabel("切换回大封面视图")
+            .accessibilityIdentifier("portraitSmallArtwork")
+        } else if let album = player.currentTrack?.album, album.id != 0 {
             Button {
                 openTrackDestination(.album(album.id))
             } label: {
@@ -977,7 +1023,9 @@ struct NowPlayingView: View {
     }
 
     private func portraitUtilityBar(allowsArtwork: Bool) -> some View {
-        let items = settings.playerActionBarItems
+        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
+            ? settings.playerActionBarItems
+            : [.comments, .queue, .lyrics]
         return HStack(spacing: 0) {
             CurrentPlaybackDeviceButton()
                 .layoutPriority(-1)
@@ -1226,7 +1274,9 @@ struct NowPlayingView: View {
     }
 
     private func playbackPanelButtons(singleColumn: Bool = false) -> some View {
-        let items = settings.playerActionBarItems
+        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
+            ? settings.playerActionBarItems
+            : [.comments, .queue, .lyrics]
         return Group {
             if items.count > 6 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1728,6 +1778,7 @@ struct NowPlayingView: View {
                 Image(platformImage: artworkImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .modifier(MotionCoverBreathingModifier(active: showsBreathingFallbackMotion))
                     .transition(.opacity)
             }
             #if os(macOS)
@@ -1737,6 +1788,19 @@ struct NowPlayingView: View {
                     playing: player.isPlaying && player.showNowPlaying && !settings.lowPowerMode && windowVisibility.isVisible,
                     onReady: { motionCover.markReady(cover) }
                 )
+                .frame(width: size, height: size)
+                .opacity(motionCover.isReady(for: player.currentTrack) ? 1 : 0)
+                .animation(.easeInOut(duration: 0.45), value: motionCover.isReady(for: player.currentTrack))
+                .id(cover.url)
+            }
+            #else
+            if motionCoverEnabled, let cover = motionCover.cover {
+                LoopingVideo(
+                    url: cover.url,
+                    playing: player.isPlaying && player.showNowPlaying && !settings.lowPowerMode && scenePhase == .active,
+                    onReady: { motionCover.markReady(cover) }
+                )
+                .frame(width: size, height: size)
                 .opacity(motionCover.isReady(for: player.currentTrack) ? 1 : 0)
                 .animation(.easeInOut(duration: 0.45), value: motionCover.isReady(for: player.currentTrack))
                 .id(cover.url)
@@ -1809,6 +1873,7 @@ struct LyricMainText: View {
     let size: CGFloat
     let weight: Font.Weight
     let verbatim: Bool
+    var alignment: NSTextAlignment = .left
     var inactiveOpacity: Double = 0.45
 
     var body: some View {
@@ -1822,12 +1887,13 @@ struct LyricMainText: View {
         LyricText(
             line: line, size: size, weight: weight,
             color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            alignment: alignment,
             coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: alignment == .right ? .topTrailing : .topLeading) {
             if karaoke {
-                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight)
+                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, alignment: alignment)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1860,6 +1926,7 @@ private struct ActiveKaraokeLyricText: View {
     let words: [LyricWord]
     let size: CGFloat
     let weight: Font.Weight
+    var alignment: NSTextAlignment = .left
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1884,10 +1951,11 @@ private struct ActiveKaraokeLyricText: View {
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
             line: line, words: words, size: size, weight: weight,
+            alignment: alignment,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
-        .padding(-8) // Native drawing reserves room for glow and lifted ascenders.
+        .padding(-24) // Native drawing reserves room for dual-pass bloom and lifted ascenders.
     }
 }
 
@@ -1896,6 +1964,7 @@ private struct ActiveKaraokeLyricText: View {
 private struct NowPlayingTrackInfoRow: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.playlistPanelSelected) private var playlistPanelSelected
     @State private var showAddToPlaylist = false
     let onOpenDestination: (Destination) -> Void
@@ -1956,18 +2025,24 @@ private struct NowPlayingTrackInfoRow: View {
         }
     }
 
+    @ViewBuilder
     private func metadata(
         alignment: HorizontalAlignment,
         textAlignment: TextAlignment
     ) -> some View {
-        VStack(alignment: alignment, spacing: usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight) {
-            HStack(spacing: 6) {
-                Text(player.currentTrack?.name ?? "")
+        let spacing = usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight
+        if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
+            SyncedMarqueePair(
+                resetKey: "\(track.provider.rawValue):\(track.id):\(track.name)",
+                spacing: spacing,
+                alignment: alignment,
+                showsSecondary: true
+            ) {
+                Text(track.name)
                     .font(titleFont)
                     .foregroundStyle(.white)
                     .lineLimit(1)
-            }
-            if let track = player.currentTrack {
+            } secondary: {
                 NowPlayingTrackDestinationLinks(
                     track: track,
                     font: subtitleFont,
@@ -1975,10 +2050,30 @@ private struct NowPlayingTrackInfoRow: View {
                     onOpenDestination: onOpenDestination
                 )
             }
+            .multilineTextAlignment(textAlignment)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("immersiveTrackMetadata")
+        } else {
+            VStack(alignment: alignment, spacing: spacing) {
+                HStack(spacing: 6) {
+                    Text(player.currentTrack?.name ?? "")
+                        .font(titleFont)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                if let track = player.currentTrack {
+                    NowPlayingTrackDestinationLinks(
+                        track: track,
+                        font: subtitleFont,
+                        color: .white.opacity(0.62),
+                        onOpenDestination: onOpenDestination
+                    )
+                }
+            }
+            .multilineTextAlignment(textAlignment)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("immersiveTrackMetadata")
         }
-        .multilineTextAlignment(textAlignment)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("immersiveTrackMetadata")
     }
 
     /// 「收藏」 replaces the separate heart and add-to-playlist buttons; it

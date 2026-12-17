@@ -25,6 +25,7 @@ public final class CarPlayConnector: NSObject {
     private var fmTab: CPListTemplate?
     private var libraryTab: CPListTemplate?
     private weak var playbackQueueTemplate: CPListTemplate?
+    private weak var liveLyricsTemplate: CPListTemplate?
 
     private var content = CarPlayContentStore()
     private var cancellables: Set<AnyCancellable> = []
@@ -161,6 +162,25 @@ public final class CarPlayConnector: NSObject {
             }
             .store(in: &cancellables)
 
+        // Live lyrics sync for the pushed CarPlay lyrics sheet + Now Playing lyric button refresh.
+        Publishers.CombineLatest(
+            player.lyricsCursor.$activeIndex.removeDuplicates(),
+            player.$lyrics
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] _, _ in
+            self?.updateLiveLyricsTemplate()
+        }
+        .store(in: &cancellables)
+
+        NotificationCenter.default.publisher(for: .codaCarPlaySettingsChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .codaEnhancedFeaturesChanged))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshNowPlayingButtons()
+            }
+            .store(in: &cancellables)
+
         // Configure the Now Playing buttons (persistent — live for the singleton's lifetime).
         configureNowPlayingButtons()
 
@@ -190,6 +210,7 @@ public final class CarPlayConnector: NSObject {
         fmTab = nil
         libraryTab = nil
         playbackQueueTemplate = nil
+        liveLyricsTemplate = nil
     }
 
     // MARK: - Root template
@@ -275,8 +296,61 @@ public final class CarPlayConnector: NSObject {
             buttons.append(makeShuffleButton(enabled: player.shuffleEnabled))
             buttons.append(makeRepeatButton(mode: player.repeatMode))
         }
+        if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
+            buttons.append(makeLyricsButton())
+        }
 
         CPNowPlayingTemplate.shared.updateNowPlayingButtons(buttons)
+    }
+
+    private func makeLyricsButton() -> CPNowPlayingImageButton {
+        let image = nowPlayingGlyph("quote.bubble.fill", active: true)
+        return CPNowPlayingImageButton(image: image) { [weak self] _ in
+            self?.showLiveLyrics()
+        }
+    }
+
+    private func showLiveLyrics() {
+        let template = CPListTemplate(title: "实时歌词", sections: makeLiveLyricsSections())
+        template.emptyViewTitleVariants = ["暂无歌词"]
+        liveLyricsTemplate = template
+        interfaceController?.pushTemplate(template, animated: true, completion: nil)
+    }
+
+    private func updateLiveLyricsTemplate() {
+        guard let template = liveLyricsTemplate else { return }
+        template.updateSections(makeLiveLyricsSections())
+    }
+
+    private func makeLiveLyricsSections() -> [CPListSection] {
+        let player = PlayerService.shared
+        guard let track = player.currentTrack else { return [] }
+        guard let lines = player.lyrics?.lines, !lines.isEmpty else {
+            let empty = CPListItem(text: track.name, detailText: "当前歌曲暂无可同步歌词")
+            empty.handler = { _, completion in completion() }
+            return [CPListSection(items: [empty])]
+        }
+
+        let active = player.lyricsCursor.activeIndex ?? 0
+        let start = max(0, active - 2)
+        let end = min(lines.count - 1, start + 11)
+        let slice = Array(start...end)
+        let items: [CPListItem] = slice.map { idx in
+            let line = lines[idx]
+            let isCurrent = idx == player.lyricsCursor.activeIndex
+            let prefix = isCurrent ? "♪ " : ""
+            let mainText = prefix + (line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "…" : line.text)
+            let detail = line.translation?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let item = CPListItem(text: mainText, detailText: detail?.isEmpty == false ? detail : nil)
+            item.isPlaying = isCurrent
+            let targetTime = line.time
+            item.handler = { _, completion in
+                PlayerService.shared.seek(to: targetTime)
+                completion()
+            }
+            return item
+        }
+        return [CPListSection(items: items, header: "\(track.name) · \(track.artistNames)", sectionIndexTitle: nil)]
     }
 
     /// A tinted `shuffle` glyph — red when shuffle is on, muted when off.

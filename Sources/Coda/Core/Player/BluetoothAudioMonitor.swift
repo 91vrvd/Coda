@@ -14,8 +14,32 @@ final class BluetoothAudioMonitor: ObservableObject {
     @Published private(set) var isBluetoothConnected: Bool = false
     @Published private(set) var isCarAudioConnected: Bool = false
     @Published private(set) var outputDeviceName: String = ""
+    /// Stable token representing the current Bluetooth/Car audio connection session.
+    /// Does NOT change on minor route flickers for the same device, so exiting Driving Mode
+    /// stays dismissed for the entire trip until the user actually disconnects and reconnects.
+    @Published private(set) var currentConnectionSessionID: String? = nil
 
     var isRouteBluetoothOrCar: Bool { isBluetoothConnected || isCarAudioConnected }
+
+    /// Effective classification (`.car` vs `.headphones`) of the currently connected Bluetooth output.
+    var activeDeviceKind: BluetoothDeviceKind {
+        SettingsManager.shared.classification(
+            forBluetoothDevice: outputDeviceName,
+            isCarAudioPort: isCarAudioConnected
+        )
+    }
+
+    func shouldAutoTriggerDrivingMode(dismissedSessionKey: String?) -> Bool {
+        let settings = SettingsManager.shared
+        return BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: settings.enhancedFeaturesEnabled,
+            triggerMode: settings.bluetoothDrivingTriggerMode,
+            isBluetoothOrCarConnected: isRouteBluetoothOrCar,
+            deviceKind: activeDeviceKind,
+            dismissedSessionKey: dismissedSessionKey,
+            currentSessionKey: currentConnectionSessionID
+        )
+    }
 
     /// Fired whenever a Bluetooth or Car Audio output becomes active so the player
     /// can re-assert `AVAudioSession`, remote commands, and AVRCP Now Playing metadata.
@@ -24,6 +48,7 @@ final class BluetoothAudioMonitor: ObservableObject {
     #if os(macOS)
     private var macListenerInstalled = false
     #endif
+    private var activeDeviceSessionName: String = ""
 
     private init() {
         refreshRoute(notifyIfActivated: false)
@@ -63,11 +88,26 @@ final class BluetoothAudioMonitor: ObservableObject {
         #endif
 
         let isNowBluetooth = isRouteBluetoothOrCar
+        if isNowBluetooth {
+            let cleanName = outputDeviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleanName.isEmpty {
+                SettingsManager.shared.recordBluetoothDevice(cleanName, isCarAudioPort: isCarAudioConnected)
+            }
+            if !wasBluetooth || activeDeviceSessionName != cleanName || currentConnectionSessionID == nil {
+                activeDeviceSessionName = cleanName
+                currentConnectionSessionID = "\(cleanName)#\(UUID().uuidString.prefix(8))"
+            }
+        } else {
+            activeDeviceSessionName = ""
+            currentConnectionSessionID = nil
+        }
+
         if notifyIfActivated && isNowBluetooth && (!wasBluetooth || previousName != outputDeviceName) {
+            let kindLabel = activeDeviceKind.shortBadge
             RunLogStore.shared.log(
                 category: .bluetooth,
                 level: .info,
-                message: "检测到蓝牙/车机音频输出：\(outputDeviceName.isEmpty ? "蓝牙设备" : outputDeviceName)"
+                message: "检测到蓝牙音频输出：\(outputDeviceName.isEmpty ? "蓝牙设备" : outputDeviceName)（\(kindLabel)）"
             )
             onBluetoothRouteActivated?()
         } else if notifyIfActivated && wasBluetooth && !isNowBluetooth {

@@ -37,6 +37,7 @@ final class NowPlayingManager {
     private var appliedArtworkTrackKey: String?
     private var renderedArtworkLyricKey: String?
     private var coverRenderTask: Task<Void, Never>?
+    private var animatedArtworkTask: Task<Void, Never>?
     #endif
 
     private init() {}
@@ -341,6 +342,16 @@ final class NowPlayingManager {
                 self?.refreshBluetoothLyricsState(immediate: true)
             }
             .store(in: &playbackStateCancellables)
+
+        #if os(iOS)
+        CarPlayConnector.shared.$isConnected
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshBluetoothLyricsState(immediate: true)
+            }
+            .store(in: &playbackStateCancellables)
+        #endif
     }
 
     func refreshLikeState() {
@@ -384,17 +395,28 @@ final class NowPlayingManager {
         baseTrackAlbum = track.album.name
 
         let settings = SettingsManager.shared
+        let isCarPlay: Bool = {
+            #if os(iOS)
+            return CarPlayConnector.shared.isConnected
+            #else
+            return false
+            #endif
+        }()
         let isBluetoothOrCar = BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
+            || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)
+        let effectiveCarLyricsEnabled = settings.enhancedFeaturesEnabled
+            && (settings.carBluetoothLyricsEnabled || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled))
+        let effectiveLockLyricsEnabled = settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled
         let isPlaying = (player?.isPlaying ?? false) && rate > 0
-        let liveCtx = resolveLiveLyricContext(playing: isPlaying, isBluetoothOrCar: isBluetoothOrCar)
+        let liveCtx = resolveLiveLyricContext(playing: isPlaying, isBluetoothOrCar: isBluetoothOrCar, isCarPlay: isCarPlay)
         let display = Self.resolvedLiveLyricsDisplay(
             baseTitle: baseTrackTitle,
             baseArtist: baseTrackArtist,
             baseAlbum: baseTrackAlbum,
             lyricLine: liveCtx?.current,
-            lockScreenEnabled: settings.lockScreenLyricsEnabled,
+            lockScreenEnabled: effectiveLockLyricsEnabled,
             lockScreenMode: settings.lockScreenLyricsMode,
-            carBluetoothEnabled: settings.carBluetoothLyricsEnabled,
+            carBluetoothEnabled: effectiveCarLyricsEnabled,
             carBluetoothMode: settings.carBluetoothLyricsMode,
             isBluetoothOrCar: isBluetoothOrCar,
             isPlaying: isPlaying
@@ -418,6 +440,16 @@ final class NowPlayingManager {
         }
         if sameTrack, let existingArt = info[MPMediaItemPropertyArtwork] {
             nextInfo[MPMediaItemPropertyArtwork] = existingArt
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                if let a34 = info[MPNowPlayingInfoProperty3x4AnimatedArtwork] {
+                    nextInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] = a34
+                }
+                if let a11 = info[MPNowPlayingInfoProperty1x1AnimatedArtwork] {
+                    nextInfo[MPNowPlayingInfoProperty1x1AnimatedArtwork] = a11
+                }
+            }
+            #endif
         } else {
             #if os(iOS)
             baseArtworkImage = nil
@@ -425,6 +457,8 @@ final class NowPlayingManager {
             renderedArtworkLyricKey = nil
             coverRenderTask?.cancel()
             coverRenderTask = nil
+            animatedArtworkTask?.cancel()
+            animatedArtworkTask = nil
             #endif
         }
         info = nextInfo
@@ -436,6 +470,12 @@ final class NowPlayingManager {
         refreshLikeState()
 
         #if os(iOS)
+        if !sameTrack, #available(iOS 26.0, *),
+           settings.motionCoverEnabled,
+           settings.lockScreenFullScreenArtworkEnabled,
+           !settings.lowPowerMode {
+            startAnimatedArtworkTask(for: track, expectedTrackKey: trackKey)
+        }
         if sameTrack, baseArtworkImage != nil, appliedArtworkTrackKey == trackKey {
             updateLockScreenCoverLyricsIfNeeded(context: liveCtx, isPlaying: isPlaying)
             return
@@ -447,6 +487,7 @@ final class NowPlayingManager {
         #endif
 
         artworkTask?.cancel()
+        // 1024px: the lock screen's tap-to-fullscreen artwork presentation requires high-res art.
         guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
         let expectedTrackKey = trackKey
         artworkTask = Task { [weak self] in
@@ -467,9 +508,11 @@ final class NowPlayingManager {
                 #if os(iOS)
                 let currentlyPlaying = (self.player?.isPlaying ?? false)
                     && ((self.info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0) > 0)
+                let carPlay = CarPlayConnector.shared.isConnected
                 let ctx = self.resolveLiveLyricContext(
                     playing: currentlyPlaying,
-                    isBluetoothOrCar: BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
+                    isBluetoothOrCar: BluetoothAudioMonitor.shared.isRouteBluetoothOrCar || (carPlay && SettingsManager.shared.carPlayNowPlayingLyricsEnabled),
+                    isCarPlay: carPlay
                 )
                 self.updateLockScreenCoverLyricsIfNeeded(context: ctx, isPlaying: currentlyPlaying)
                 #endif
@@ -482,13 +525,15 @@ final class NowPlayingManager {
 
     // MARK: - Unified Single-Timer Boundary Scheduler
 
-    private func resolveLiveLyricContext(playing: Bool, isBluetoothOrCar: Bool) -> LiveLyricContext? {
+    private func resolveLiveLyricContext(playing: Bool, isBluetoothOrCar: Bool, isCarPlay: Bool = false) -> LiveLyricContext? {
         liveLyricBoundaryTask?.cancel()
         liveLyricBoundaryTask = nil
 
         let settings = SettingsManager.shared
+        guard settings.enhancedFeaturesEnabled else { return nil }
+        let carLyricsOn = settings.carBluetoothLyricsEnabled || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)
         let needsLiveLyric = playing && (
-            (isBluetoothOrCar && settings.carBluetoothLyricsEnabled)
+            (isBluetoothOrCar && carLyricsOn)
             || settings.lockScreenLyricsEnabled
             || (settings.lockScreenCoverLyricsEnabled && !settings.lowPowerMode)
         )
@@ -504,7 +549,10 @@ final class NowPlayingManager {
         #endif
 
         let advance: Double
-        if isBluetoothOrCar && settings.carBluetoothLyricsEnabled {
+        if isCarPlay && settings.carPlayNowPlayingLyricsEnabled && !BluetoothAudioMonitor.shared.isBluetoothConnected {
+            // Wired/Wireless CarPlay renders via local display pipeline (~0.20s paint lag).
+            advance = Self.lockScreenAdvance(manual: settings.carLyricOffset)
+        } else if isBluetoothOrCar && carLyricsOn {
             advance = Self.carAdvance(manual: settings.carLyricOffset, outputLatency: outputLatency)
         } else {
             advance = Self.lockScreenAdvance(manual: settings.lockScreenLyricOffset)
@@ -548,19 +596,30 @@ final class NowPlayingManager {
     func refreshBluetoothLyricsState(immediate: Bool = false) {
         guard !info.isEmpty, baseTrackKey != nil else { return }
         let settings = SettingsManager.shared
+        let isCarPlay: Bool = {
+            #if os(iOS)
+            return CarPlayConnector.shared.isConnected
+            #else
+            return false
+            #endif
+        }()
         let isBluetoothOrCar = BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
+            || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)
+        let effectiveCarLyricsEnabled = settings.enhancedFeaturesEnabled
+            && (settings.carBluetoothLyricsEnabled || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled))
+        let effectiveLockLyricsEnabled = settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled
         let isPlaying = (player?.isPlaying ?? false)
             && ((info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0) > 0)
 
-        let lyricCtx = resolveLiveLyricContext(playing: isPlaying, isBluetoothOrCar: isBluetoothOrCar)
+        let lyricCtx = resolveLiveLyricContext(playing: isPlaying, isBluetoothOrCar: isBluetoothOrCar, isCarPlay: isCarPlay)
         let display = Self.resolvedLiveLyricsDisplay(
             baseTitle: baseTrackTitle,
             baseArtist: baseTrackArtist,
             baseAlbum: baseTrackAlbum,
             lyricLine: lyricCtx?.current,
-            lockScreenEnabled: settings.lockScreenLyricsEnabled,
+            lockScreenEnabled: effectiveLockLyricsEnabled,
             lockScreenMode: settings.lockScreenLyricsMode,
-            carBluetoothEnabled: settings.carBluetoothLyricsEnabled,
+            carBluetoothEnabled: effectiveCarLyricsEnabled,
             carBluetoothMode: settings.carBluetoothLyricsMode,
             isBluetoothOrCar: isBluetoothOrCar,
             isPlaying: isPlaying
@@ -568,6 +627,15 @@ final class NowPlayingManager {
 
         #if os(iOS)
         updateLockScreenCoverLyricsIfNeeded(context: lyricCtx, isPlaying: isPlaying)
+        if #available(iOS 26.0, *), (!settings.lockScreenFullScreenArtworkEnabled || !settings.motionCoverEnabled || settings.lowPowerMode) {
+            if info[MPNowPlayingInfoProperty3x4AnimatedArtwork] != nil || info[MPNowPlayingInfoProperty1x1AnimatedArtwork] != nil {
+                animatedArtworkTask?.cancel()
+                animatedArtworkTask = nil
+                info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+                MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            }
+        }
         #endif
 
         let currentTitle = info[MPMediaItemPropertyTitle] as? String ?? ""
@@ -605,7 +673,7 @@ final class NowPlayingManager {
     private func updateLockScreenCoverLyricsIfNeeded(context: LiveLyricContext?, isPlaying: Bool) {
         guard let baseImage = baseArtworkImage, let trackKey = baseTrackKey else { return }
         let settings = SettingsManager.shared
-        let shouldDraw = settings.lockScreenCoverLyricsEnabled && !settings.lowPowerMode && isPlaying && context != nil
+        let shouldDraw = settings.enhancedFeaturesEnabled && settings.lockScreenCoverLyricsEnabled && !settings.lowPowerMode && isPlaying && context != nil
 
         guard shouldDraw, let context else {
             if renderedArtworkLyricKey != "plain:\(trackKey)" {
@@ -719,6 +787,76 @@ final class NowPlayingManager {
             }
         }
     }
+
+    @available(iOS 26.0, *)
+    private static let cachedSupportedAnimatedArtworkKeys: Set<String> = Set(MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys)
+
+    @available(iOS 26.0, *)
+    private func startAnimatedArtworkTask(for track: Track, expectedTrackKey: String) {
+        // Never invoke AVAssetImageGenerator / VideoToolbox while in background:
+        // iOS terminates background GPU/Metal video decode work and spikes main-thread CPU.
+        guard UIApplication.shared.applicationState != .background else { return }
+        let supportedKeys = Self.cachedSupportedAnimatedArtworkKeys
+        guard supportedKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork)
+                || supportedKeys.contains(MPNowPlayingInfoProperty1x1AnimatedArtwork) else {
+            return
+        }
+
+        let cached = MotionCoverStore.shared.cached(for: track)
+        animatedArtworkTask = Task { [weak self] in
+            if cached == nil {
+                // Skipping through songs should not trigger Apple Music lookups for each track.
+                do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            }
+            guard !Task.isCancelled, UIApplication.shared.applicationState != .background else { return }
+            guard let videoURL = await MotionCoverStore.shared.video(for: track),
+                  !Task.isCancelled,
+                  UIApplication.shared.applicationState != .background else { return }
+
+            // Perform all AVURLAsset inspection and frame generation off the MainActor.
+            let prepared: (key: String, preview: UIImage?)? = await Task.detached(priority: .utility) {
+                let asset = AVURLAsset(url: videoURL)
+                guard let videoTrack = try? await asset.loadTracks(withMediaType: .video).first,
+                      !Task.isCancelled else { return nil }
+                let naturalSize = (try? await videoTrack.load(.naturalSize)) ?? .zero
+                let transform = (try? await videoTrack.load(.preferredTransform)) ?? .identity
+                let transformed = naturalSize.applying(transform)
+                let width = abs(transformed.width)
+                let height = abs(transformed.height)
+                guard width > 0, height > 0 else { return nil }
+
+                let isTall = height > width * 1.15
+                let key = isTall ? MPNowPlayingInfoProperty3x4AnimatedArtwork : MPNowPlayingInfoProperty1x1AnimatedArtwork
+                guard supportedKeys.contains(key) else { return nil }
+
+                let isForeground = await MainActor.run { UIApplication.shared.applicationState != .background }
+                guard isForeground, !Task.isCancelled else { return nil }
+
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 512, height: 512)
+                let previewCGImage = try? await generator.image(at: .zero).image
+                guard !Task.isCancelled else { return nil }
+                return (key, previewCGImage.map { UIImage(cgImage: $0) })
+            }.value
+
+            guard let self, let prepared, !Task.isCancelled, self.baseTrackKey == expectedTrackKey else { return }
+            let previewImage = prepared.preview
+            let artworkID = "\(track.album.id)-\(videoURL.lastPathComponent)"
+            let animatedArtwork = MPMediaItemAnimatedArtwork(
+                artworkID: artworkID,
+                previewImageRequestHandler: { _, completion in
+                    completion(previewImage)
+                },
+                videoAssetFileURLRequestHandler: { _, completion in
+                    completion(FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil)
+                }
+            )
+
+            self.info[prepared.key] = animatedArtwork
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+        }
+    }
     #endif
 
     func updateDuration(_ duration: TimeInterval) {
@@ -772,6 +910,8 @@ final class NowPlayingManager {
         #if os(iOS)
         coverRenderTask?.cancel()
         coverRenderTask = nil
+        animatedArtworkTask?.cancel()
+        animatedArtworkTask = nil
         baseArtworkImage = nil
         appliedArtworkTrackKey = nil
         renderedArtworkLyricKey = nil

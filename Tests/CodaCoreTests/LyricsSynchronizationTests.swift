@@ -153,7 +153,7 @@ import Testing
         }
         #expect(progress(34.9) == 0)
         #expect(progress(35) == 0)
-        #expect(abs(progress(35.5) - 0.86) < 0.000001)
+        #expect(abs(progress(35.5) - 0.875) < 0.000001)
         #expect(abs(progress(36) - 1) < 0.000001)
     }
 

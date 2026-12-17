@@ -84,7 +84,12 @@ public final class FoliaExternalDisplayController: ObservableObject {
 
     #if os(iOS)
     func reconcileExternalDisplay() {
-        let externalScene = UIApplication.shared.connectedScenes
+        let scenes = UIApplication.shared.connectedScenes
+        // Avoid probing UIScreen.screens before any UIWindowScene has attached (prevents
+        // early-launch crashes inside container runtimes like zContainer on iOS 27).
+        guard !scenes.isEmpty else { return }
+
+        let externalScene = scenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.session.role == .windowExternalDisplayNonInteractive }
 

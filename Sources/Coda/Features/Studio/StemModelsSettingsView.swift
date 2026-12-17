@@ -85,9 +85,10 @@ struct PerformancePowerSettingsSection: View {
     @EnvironmentObject private var settings: SettingsManager
     @ObservedObject var presentation: StudioSettingsPresentation
     @ObservedObject private var logStore = RunLogStore.shared
+    @State private var showVanillaConfirm = false
 
     var body: some View {
-        Section("性能、省电与诊断") {
+        Section {
             Toggle(isOn: $settings.lowPowerMode) {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("轻量省电模式（降发热 / 降耗电）", systemImage: settings.lowPowerMode ? "leaf.fill" : "leaf")
@@ -104,6 +105,7 @@ struct PerformancePowerSettingsSection: View {
             } label: {
                 HStack {
                     Label("运行日志与性能诊断（查看 / 导出）", systemImage: "doc.text.magnifyingglass")
+                        .foregroundStyle(.primary)
                     Spacer()
                     Text("\(logStore.entries.count) 条")
                         .font(Theme.Typography.caption)
@@ -112,8 +114,48 @@ struct PerformancePowerSettingsSection: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        } header: {
+            Text("性能、省电与诊断")
+        }
+
+        Section {
+            Button(role: .destructive) {
+                showVanillaConfirm = true
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("切换为纯净原版模式（极简超省电）", systemImage: "sparkles.rectangle.stack")
+                            .foregroundStyle(.primary)
+                        Text("隐藏所有增强版界面与额外设置项，实时音效切回原声直通，恢复与原装 Coda 一致的极致清爽与最低功耗。")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("纯净原版模式（彩蛋隐藏）")
+        } footer: {
+            Text("提示：切换至纯净原版后，所有增强版设置都将隐藏。随时进入「设置 → 关于」，连续点击 3 次「版本」即可重新解锁并恢复全部增强功能。")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+        .confirmationDialog("确定切换为纯净原版模式？", isPresented: $showVanillaConfirm, titleVisibility: .visible) {
+            Button("确认切换至纯净原版模式", role: .destructive) {
+                settings.enterPureVanillaMode()
+                ToastCenter.shared.show("🍃 已切换至纯净原版模式（连点「关于 → 版本」3 次可随时恢复增强版）")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将隐藏所有增强版界面、按钮与额外设置分区，并关闭实时音效与后台增强任务以获得极致省电。你的歌单、账号与本地配置不会丢失，连点 3 次版本号即可一键恢复。")
         }
     }
 }
@@ -258,80 +300,111 @@ struct PlaybackConvenienceSettingsSection: View {
             .buttonStyle(.plain)
         }
 
-        Section("锁屏、灵动岛与车机蓝牙") {
+        Section {
             HStack {
-                Label("当前音频输出", systemImage: bluetooth.isRouteBluetoothOrCar ? "car.fill" : "speaker.wave.2.fill")
+                Label("当前音频输出", systemImage: bluetooth.isRouteBluetoothOrCar ? bluetooth.activeDeviceKind.systemImage : "speaker.wave.2.fill")
                 Spacer()
-                Text(bluetooth.isRouteBluetoothOrCar ? "蓝牙 · \(bluetooth.outputDeviceName)" : bluetooth.outputDeviceName)
+                Text(bluetooth.isRouteBluetoothOrCar
+                     ? "\(bluetooth.activeDeviceKind.shortBadge) · \(bluetooth.outputDeviceName)"
+                     : (bluetooth.outputDeviceName.isEmpty ? "本机扬声器" : bluetooth.outputDeviceName))
                     .font(Theme.Typography.caption)
                     .foregroundStyle(bluetooth.isRouteBluetoothOrCar ? .green : .secondary)
             }
 
+            Picker("车载驾驶模式触发策略", selection: $settings.bluetoothDrivingTriggerMode) {
+                ForEach(BluetoothDrivingTriggerMode.allCases) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+
+            if !settings.knownBluetoothDevices.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("已识别蓝牙设备分类（区分车载与耳机）")
+                        .font(Theme.Typography.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    ForEach(settings.knownBluetoothDevices, id: \.self) { device in
+                        let currentKind = settings.classification(forBluetoothDevice: device, isCarAudioPort: false)
+                        HStack(spacing: 8) {
+                            Image(systemName: currentKind.systemImage)
+                                .foregroundStyle(currentKind == .car ? .green : .secondary)
+                            Text(device)
+                                .font(.subheadline)
+                                .lineLimit(1)
+                            Spacer()
+                            Picker("", selection: Binding(
+                                get: { currentKind },
+                                set: { settings.setBluetoothDeviceKind($0, for: device) }
+                            )) {
+                                Text("🚗 车载").tag(BluetoothDeviceKind.car)
+                                Text("🎧 耳机").tag(BluetoothDeviceKind.headphones)
+                            }
+                            .pickerStyle(.segmented)
+                            .frame(width: 146)
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            } else {
+                Text("连上你的车机或耳机蓝牙后，设备会自动出现在这里，你可以手动指定它是「🚗 车载」还是「🎧 耳机」。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Toggle(isOn: $settings.drivingModeHideLyrics) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("车载模式下隐藏全屏歌词")
+                    Text("去掉全屏滚动歌词减少驾驶分心；关闭后将在顶部保留单行精简歌词")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
             #if os(iOS)
-            Toggle(isOn: $settings.mixWithOtherApps) {
+            Toggle(isOn: $settings.drivingModeKeepAwake) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("允许与其他应用智能切换播放")
-                    Text("默认开启且不与控制中心/灵动岛冲突：播放其他应用时自动让出，对方播完后自动恢复本应用的锁屏、控制中心与灵动岛显示")
+                    Text("车载模式下屏幕保持常亮")
+                    Text("处于车载驾驶模式页面时避免自动息屏")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+            #endif
+
+            Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("摘下耳机暂停 · 戴上自动续播")
+                    Text("摘下或断开 AirPods / 蓝牙 / 有线耳机自动暂停后，15 分钟内重新戴上或回连自动继续播放（支持手机、iPad 与电脑）")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+        } header: {
+            Text("蓝牙设备分级、耳机与驾驶模式")
+        } footer: {
+            Text("耳机（如 AirPods）默认归类为「🎧 耳机」不会误弹车载界面；在车载界面点右上角「普通界面」后，本次蓝牙连接期间不会再强行弹回。")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+
+        Section("Apple CarPlay 与车载蓝牙歌词") {
+            #if os(iOS)
+            Toggle(isOn: $settings.carPlayNowPlayingLyricsEnabled) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Apple CarPlay 播放页实时歌词与「词」按钮")
+                    Text("连接 CarPlay 时在车机「正在播放」页同步推送实时歌词，并在控制栏新增「词」图标一键展开实时滚动歌词页")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .tint(Theme.accent)
 
-            Toggle(isOn: $settings.dynamicIslandPullDownEnabled) {
+            Toggle(isOn: $settings.carPlayDynamicLyricsPromptEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("灵动岛长按悬浮播控与歌词")
-                    Text("长按屏幕顶部中间（灵动岛区域），立即展开悬浮播控：切歌、拖动进度条、实时歌词")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            Toggle(isOn: $settings.lockScreenLyricsEnabled) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("锁屏与灵动岛文字歌词")
-                    Text("仅在锁屏/灵动岛文字栏滚动显示当前歌词，不改动封面图标；关闭则只显示原歌名与静态高清封面")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            if settings.lockScreenLyricsEnabled {
-                Picker("锁屏歌词位置", selection: $settings.lockScreenLyricsMode) {
-                    ForEach(CarBluetoothLyricsMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                Toggle("自动微调提前 (+0.25s)", isOn: Binding(
-                    get: { settings.lockScreenLyricOffset == nil },
-                    set: { settings.lockScreenLyricOffset = $0 ? nil : 0.25 }))
-                    .tint(Theme.accent)
-                if let lockOffset = settings.lockScreenLyricOffset {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(abs(lockOffset) < 0.05
-                             ? "锁屏歌词同步偏移  0.0 秒"
-                             : String(format: "锁屏歌词同步偏移  %+.1f 秒", lockOffset))
-                            .monospacedDigit()
-                        Slider(value: Binding(get: { settings.lockScreenLyricOffset ?? 0.25 },
-                                              set: { settings.lockScreenLyricOffset = $0 }),
-                               in: -2.0...3.0, step: 0.1)
-                        Text("若锁屏/灵动岛歌词与人声略有快慢，可在此 -2.0 ~ +3.0 秒微调（+ 为提前显示）。")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("默认提前 +0.25 秒补偿系统媒体面板刷新延迟；如需精细调节可关闭自动后拖动滑块。")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Toggle(isOn: $settings.lockScreenCoverLyricsEnabled) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("锁屏封面三行歌词（独立可选）")
-                    Text("默认关闭以保持灵动岛封面稳定不翻转刷新且更省电；可独立开启在锁屏大封面底部绘制三行同步歌词（iOS 灵动岛共用封面，开启后会随每句歌词刷新封面）")
+                    Text("连接 CarPlay 时提醒手机开启动态歌词")
+                    Text("连接 Apple CarPlay 时在手机端弹出快捷提示，一键开启全屏 Folia 动态歌词舞台")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -342,7 +415,7 @@ struct PlaybackConvenienceSettingsSection: View {
             Toggle(isOn: $settings.enforceBluetoothCarControl) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("车机 / 蓝牙切歌与歌名显示保护")
-                    Text("连接车机或蓝牙时自动保持独占长音频通道，确保方向盘切歌与中控屏歌名显示可用")
+                    Text("连接车机或蓝牙时保持长音频通道，确保方向盘切歌与中控屏歌名显示稳定")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -351,8 +424,8 @@ struct PlaybackConvenienceSettingsSection: View {
 
             Toggle(isOn: $settings.carBluetoothLyricsEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("车载蓝牙歌词")
-                    Text("仅在连接蓝牙或车机播放时，将当前同步歌词通过蓝牙 AVRCP 实时推送到车机中控屏 / 仪表盘；暂停或断开蓝牙后自动恢复原歌名")
+                    Text("车载蓝牙 AVRCP 实时歌词")
+                    Text("连接蓝牙或车机播放时，通过 AVRCP 实时推送同步歌词到中控屏 / 仪表盘；暂停或断开蓝牙自动恢复原歌名")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -374,7 +447,7 @@ struct PlaybackConvenienceSettingsSection: View {
                             .font(Theme.Typography.caption).foregroundStyle(.secondary)
                     }
                 } else {
-                    Text("按音频输出延迟估算提前量。不同车机刷新速度不同，可关闭自动后手动调整。")
+                    Text("按音频输出延迟自动估算提前量；不同车机刷新速度不同，可关闭自动后手动微调。")
                         .font(Theme.Typography.caption).foregroundStyle(.secondary)
                 }
                 Picker("蓝牙歌词显示位置", selection: $settings.carBluetoothLyricsMode) {
@@ -410,115 +483,86 @@ struct PlaybackConvenienceSettingsSection: View {
             } label: {
                 HStack {
                     Label("立即恢复锁屏 / 灵动岛与车机显示", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.primary)
                     Spacer()
                     Text("手动修复")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(Theme.accent)
                 }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-            Toggle(isOn: $settings.autoDrivingModeOnBluetooth) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("连接蓝牙时自动开启车载驾驶模式")
-                    Text("将专业音效开关、专业音乐调节与大按键居中显示，方便开车盲操；也可随时在播放页一键开关")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("摘下耳机暂停 · 戴上自动续播")
-                    Text("摘下或断开 AirPods / 蓝牙 / 有线耳机自动暂停后，15 分钟内重新戴上或回连自动继续播放（支持手机、iPad 与电脑）")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            Toggle(isOn: $settings.drivingModeHideLyrics) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("车载模式下隐藏全屏歌词")
-                    Text("去掉全屏滚动歌词减少驾驶分心；关闭后将在顶部保留单行精简歌词")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            #if os(iOS)
-            Toggle(isOn: $settings.drivingModeKeepAwake) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("车载模式下屏幕保持常亮")
-                    Text("处于车载驾驶模式页面时避免自动息屏")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-
-            Toggle(isOn: $settings.carPlayDynamicLyricsPromptEnabled) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("连接 CarPlay 时提醒开启动态歌词")
-                    Text("连接 Apple CarPlay 时自动提醒在手机端一键开启全屏 Folia 动态歌词舞台（车机端按苹果 CarPlay 规范保持标准播控与同步歌词）")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .tint(Theme.accent)
-            #endif
         }
 
-        Section("下载与视觉动效") {
-            Toggle(isOn: $settings.unifiedMP3Download) {
+        #if os(iOS)
+        Section("锁屏封面、文字歌词与灵动岛") {
+            Toggle(isOn: $settings.lockScreenFullScreenArtworkEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("下载统一优先 MP3 格式")
-                    Text("避免部分设备无法读取无损容器或触发校验失败，统一优先下载兼容性最佳的 MP3 音频")
+                    Text("锁屏全屏封面与动态封面（iOS 26+）")
+                    Text("向锁屏推送 1024px 高清封面（轻点封面可全屏展示）；在 iOS 26 及以上系统搭配「动态封面」开启时同步推送 3:4 / 1:1 全屏视频动态封面")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .tint(Theme.accent)
 
-            Toggle(isOn: $settings.foliaKineticLyricsEnabled) {
+            Toggle(isOn: $settings.mixWithOtherApps) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Folia 沉浸式动态歌词舞台（原版 19 套）")
-                    Text("完整离线内置开源 Folia 19 套视觉舞台与 6 套背景，全屏无黑框融合播放（默认关闭，关闭后零内存与 GPU 占用）")
+                    Text("允许与其他应用智能切换播放")
+                    Text("默认开启且不与控制中心/灵动岛冲突：播放其他应用时自动让出，对方播完后自动恢复本应用的锁屏、控制中心与灵动岛显示")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .tint(Theme.accent)
 
-            if settings.foliaKineticLyricsEnabled {
-                Picker("动态歌词舞台", selection: $settings.foliaStageModeRaw) {
-                    ForEach(FoliaStageMode.allCases) { mode in
-                        Text("\(mode.badgeNumber) · \(mode.displayName)").tag(mode.rawValue)
+            Toggle(isOn: $settings.lockScreenLyricsEnabled) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("锁屏与灵动岛文字歌词")
+                    Text("仅在锁屏/灵动岛文字栏滚动显示当前歌词，不改动封面图标；关闭则只显示原歌名与静态高清封面")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            if settings.lockScreenLyricsEnabled {
+                Picker("锁屏歌词位置", selection: $settings.lockScreenLyricsMode) {
+                    ForEach(CarBluetoothLyricsMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
                     }
                 }
-                Picker("动态歌词背景", selection: $settings.foliaBackgroundModeRaw) {
-                    ForEach(FoliaBackgroundMode.allCases) { bg in
-                        Text(bg.displayName).tag(bg.rawValue)
-                    }
-                }
-                Picker("全屏沉浸自动隐藏", selection: $settings.foliaImmersiveAutoHideSeconds) {
-                    ForEach(SettingsManager.foliaImmersiveAutoHideOptions, id: \.self) { sec in
-                        Text(sec == 15 ? "\(sec) 秒（默认）" : "\(sec) 秒").tag(sec)
+                Toggle("自动微调提前 (+0.18s)", isOn: Binding(
+                    get: { settings.lockScreenLyricOffset == nil },
+                    set: { settings.lockScreenLyricOffset = $0 ? nil : 0.18 }))
+                    .tint(Theme.accent)
+                if let lockOffset = settings.lockScreenLyricOffset {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(abs(lockOffset) < 0.05
+                             ? "锁屏歌词同步偏移  0.0 秒"
+                             : String(format: "锁屏歌词同步偏移  %+.1f 秒", lockOffset))
+                            .monospacedDigit()
+                        Slider(value: Binding(get: { settings.lockScreenLyricOffset ?? 0.18 },
+                                              set: { settings.lockScreenLyricOffset = $0 }),
+                               in: -2.0...3.0, step: 0.1)
+                        Text("若锁屏/灵动岛歌词与人声略有快慢，可在此 -2.0 ~ +3.0 秒微调（+ 为提前显示）。")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
 
-            HStack {
-                Label("歌词卡片默认署名", systemImage: "signature")
-                Spacer()
-                TextField(AppAboutInfo.customAccountHandle, text: $settings.lyricShareCustomSignature)
-                    .multilineTextAlignment(.trailing)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(maxWidth: 160)
+            Toggle(isOn: $settings.lockScreenCoverLyricsEnabled) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("锁屏封面三行歌词（独立可选）")
+                    Text("默认关闭以保持灵动岛封面稳定不刷新且更省电；开启后会在锁屏封面底部实时绘制三行同步歌词")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+            .tint(Theme.accent)
         }
+        #endif
     }
 
     private var sleepTimerSummary: String {

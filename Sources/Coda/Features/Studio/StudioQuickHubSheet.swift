@@ -89,6 +89,7 @@ struct TwoFingerLongPressHost: UIViewRepresentable {
 
         @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
             guard gesture.state == .began else { return }
+            guard SettingsManager.shared.enhancedFeaturesEnabled else { return }
             let feedback = UIImpactFeedbackGenerator(style: .medium)
             feedback.impactOccurred()
             onTrigger()
@@ -127,6 +128,9 @@ struct StudioQuickHubSheet: View {
         case runLog
         case cast
         case actionBar
+        case localAudio
+        case localPlaylists
+        case aggregateRoaming
 
         var id: String { rawValue }
     }
@@ -135,42 +139,10 @@ struct StudioQuickHubSheet: View {
         NavigationStack {
             List {
                 Section {
-                    #if os(iOS)
-                    Toggle(isOn: $settings.safariCompactBottomBar) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("Safari 风格极简胶囊底栏", systemImage: "capsule.portrait.bottomhalf.filled")
-                            Text("竖屏底栏收成小胶囊：左推荐、右音乐库，中间上划进探索，左右滑切歌")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
-
-                    Toggle(isOn: $settings.dynamicIslandPullDownEnabled) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("灵动岛长按悬浮播控与歌词", systemImage: "rectangle.topthird.inset.filled")
-                            Text("长按顶部中间灵动岛区域，弹出悬浮窗切歌、拖动进度条并显示实时歌词")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
-
-                    Button {
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            DynamicIslandHUDController.shared.open()
-                        }
-                    } label: {
-                        Label("立即展开灵动岛悬浮播控", systemImage: "rectangle.expand.vertical")
-                            .foregroundStyle(Theme.accent)
-                    }
-                    #endif
-
                     Toggle(isOn: $settings.foliaKineticLyricsEnabled) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Label("Folia 动态歌词舞台（原版 19 套 + 6 套背景）", systemImage: "sparkles.tv")
-                            Text("全屏无黑框无缝融合，支持常规极简底栏与全屏沉浸自动淡隐")
+                            Label("Folia 动态歌词舞台（19 套 + 6 背景）", systemImage: "sparkles.tv")
+                            Text("全屏无黑框融合，可在播放页顶部随时切换模式与全屏沉浸")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -188,11 +160,6 @@ struct StudioQuickHubSheet: View {
                                 Text(bg.displayName).tag(bg.rawValue)
                             }
                         }
-                        Picker("全屏沉浸自动隐藏", selection: $settings.foliaImmersiveAutoHideSeconds) {
-                            ForEach(SettingsManager.foliaImmersiveAutoHideOptions, id: \.self) { sec in
-                                Text(sec == 15 ? "\(sec) 秒（默认）" : "\(sec) 秒").tag(sec)
-                            }
-                        }
                     }
 
                     Button {
@@ -200,18 +167,25 @@ struct StudioQuickHubSheet: View {
                     } label: {
                         HStack {
                             Label("播放页功能栏自定义", systemImage: "square.grid.2x2")
+                                .foregroundStyle(.primary)
                             Spacer()
                             Text("已选 \(settings.playerActionBarItems.count) 项")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
 
                     Button {
                         activeModal = .cast
                     } label: {
                         HStack {
                             Label("Folia 动态歌词大屏投屏", systemImage: "tv.and.mediabox")
+                                .foregroundStyle(.primary)
                             Spacer()
                             if castServer.hasActiveProjection {
                                 Text(castServer.connectedClientsCount > 0 ? "已投屏 \(castServer.connectedClientsCount) 台" : "屏幕镜像中")
@@ -222,49 +196,55 @@ struct StudioQuickHubSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
 
-                    Toggle(isOn: $settings.directLikeToTrackPlatform) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("点喜欢默认收藏到歌曲所属平台歌单", systemImage: "heart.circle")
-                            Text("开启后点红心直接收藏到当前歌曲所属平台的「我喜欢的音乐」")
+                    Button {
+                        activeModal = .aggregateRoaming
+                    } label: {
+                        HStack {
+                            Label("跨平台聚合漫游", systemImage: "dot.radiowaves.left.and.right")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(AggregateRoamingService.shared.isActiveSession ? "漫游中" : "一键混播")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(AggregateRoamingService.shared.isActiveSession ? Theme.accent : .secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
                         }
+                        .contentShape(Rectangle())
                     }
-                    .tint(Theme.accent)
+                    .buttonStyle(.plain)
 
-                    Toggle(isOn: $settings.listeningStatsEnabled) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("听歌时长统计", systemImage: "chart.bar.xaxis")
-                            Text("关闭后停止后台统计计时与写入，更省电")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
-
-                    Toggle(isOn: $settings.compactFeaturedCards) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Label("专属精选推荐小方块模式", systemImage: "square.grid.2x2")
-                            Text("将大卡片收成紧凑小方块一目了然，长按卡片可拖动排序")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
-
-                    if !settings.featuredCardOrder.isEmpty {
+                    if settings.localAudioLibraryEnabled {
                         Button {
-                            settings.resetFeaturedCardOrder()
-                            ToastCenter.shared.show("已恢复专属精选推荐默认排序")
+                            activeModal = .localAudio
                         } label: {
-                            Label("恢复专属精选推荐默认排序", systemImage: "arrow.uturn.backward")
+                            HStack {
+                                Label("本地音乐文件扫描", systemImage: "music.note.house")
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(LocalAudioLibraryStore.shared.tracks.count) 首")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                 } header: {
-                    Text("极简交互与界面插件")
+                    Text("常用快捷入口")
+                } footer: {
+                    Text("完整外观、底栏样式、蓝牙车机与锁屏设置均已统一归口至「设置」，这里仅保留高频随手开关与工具。")
                 }
 
                 #if os(iOS)
@@ -272,17 +252,7 @@ struct StudioQuickHubSheet: View {
                     Toggle(isOn: $settings.lockScreenLyricsEnabled) {
                         VStack(alignment: .leading, spacing: 2) {
                             Label("锁屏与灵动岛文字歌词", systemImage: "quote.bubble")
-                            Text("仅文字栏滚动歌词，不刷新封面；关闭则仅留原歌名与封面")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
-
-                    Toggle(isOn: $settings.lockScreenCoverLyricsEnabled) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("锁屏封面三行歌词（独立开关）", systemImage: "photo.on.rectangle.angled")
-                            Text("默认关闭防灵动岛封面频繁刷新；需要时可单独开启")
+                            Text("仅文字栏滚动歌词，不刷新封面；关闭则仅留原歌名与高清封面")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -373,8 +343,17 @@ struct StudioQuickHubSheet: View {
                     Button {
                         activeModal = .runLog
                     } label: {
-                        Label("运行日志与性能诊断", systemImage: "doc.text.magnifyingglass")
+                        HStack {
+                            Label("运行日志与性能诊断", systemImage: "doc.text.magnifyingglass")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 } header: {
                     Text("维护与诊断")
                 } footer: {
@@ -433,6 +412,15 @@ struct StudioQuickHubSheet: View {
                 #if os(macOS)
                 .frame(minWidth: 560, minHeight: 560)
                 #endif
+            case .localAudio:
+                LocalAudioLibraryManagerSheet()
+                    .environmentObject(player)
+            case .localPlaylists:
+                LocalPlaylistsManagerSheet()
+                    .environmentObject(player)
+            case .aggregateRoaming:
+                AggregateRoamingConfigSheet()
+                    .environmentObject(player)
             }
         }
     }

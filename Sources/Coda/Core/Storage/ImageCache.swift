@@ -44,13 +44,12 @@ actor ImageCache {
         self.maximumDiskBytes = max(0, maximumDiskBytes)
         self.now = now
         #if os(macOS)
-        // Keep covers across an aggregated multi-platform recommendation page
-        // and large playlists resident so scrolling back and forth never thrashes disk/decode.
-        memory.countLimit = 2_000
-        memory.totalCostLimit = 192 * 1024 * 1024
+        // Balanced macOS memory cap: fast playlist scrolling without multi-GB RAM spikes.
+        memory.countLimit = 800
+        memory.totalCostLimit = 112 * 1024 * 1024
         #else
-        memory.countLimit = 300
-        memory.totalCostLimit = 64 * 1024 * 1024
+        memory.countLimit = 260
+        memory.totalCostLimit = 56 * 1024 * 1024
         #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }

@@ -284,7 +284,11 @@ actor LocalStemSeparationEngine {
         case .float32:
             return array.dataPointer.assumingMemoryBound(to: Float.self)[flatIndex]
         case .float16:
+            #if arch(arm64)
             return Float(array.dataPointer.assumingMemoryBound(to: Float16.self)[flatIndex])
+            #else
+            return array[flatIndex].floatValue
+            #endif
         default:
             return array[flatIndex].floatValue
         }

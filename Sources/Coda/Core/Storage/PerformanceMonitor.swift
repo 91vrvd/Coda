@@ -598,9 +598,11 @@ private final class ScrollFrameMeter: NSObject {
                 if activity == .entry { ScrollFrameMeter.shared.begin() } else { ScrollFrameMeter.shared.end() }
             }
         }
-        CFRunLoopAddObserver(CFRunLoopGetMain(), observer,
-                             CFRunLoopMode(RunLoop.Mode.tracking.rawValue as CFString))
-        self.observer = observer
+        if let observer {
+            CFRunLoopAddObserver(CFRunLoopGetMain(), observer,
+                                 CFRunLoopMode(RunLoop.Mode.tracking.rawValue as CFString))
+            self.observer = observer
+        }
         #else
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(liveScrollStarted),
@@ -674,8 +676,10 @@ private final class MainRunLoopWatch: @unchecked Sendable {
                                                               order) { [unowned self] _, activity in
                 self.handle(activity)
             }
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
-            observers.append(observer!)
+            if let observer {
+                CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+                observers.append(observer)
+            }
         }
         awoke = CACurrentMediaTime()
     }

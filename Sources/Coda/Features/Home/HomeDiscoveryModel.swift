@@ -36,6 +36,38 @@ final class HomeDiscoveryModel: ObservableObject {
         self.availableSlots = availableSlots
     }
 
+    func hydrateSnapshot(playlists: [String: [PlaylistSummary]], songs: [String: [Track]]) {
+        guard contents.isEmpty else { return }
+        var restored: [Slot: Content] = [:]
+        for (raw, items) in playlists where !items.isEmpty {
+            restored[Slot(rawValue: raw)] = .playlists(items)
+        }
+        for (raw, items) in songs where !items.isEmpty {
+            restored[Slot(rawValue: raw)] = .songs(items)
+        }
+        guard !restored.isEmpty else { return }
+        contents = restored
+        for slot in restored.keys {
+            loadingSlots.remove(slot)
+        }
+    }
+
+    func exportSnapshot() -> (playlists: [String: [PlaylistSummary]], songs: [String: [Track]]) {
+        var playlists: [String: [PlaylistSummary]] = [:]
+        var songs: [String: [Track]] = [:]
+        for (slot, value) in contents {
+            switch value {
+            case .playlists(let items) where !items.isEmpty:
+                playlists[slot.rawValue] = Array(items.prefix(24))
+            case .songs(let items) where !items.isEmpty:
+                songs[slot.rawValue] = Array(items.prefix(40))
+            default:
+                break
+            }
+        }
+        return (playlists, songs)
+    }
+
     func load(loggedIn: Bool, force: Bool = false, now: Date = Date()) async {
         let binding = MusicProviderContext.shared.authenticationKey
         if binding != authentication {

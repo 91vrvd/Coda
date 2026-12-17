@@ -12,6 +12,8 @@ final class CustomSourcesPresentation: ObservableObject {
         didSet { if let importError { RunLog.error(.source, "音源导入失败：\(importError)") } }
     }
     @Published var pendingDeletion: CustomSource?
+    @Published var pendingRename: CustomSource?
+    @Published var renameText = ""
 
     /// Every file stays pickable (`.item`): scripts arrive with any extension
     /// or type the providing app gave them, and the store checks the content.
@@ -110,6 +112,11 @@ struct CustomSourcesSection: View {
     @ObservedObject var presentation: CustomSourcesPresentation
     @EnvironmentObject private var fileImporter: FilePicker
     @Environment(\.openURL) private var openURL
+    #if os(macOS)
+    @State private var dragging: String?
+    @State private var dragStart: (index: Int, height: CGFloat)?
+    @State private var rowFrames: [String: CGRect] = [:]
+    #endif
 
     var body: some View {
         Section {
@@ -121,11 +128,25 @@ struct CustomSourcesSection: View {
             }
 
             if store.hasEnabledSources {
-                Button { store.measureLatencies() } label: {
-                    actionLabel(store.isMeasuringLatency ? "正在检测延迟…" : "检测延迟", systemImage: "speedometer")
+                Button { store.measureLatenciesAndSort() } label: {
+                    actionLabel(
+                        store.isMeasuringLatency ? "正在测速并按延迟排序…" : "检测延迟并按速度优先排序",
+                        systemImage: "speedometer"
+                    )
                 }
                 .modifier(AccountActionStyle())
                 .disabled(store.isMeasuringLatency)
+
+                if store.hasSortableLatencies && !store.isMeasuringLatency {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            _ = store.sortByLatency(notify: true)
+                        }
+                    } label: {
+                        actionLabel("按延迟重新排序（最快置顶）", systemImage: "arrow.up.arrow.down")
+                    }
+                    .modifier(AccountActionStyle())
+                }
             }
             Button {
                 fileImporter.present(CustomSourcesPresentation.scriptContentTypes, asCopy: true,
@@ -195,6 +216,12 @@ struct CustomSourcesSection: View {
         }
         .contextMenu {
             Button {
+                presentation.renameText = source.name
+                presentation.pendingRename = source
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            Button {
                 Task { await store.reload(source.id) }
             } label: {
                 Label("重新加载", systemImage: "arrow.clockwise")
@@ -220,7 +247,65 @@ struct CustomSourcesSection: View {
                 Label("删除", systemImage: "trash")
             }
         }
+        #if os(iOS)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) {
+                presentation.pendingDeletion = source
+            } label: {
+                Label("删除", systemImage: "trash")
+            }
+            Button {
+                presentation.renameText = source.name
+                presentation.pendingRename = source
+            } label: {
+                Label("重命名", systemImage: "pencil")
+            }
+            .tint(.blue)
+        }
+        #endif
     }
+
+    #if os(macOS)
+    /// The ≡ grip, like the play queue's: drag it up or down and the row
+    /// trades places with each row the pointer passes.
+    private func dragHandle(_ source: CustomSource) -> some View {
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: 15, weight: .medium))
+            .foregroundStyle(dragging == source.id ? AnyShapeStyle(Theme.accent) : AnyShapeStyle(.tertiary))
+            .frame(width: 28, height: 36)
+            .contentShape(Rectangle())
+            #if os(macOS)
+            .onHover { inside in
+                if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+            }
+            #endif
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { value in reorder(source.id, by: value.translation.height) }
+                    .onEnded { _ in
+                        dragging = nil
+                        dragStart = nil
+                    }
+            )
+            .accessibilityLabel("拖动以调整「\(source.name)」的顺序")
+    }
+
+    /// Moves the row one place per row height dragged, counted from where
+    /// the drag began, so it does not depend on other rows' frames updating.
+    private func reorder(_ id: String, by translation: CGFloat) {
+        guard let current = store.sources.firstIndex(where: { $0.id == id }) else { return }
+        if dragging != id || dragStart == nil {
+            dragging = id
+            dragStart = (current, max(rowFrames[id]?.height ?? 60, 30))
+        }
+        guard let start = dragStart else { return }
+        let target = min(max(start.index + Int((translation / start.height).rounded()), 0), store.sources.count - 1)
+        guard target != current else { return }
+        withAnimation(.easeInOut(duration: 0.15)) {
+            store.move(fromOffsets: [current], toOffset: target > current ? target + 1 : target)
+        }
+    }
+    #endif
 
     /// Green when the script loaded and declared platforms, red when it failed,
     /// gray (breathing while loading) when it is off or not loaded yet.
@@ -242,32 +327,60 @@ struct CustomSourcesSection: View {
     /// "320 ms" beside the name, colored by how long a song would take to start.
     @ViewBuilder
     private func latency(_ source: CustomSource) -> some View {
+        let isFastest = source.isEnabled && store.fastestEnabledSourceID == source.id
         switch store.latencies[source.id] {
         case .measuring:
             ProgressView()
                 .controlSize(.mini)
                 .accessibilityLabel("正在检测延迟…")
         case .measured(let milliseconds):
-            Text(verbatim: "\(milliseconds) ms")
-                .font(Theme.Typography.caption.monospacedDigit())
-                .foregroundStyle(Self.latencyColor(milliseconds))
-                .fixedSize()
-                .help("从请求播放地址到收到音频数据的时间")
-                .accessibilityLabel("延迟 \(milliseconds) 毫秒")
+            HStack(spacing: 4) {
+                Text(verbatim: "\(milliseconds) ms")
+                    .font(Theme.Typography.caption.monospacedDigit())
+                    .foregroundStyle(Self.latencyColor(milliseconds))
+                    .fixedSize()
+                if isFastest {
+                    Text("最快")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.15), in: Capsule())
+                }
+            }
+            .help("从请求播放地址到收到音频数据的时间")
+            .accessibilityLabel("延迟 \(milliseconds) 毫秒")
         case .failed:
             Text("检测失败")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.red)
                 .fixedSize()
         case nil:
-            EmptyView()
+            if source.isEnabled, let savedMs = source.lastLatencyMs {
+                HStack(spacing: 4) {
+                    Text(verbatim: "\(savedMs) ms")
+                        .font(Theme.Typography.caption.monospacedDigit())
+                        .foregroundStyle(Self.latencyColor(savedMs).opacity(0.85))
+                        .fixedSize()
+                    if isFastest {
+                        Text("最快")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.green.opacity(0.15), in: Capsule())
+                    }
+                }
+                .help("上次检测的延迟时间")
+                .accessibilityLabel("上次延迟 \(savedMs) 毫秒")
+            }
         }
     }
 
     static func latencyColor(_ milliseconds: Int) -> Color {
         switch milliseconds {
-        case ..<1000: return .green
-        case ..<3000: return .orange
+        case ..<500: return .green
+        case ..<1500: return .orange
         default: return .red
         }
     }
@@ -354,6 +467,23 @@ struct CustomSourcesPresenter: ViewModifier {
                 Button("取消", role: .cancel) {}
             } message: { source in
                 Text("将删除「\(source.name)」，之后需要重新导入才能使用。")
+            }
+            .alert("重命名音源", isPresented: Binding(get: { presentation.pendingRename != nil },
+                                                  set: { if !$0 { presentation.pendingRename = nil } }),
+                   presenting: presentation.pendingRename) { source in
+                TextField("音源名称", text: $presentation.renameText)
+                Button("保存") {
+                    let trimmed = presentation.renameText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        CustomSourceStore.shared.rename(source.id, to: trimmed)
+                        ToastCenter.shared.show(String(localized: "已重命名为「\(String(trimmed.prefix(48)))」"))
+                    }
+                    presentation.pendingRename = nil
+                }
+                .disabled(presentation.renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("取消", role: .cancel) { presentation.pendingRename = nil }
+            } message: { source in
+                Text("为「\(source.name)」输入新的显示名称")
             }
     }
 }

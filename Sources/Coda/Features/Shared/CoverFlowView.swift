@@ -95,12 +95,17 @@ struct CoverFlowView: View {
     let items: [CoverFlowItem]
     /// The cover to start from.
     let initial: String?
+    /// External playback-driven focus ID (e.g. Next/Prev tapped on the bottom landscape bar).
+    /// When this changes, the 3D card carousel glides smoothly to match the active track.
+    var syncedFocusID: String? = nil
     /// Kept free below the row for floating controls.
     var bottomInset: CGFloat = 0
     /// The caption and the play control; hidden while one row turns into another.
     var showsControls = true
     /// The centered cover. Told rather than bound, so passing covers redraws only this view.
     let onFocus: (String) -> Void
+    /// Fired when the user explicitly settles onto a different card by dragging, scrolling, or arrow keys.
+    var onUserSettle: ((CoverFlowItem) -> Void)? = nil
     let onPlay: (CoverFlowItem) -> Void
     let onOpen: (CoverFlowItem) -> Void
 
@@ -157,17 +162,22 @@ struct CoverFlowView: View {
             }
         }
         .onChange(of: items) { _ in place() }
+        .onChange(of: syncedFocusID) { nextID in
+            guard let nextID, dragOrigin == nil, nextID != selection,
+                  let idx = items.firstIndex(where: { $0.id == nextID }) else { return }
+            move(to: CGFloat(idx), userInitiated: false)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
-            move(to: motion.target.rounded() + (direction == .increment ? 1 : -1))
+            move(to: motion.target.rounded() + (direction == .increment ? 1 : -1), userInitiated: true)
         }
         #if os(macOS)
         .focusable()
         .focusEffectDisabled()
         .onMoveCommand { direction in
             switch direction {
-            case .left: move(to: motion.target.rounded() - 1)
-            case .right: move(to: motion.target.rounded() + 1)
+            case .left: move(to: motion.target.rounded() - 1, userInitiated: true)
+            case .right: move(to: motion.target.rounded() + 1, userInitiated: true)
             default: break
             }
         }
@@ -214,7 +224,7 @@ struct CoverFlowView: View {
 
     private func tap(_ index: Int) {
         guard items.indices.contains(index) else { return }
-        if abs(motion.presented - CGFloat(index)) < 0.5 { onOpen(items[index]) } else { move(to: CGFloat(index)) }
+        if abs(motion.presented - CGFloat(index)) < 0.5 { onOpen(items[index]) } else { move(to: CGFloat(index), userInitiated: true) }
     }
 
     private func drag(_ geometry: CoverFlowGeometry) -> some Gesture {
@@ -250,14 +260,18 @@ struct CoverFlowView: View {
     /// Coasts to the cover the release speed reaches.
     private func settle(velocity: CGFloat) {
         let from = motion.presented
-        move(to: (from + velocity * 0.22).rounded(), velocity: velocity)
+        move(to: (from + velocity * 0.22).rounded(), velocity: velocity, userInitiated: true)
     }
 
-    private func move(to target: CGFloat, velocity: CGFloat = 0) {
+    private func move(to target: CGFloat, velocity: CGFloat = 0, userInitiated: Bool = false) {
         let target = min(lastIndex, max(0, target))
         let from = motion.presented
         motion.target = target
         publish(target)
+        let targetIdx = Int(target.rounded())
+        if userInitiated, items.indices.contains(targetIdx) {
+            onUserSettle?(items[targetIdx])
+        }
         if reduceMotion {
             follow(target)
             return

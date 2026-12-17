@@ -37,6 +37,14 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
         let saved = provider.homeModules.contains(.scenes) ? QishuiSceneCache.load(userID: userID) : []
         scenes = saved
         isLoadingScenes = saved.isEmpty
+        if SettingsManager.shared.homeSnapshotCacheEnabled,
+           let snapshot = HomeSnapshotCache.load(key: id) {
+            daily = snapshot.daily
+            radars = snapshot.radars
+            albums = snapshot.albums.map(\.model)
+            artists = snapshot.artists.map(\.model)
+            discovery.hydrateSnapshot(playlists: snapshot.discoveryPlaylists, songs: snapshot.discoverySongs)
+        }
     }
 
     var dailyTitle: String { Self.dailyTitle(of: provider) }
@@ -76,6 +84,24 @@ final class AggregateProviderHome: ObservableObject, Identifiable {
                 _ = await (songs, shelves, similar, radar, catalog, modes)
             }.value
         }
+        persistHomeSnapshotIfNeeded()
+    }
+
+    private func persistHomeSnapshotIfNeeded() {
+        guard SettingsManager.shared.homeSnapshotCacheEnabled else { return }
+        let disc = discovery.exportSnapshot()
+        guard !daily.isEmpty || !radars.isEmpty || !albums.isEmpty || !artists.isEmpty
+                || !disc.playlists.isEmpty || !disc.songs.isEmpty else { return }
+        let snapshot = HomeSnapshotCache.Snapshot(
+            daily: Array(daily.prefix(40)),
+            radars: Array(radars.prefix(12)),
+            albums: albums.prefix(24).map(HomeSnapshotCache.CachedAlbum.init),
+            artists: artists.prefix(30).map(HomeSnapshotCache.CachedArtist.init),
+            discoveryPlaylists: disc.playlists,
+            discoverySongs: disc.songs,
+            savedAt: Date()
+        )
+        HomeSnapshotCache.save(snapshot, key: id)
     }
 
     var awaitsDaily: Bool {

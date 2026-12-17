@@ -73,12 +73,10 @@ struct AudioStudioSignalTests {
         #expect(!stats.shouldDefer(scriptID, platform: platform))
     }
 
-    @Test func publicComplianceHasNoBundledThirdPartySourcesOrPlugins() async throws {
+    @Test func publicEditionShipsZeroBundledPluginsAndSources() async throws {
         let (urls, studioURL, freeURL, catalogURL, defaultRepos) = await MainActor.run {
-            let suiteName = "coda.public.compliance.\(UUID().uuidString)"
-            let defaults = UserDefaults(suiteName: suiteName)!
-            defer { defaults.removePersistentDomain(forName: suiteName) }
-            let subs = SourceRepositorySubscriptions(defaults: defaults)
+            let suite = UserDefaults(suiteName: "coda.public.compliance.\(UUID().uuidString)")!
+            let subs = SourceRepositorySubscriptions(defaults: suite)
             return (
                 PluginManager.bundledPluginURLs,
                 CustomSourceStore.bundledStudioSourcesURL,
@@ -93,7 +91,7 @@ struct AudioStudioSignalTests {
         #expect(catalogURL == nil)
         #expect(defaultRepos.isEmpty)
         #expect(AppAboutInfo.fixedGitHubWatermark == "GitHub:91vrvd")
-        #expect(AppAboutInfo.forkRepository == "91vrvd/Coda")
+        #expect(AppAboutInfo.customRepositorySlug == "91vrvd/Coda")
     }
 
     @Test func qualityProbeRejectsInvalidAndHonorsTimeout() async {
@@ -1022,5 +1020,400 @@ struct AudioStudioSignalTests {
 
         spectrum.setThermalBypass(false)
         #expect(AudioSpectrum.isSamplingEnabled)
+    }
+
+    @Test("BluetoothDeviceClassifier distinguishes headphones vs car, honors overrides and dismissal session lock")
+    func bluetoothDeviceClassifierAndDismissalSessionLock() {
+        #expect(BluetoothDeviceClassifier.inferKind(name: "AirPods Pro 2", isCarAudioPort: false) == .headphones)
+        #expect(BluetoothDeviceClassifier.inferKind(name: "Sony WH-1000XM5", isCarAudioPort: false) == .headphones)
+        #expect(BluetoothDeviceClassifier.inferKind(name: "BYD DiLink", isCarAudioPort: false) == .car)
+        #expect(BluetoothDeviceClassifier.inferKind(name: "Tesla Model Y", isCarAudioPort: false) == .car)
+        #expect(BluetoothDeviceClassifier.inferKind(name: "BMW 325i", isCarAudioPort: false) == .car)
+        #expect(BluetoothDeviceClassifier.inferKind(name: "Custom BT Receiver", isCarAudioPort: true) == .car)
+
+        // User override beats heuristic inference.
+        let overrides: [String: BluetoothDeviceKind] = ["AirPods Pro 2": .car, "BYD DiLink": .headphones]
+        #expect(BluetoothDeviceClassifier.effectiveKind(deviceName: "AirPods Pro 2", isCarAudioPort: false, overrides: overrides) == .car)
+        #expect(BluetoothDeviceClassifier.effectiveKind(deviceName: "BYD DiLink", isCarAudioPort: false, overrides: overrides) == .headphones)
+
+        // carDevicesOnly triggers for cars, never for headphones.
+        #expect(BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .carDevicesOnly,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .car,
+            dismissedSessionKey: nil,
+            currentSessionKey: "session-1"
+        ))
+        #expect(!BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .carDevicesOnly,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .headphones,
+            dismissedSessionKey: nil,
+            currentSessionKey: "session-1"
+        ))
+
+        // allBluetooth triggers for headphones too, unless user dismissed this session or manualOnly / vanilla mode.
+        #expect(BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .allBluetooth,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .headphones,
+            dismissedSessionKey: nil,
+            currentSessionKey: "session-1"
+        ))
+        #expect(!BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .allBluetooth,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .car,
+            dismissedSessionKey: "session-1",
+            currentSessionKey: "session-1"
+        ))
+        // New Bluetooth session after reconnect re-enables auto-entry.
+        #expect(BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .carDevicesOnly,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .car,
+            dismissedSessionKey: "session-1",
+            currentSessionKey: "session-2"
+        ))
+        #expect(!BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: true,
+            triggerMode: .manualOnly,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .car,
+            dismissedSessionKey: nil,
+            currentSessionKey: "session-2"
+        ))
+        #expect(!BluetoothDeviceClassifier.shouldAutoEnterDrivingMode(
+            enhancedFeaturesEnabled: false,
+            triggerMode: .allBluetooth,
+            isBluetoothOrCarConnected: true,
+            deviceKind: .car,
+            dismissedSessionKey: nil,
+            currentSessionKey: "session-2"
+        ))
+    }
+
+    @Test("VanillaModeEasterEggTracker fires only on 3 taps within 2.5s window")
+    func vanillaModeEasterEggRequiresThreeTapsWithinWindow() {
+        var tracker = VanillaModeEasterEggTracker()
+        let base = Date(timeIntervalSince1970: 1_000)
+
+        let t1 = tracker.registerTap(at: base)
+        let t2 = tracker.registerTap(at: base.addingTimeInterval(0.6))
+        let t3 = tracker.registerTap(at: base.addingTimeInterval(1.2))
+        #expect(!t1)
+        #expect(!t2)
+        #expect(t3)
+
+        // Resets after triggering; slow taps (> 2.5s apart) must not fire.
+        let s1 = tracker.registerTap(at: base.addingTimeInterval(2.0))
+        let s2 = tracker.registerTap(at: base.addingTimeInterval(3.0))
+        let s3 = tracker.registerTap(at: base.addingTimeInterval(5.0)) // first tap expired
+        let s4 = tracker.registerTap(at: base.addingTimeInterval(5.2)) // 3.0, 5.0, 5.2 all within 2.5s
+        #expect(!s1)
+        #expect(!s2)
+        #expect(!s3)
+        #expect(s4)
+    }
+
+    @Test("SafariBarScrollCollapsePolicy collapses on sustained downward drag and expands on upward drag or near top")
+    func safariBarScrollCollapsePolicyHysteresis() {
+        var policy = SafariBarScrollCollapsePolicy()
+        #expect(!policy.isCollapsed)
+
+        // Near top always stays expanded.
+        let r1 = policy.update(relativeOffsetY: 10, isUserInteracting: true)
+        #expect(!r1)
+        // Non-interactive programmatic jump does not collapse.
+        let r2 = policy.update(relativeOffsetY: 120, isUserInteracting: false)
+        #expect(!r2)
+        // Small downward jitter (< 28pt) does not collapse.
+        let r3 = policy.update(relativeOffsetY: 135, isUserInteracting: true)
+        #expect(!r3)
+        // Sustained downward scroll >= 28pt collapses.
+        let r4 = policy.update(relativeOffsetY: 160, isUserInteracting: true)
+        #expect(r4)
+        // Small upward jitter (< 16pt) stays collapsed.
+        let r5 = policy.update(relativeOffsetY: 150, isUserInteracting: true)
+        #expect(r5)
+        // Sustained upward scroll >= 16pt expands.
+        let r6 = policy.update(relativeOffsetY: 130, isUserInteracting: true)
+        #expect(!r6)
+        // Collapse again, then reaching top <= 14pt forces expand even non-interactively.
+        let r7 = policy.update(relativeOffsetY: 180, isUserInteracting: true)
+        let r8 = policy.update(relativeOffsetY: 8, isUserInteracting: false)
+        #expect(r7)
+        #expect(!r8)
+    }
+
+    @Test("LocalPlaylistStore supports CRUD, deduplication, reorder, and disk persistence")
+    @MainActor
+    func localPlaylistStoreCRUDDedupReorderAndPersistence() throws {
+        func makeTrack(id: Int, name: String, artist: String) throws -> Track {
+            let raw: [String: Any] = [
+                "id": id,
+                "name": name,
+                "ar": [["id": id * 10, "name": artist]],
+                "al": ["id": id * 100, "name": "LocalAlbum", "picUrl": "https://example.com/\(id).jpg"],
+                "dt": 200_000,
+            ]
+            return try JSONDecoder().decode(Track.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("coda-localpl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("local-playlists.json")
+
+        let t1 = try makeTrack(id: 5001, name: "夜曲", artist: "周杰伦")
+        let t2 = try makeTrack(id: 5002, name: "晴天", artist: "周杰伦")
+        let t3 = try makeTrack(id: 5003, name: "稻香", artist: "周杰伦")
+
+        let store = LocalPlaylistStore(fileURL: fileURL)
+        let created = store.createPlaylist(name: "通勤歌单", note: "离线自建", initialTracks: [t1, t1, t2])
+        #expect(created.tracks.map(\.id) == [5001, 5002])
+
+        let added = store.addTracks([t2, t3], to: created.id)
+        #expect(added == 1)
+        #expect(store.playlist(id: created.id)?.tracks.map(\.id) == [5001, 5002, 5003])
+
+        store.renamePlaylist(id: created.id, name: "夜跑歌单", note: "更新备注")
+        #expect(store.playlist(id: created.id)?.name == "夜跑歌单")
+
+        store.moveTracks(in: created.id, fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(store.playlist(id: created.id)?.tracks.map(\.id) == [5003, 5001, 5002])
+
+        store.removeTrack(trackID: 5001, from: created.id)
+        #expect(store.playlist(id: created.id)?.tracks.map(\.id) == [5003, 5002])
+
+        // Reload from disk verifies persistence.
+        let reloaded = LocalPlaylistStore(fileURL: fileURL)
+        #expect(reloaded.playlists.count == 1)
+        #expect(reloaded.playlists.first?.name == "夜跑歌单")
+        #expect(reloaded.playlists.first?.tracks.map(\.id) == [5003, 5002])
+        #expect(reloaded.playlists.first?.collageArtworkURLs.count == 2)
+
+        reloaded.deletePlaylist(id: created.id)
+        #expect(reloaded.playlists.isEmpty)
+    }
+
+    @Test("AggregateRoamingService interleaves across platforms and deduplicates identical songs")
+    func aggregateRoamingInterleaveAndDeduplicate() throws {
+        func makeTrack(id: Int, name: String, artist: String) throws -> Track {
+            let raw: [String: Any] = [
+                "id": id,
+                "name": name,
+                "ar": [["id": id * 10, "name": artist]],
+                "al": ["id": id * 100, "name": "Album"],
+                "dt": 210_000,
+            ]
+            return try JSONDecoder().decode(Track.self, from: JSONSerialization.data(withJSONObject: raw))
+        }
+
+        let a1 = try makeTrack(id: 6001, name: "七里香", artist: "周杰伦")
+        let a2 = try makeTrack(id: 6002, name: "搁浅", artist: "周杰伦")
+        let b1 = try makeTrack(id: 7001, name: "七里香", artist: "周杰伦") // duplicate signature across platforms
+        let b2 = try makeTrack(id: 7002, name: "富士山下", artist: "陈奕迅")
+        let c1 = try makeTrack(id: 8001, name: "红豆", artist: "王菲")
+        let c2 = try makeTrack(id: 8002, name: "排除曲", artist: "测试")
+
+        let merged = AggregateRoamingService.interleaveAndDeduplicate(
+            buckets: [[a1, a2], [b1, b2], [c1, c2]],
+            excludingIDs: [8002],
+            limit: 4
+        )
+        #expect(merged.map(\.id) == [6001, 8001, 6002, 7002])
+    }
+
+    @Test("Gapless/AutoMix mutual exclusion, Pure Vanilla dry DSP bypass, and ByteRangePlanner merging")
+    @MainActor
+    func gaplessAutoMixMutualExclusionAndByteRangePlanner() {
+        let settings = SettingsManager.shared
+        let prevGapless = settings.gaplessPlaybackEnabled
+        let prevAutomix = settings.automixEnabled
+        let prevEnhanced = settings.enhancedFeaturesEnabled
+        defer {
+            settings.gaplessPlaybackEnabled = prevGapless
+            settings.automixEnabled = prevAutomix
+            settings.enhancedFeaturesEnabled = prevEnhanced
+        }
+
+        settings.automixEnabled = true
+        settings.gaplessPlaybackEnabled = true
+        #expect(settings.gaplessPlaybackEnabled)
+        #expect(!settings.automixEnabled)
+
+        settings.automixEnabled = true
+        #expect(settings.automixEnabled)
+        #expect(!settings.gaplessPlaybackEnabled)
+
+        // Pure Vanilla Mode forces dry bypass in AudioStudioManager even if a preset is active.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("coda-vanilla-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let studio = AudioStudioManager(fileURL: dir.appendingPathComponent("studio.json"))
+        if let preset = AudioEffectPreset.builtInPresets.first(where: { $0.id != AudioEffectPreset.flat.id }) {
+            studio.selectPreset(preset)
+        }
+        settings.enhancedFeaturesEnabled = true
+        #expect(studio.currentRenderConfiguration.hasAnyActiveNode)
+        settings.enhancedFeaturesEnabled = false
+        #expect(!studio.currentRenderConfiguration.hasAnyActiveNode)
+
+        // ByteRangePlanner merges cached ranges and schedules only missing slices.
+        var planner = ByteRangePlanner()
+        planner.recordCached(0..<100)
+        planner.recordCached(100..<200)
+        #expect(planner.cachedByteCount == 200)
+        #expect(planner.cachedRange(containing: 150) == 0..<200)
+        let missing = planner.scheduleMissingRanges(in: 0..<500)
+        #expect(missing.map(\.range) == [200..<500])
+        planner.recordCached(200..<500)
+        #expect(planner.isComplete(contentLength: 500))
+    }
+
+    @Test("RemoteAnnouncementPolicy filters disabled, dismissed, expired, and version-bounded announcements")
+    func remoteAnnouncementPolicyEligibility() {
+        let now = RemoteAnnouncementPolicy.parseISO8601("2026-12-25T12:00:00Z")!
+
+        let active = RemoteAnnouncement(
+            id: "2026-xmas",
+            enabled: true,
+            title: "圣诞节快乐",
+            message: "感谢支持！",
+            badge: "节日",
+            ctaTitle: "主页",
+            ctaURL: "https://github.com/91vrvd",
+            imageURL: nil,
+            minVersion: "0.1.7",
+            maxVersion: "2.0.0",
+            expiresAt: "2026-12-27T00:00:00Z",
+            showOnce: true
+        )
+        #expect(RemoteAnnouncementPolicy.shouldPresent(announcement: active, currentVersion: "0.1.7", dismissedIDs: [], now: now))
+        #expect(!RemoteAnnouncementPolicy.shouldPresent(announcement: active, currentVersion: "0.1.7", dismissedIDs: ["2026-xmas"], now: now))
+        #expect(!RemoteAnnouncementPolicy.shouldPresent(announcement: active, currentVersion: "0.1.6", dismissedIDs: [], now: now))
+        #expect(!RemoteAnnouncementPolicy.shouldPresent(announcement: active, currentVersion: "3.0.0", dismissedIDs: [], now: now))
+
+        let expiredNow = RemoteAnnouncementPolicy.parseISO8601("2026-12-28T00:00:00Z")!
+        #expect(!RemoteAnnouncementPolicy.shouldPresent(announcement: active, currentVersion: "0.1.7", dismissedIDs: [], now: expiredNow))
+
+        let disabled = RemoteAnnouncement(id: "x", enabled: false, title: "Hi", message: "Body")
+        #expect(!RemoteAnnouncementPolicy.shouldPresent(announcement: disabled, currentVersion: "0.1.7", dismissedIDs: [], now: now))
+    }
+
+    @Test("LocalAudioFileMatcher & LocalAudioLibraryStore scan local audio files and sidecar .lrc lyrics")
+    @MainActor
+    func localAudioFileMatcherAndStoreScanning() async throws {
+        #expect(LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/song.mp3")))
+        #expect(LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/lossless.FLAC")))
+        #expect(LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/voice.m4a")))
+        #expect(LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/master.wav")))
+        #expect(!LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/.hidden.mp3")))
+        #expect(!LocalAudioFileMatcher.isSupportedAudioFile(URL(fileURLWithPath: "/tmp/notes.txt")))
+
+        let parsed1 = LocalAudioFileMatcher.parseFilenameFallback("周杰伦 - 晴天.flac")
+        #expect(parsed1.artist == "周杰伦")
+        #expect(parsed1.title == "晴天")
+        let parsed2 = LocalAudioFileMatcher.parseFilenameFallback("01 - 林俊杰 - 江南.mp3")
+        #expect(parsed2.artist == "林俊杰")
+        #expect(parsed2.title == "江南")
+
+        let idA = LocalAudioFileMatcher.deterministicTrackID(for: "/music/a.mp3")
+        let idB = LocalAudioFileMatcher.deterministicTrackID(for: "/music/b.mp3")
+        #expect(idA < 0 && idB < 0 && idA != idB)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-local-audio-\(UUID().uuidString)")
+        let musicDir = root.appendingPathComponent("Music", isDirectory: true)
+        let supportDir = root.appendingPathComponent("Support", isDirectory: true)
+        try FileManager.default.createDirectory(at: musicDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let mp3URL = musicDir.appendingPathComponent("测试歌手 - 本地曲目.mp3")
+        let lrcURL = musicDir.appendingPathComponent("测试歌手 - 本地曲目.lrc")
+        try Data([0x49, 0x44, 0x33, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]).write(to: mp3URL)
+        try Data("[00:01.00]本地歌词第一句\n[00:05.00]本地歌词第二句".utf8).write(to: lrcURL)
+
+        let store = LocalAudioLibraryStore(managedMusicDirectory: musicDir, supportDirectory: supportDir)
+        await store.rescan()
+        #expect(store.items.count == 1)
+        let item = try #require(store.items.first)
+        #expect(item.title == "本地曲目")
+        #expect(item.artist == "测试歌手")
+        #expect(item.formatBadge == "MP3")
+        #expect(store.playableFileURL(for: item.id)?.standardizedFileURL == mp3URL.standardizedFileURL)
+        let sidecar = store.sidecarLyrics(for: item.id)
+        #expect(sidecar?.contains("本地歌词第一句") == true)
+    }
+
+    @Test("About page custom links point to 91vrvd/Coda and all 3 iPhone bottom bar styles exist")
+    func aboutInfoCustomLinksAndBottomBarStyles() {
+        let info = AppAboutInfo()
+        #expect(info.customWebsiteURL?.absoluteString == "https://github.com/91vrvd")
+        #expect(info.customRepositoryURL?.absoluteString == "https://github.com/91vrvd/Coda")
+        #expect(info.customIssuesURL?.absoluteString == "https://github.com/91vrvd/Coda/issues")
+        #expect(info.customReleasesURL?.absoluteString == "https://github.com/91vrvd/Coda/releases")
+        #expect(info.customSponsorURL?.absoluteString == "https://ifdian.net/a/91vrvd")
+        #expect(AppAboutInfo.SponsorTier.all.count == 4)
+        #expect(IOSBottomBarStyle.allCases == [.native, .appleMusicCollapsible, .safariCompact])
+    }
+
+    @Test("CustomSourceStore sorts enabled sources fastest-first by latency and protects Safari bar against bottom bounce")
+    func customSourceLatencySortingAndBottomBounceProtection() {
+        func makeSource(_ id: String, enabled: Bool = true, savedMs: Int? = nil) -> CustomSource {
+            CustomSource(
+                id: id,
+                name: id,
+                summary: "",
+                version: "1.0",
+                author: "",
+                homepage: "",
+                script: "// lx",
+                sourceURL: nil,
+                isEnabled: enabled,
+                importedAt: Date(),
+                capabilities: nil,
+                lastLatencyMs: savedMs
+            )
+        }
+
+        let input = [
+            makeSource("disabled_fast", enabled: false, savedMs: 50),
+            makeSource("failed_live", enabled: true),
+            makeSource("slow_live", enabled: true),
+            makeSource("unmeasured", enabled: true),
+            makeSource("saved_only", enabled: true, savedMs: 320),
+            makeSource("fast_live", enabled: true),
+        ]
+        let latencies: [String: CustomSourceStore.Latency] = [
+            "failed_live": .failed("timeout"),
+            "slow_live": .measured(milliseconds: 980),
+            "fast_live": .measured(milliseconds: 185),
+        ]
+
+        let sorted = CustomSourceStore.sortedByLatency(input, latencies: latencies)
+        #expect(sorted.map(\.id) == [
+            "fast_live",
+            "slow_live",
+            "saved_only",
+            "unmeasured",
+            "failed_live",
+            "disabled_fast",
+        ])
+        #expect(CustomSourceStore.latencyScoreBonus(milliseconds: 185) > CustomSourceStore.latencyScoreBonus(milliseconds: 980))
+
+        // Bottom bounce near maxScrollableOffset must not falsely expand a collapsed bar.
+        var policy = SafariBarScrollCollapsePolicy()
+        _ = policy.update(relativeOffsetY: 100, isUserInteracting: true, maxScrollableOffset: 600)
+        _ = policy.update(relativeOffsetY: 590, isUserInteracting: true, maxScrollableOffset: 600)
+        #expect(policy.isCollapsed)
+        let afterBounce = policy.update(relativeOffsetY: 615, isUserInteracting: true, maxScrollableOffset: 600)
+        #expect(afterBounce)
+        let afterBounceBack = policy.update(relativeOffsetY: 598, isUserInteracting: true, maxScrollableOffset: 600)
+        #expect(afterBounceBack)
     }
 }

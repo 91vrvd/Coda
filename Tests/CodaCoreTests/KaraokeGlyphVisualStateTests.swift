@@ -27,7 +27,7 @@ import Testing
         let long = KaraokeGlyphVisualState.state(timing: timing(), at: 11)
         #expect(long.emphasis > 0.5)
         #expect(long.glow > 0)
-        #expect(long.lift > 0 && long.lift < 1)
+        #expect(long.lift > 0.5 && long.lift <= 1.5)
         let short = KaraokeGlyphVisualState.state(timing: timing(duration: 0.3), at: 10.15)
         #expect(short.emphasis == 0)
         #expect(short.lift > 0)

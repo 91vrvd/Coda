@@ -144,29 +144,76 @@ struct DrivingModePlayerView: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 16, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(.white.opacity(0.16), in: Circle())
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("收起播放页")
 
-            HStack(spacing: 6) {
-                Image(systemName: bluetooth.isRouteBluetoothOrCar ? "car.fill" : "steeringwheel")
-                    .font(.caption.weight(.bold))
-                Text(bluetooth.isRouteBluetoothOrCar ? "车载 · \(bluetooth.outputDeviceName)" : "车载驾驶模式")
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
+            if bluetooth.isRouteBluetoothOrCar && !bluetooth.outputDeviceName.isEmpty {
+                Menu {
+                    Text("当前蓝牙：\(bluetooth.outputDeviceName)")
+                    Divider()
+                    Button {
+                        settings.setBluetoothDeviceKind(.car, for: bluetooth.outputDeviceName)
+                        ToastCenter.shared.show("已将「\(bluetooth.outputDeviceName)」标记为车载蓝牙")
+                    } label: {
+                        Label(
+                            bluetooth.activeDeviceKind == .car ? "车载蓝牙 / 车机 ✓" : "标记为车载蓝牙（连上自动进入）",
+                            systemImage: "car.fill"
+                        )
+                    }
+                    Button {
+                        settings.setBluetoothDeviceKind(.headphones, for: bluetooth.outputDeviceName)
+                        ToastCenter.shared.show("已设为耳机/音箱，下次连接不再自动弹出车载界面")
+                        onExitDrivingMode()
+                    } label: {
+                        Label(
+                            bluetooth.activeDeviceKind == .headphones ? "耳机 / 音箱 ✓" : "标记为耳机/音箱（不自动弹出）",
+                            systemImage: "airpodspro"
+                        )
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: bluetooth.activeDeviceKind == .car ? "car.fill" : "airpodspro")
+                            .font(.caption.weight(.bold))
+                        Text("\(bluetooth.activeDeviceKind == .car ? "车载" : "蓝牙") · \(bluetooth.outputDeviceName)")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .opacity(0.75)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        (bluetooth.activeDeviceKind == .car ? Color.green.opacity(0.34) : Color.blue.opacity(0.30)),
+                        in: Capsule()
+                    )
+                    .overlay(
+                        Capsule().stroke(.white.opacity(0.22), lineWidth: 0.75)
+                    )
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "steeringwheel")
+                        .font(.caption.weight(.bold))
+                    Text("车载驾驶模式")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.white.opacity(0.14), in: Capsule())
+                .overlay(
+                    Capsule().stroke(.white.opacity(0.18), lineWidth: 0.75)
+                )
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(
-                (bluetooth.isRouteBluetoothOrCar ? Color.green.opacity(0.32) : Color.white.opacity(0.14)),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().stroke(.white.opacity(0.16), lineWidth: 0.75)
-            )
 
             Spacer(minLength: 4)
 
@@ -174,24 +221,33 @@ struct DrivingModePlayerView: View {
                 showRecognition = true
             } label: {
                 Image(systemName: "waveform.badge.magnifyingglass")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(.white.opacity(0.14), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(.white.opacity(0.16), in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.2), lineWidth: 0.75))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .help("听歌识曲")
             .accessibilityLabel("听歌识曲")
 
             Button(action: onExitDrivingMode) {
-                Label("普通界面", systemImage: "rectangle.portrait.and.arrow.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 8)
-                    .background(.white.opacity(0.16), in: Capsule())
+                HStack(spacing: 5) {
+                    Image(systemName: "rectangle.portrait.and.arrow.right")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("普通界面")
+                        .font(.caption.weight(.bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 13)
+                .padding(.vertical, 10)
+                .background(.white.opacity(0.22), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 0.75))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("切回普通播放界面")
         }
     }
 

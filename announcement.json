@@ -1,0 +1,14 @@
+{
+  "id": "2026-default-silent",
+  "enabled": false,
+  "badge": "节日祝福",
+  "title": "🎄 圣诞节快乐！",
+  "message": "感谢使用 Coda 增强版，祝你听歌愉快～",
+  "ctaTitle": "访问 91vrvd 主页",
+  "ctaURL": "https://github.com/91vrvd",
+  "imageURL": "",
+  "minVersion": "",
+  "maxVersion": "",
+  "expiresAt": "",
+  "showOnce": true
+}

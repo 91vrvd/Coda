@@ -89,6 +89,35 @@ struct Track: Codable, Hashable, Identifiable {
         embeddedPrivilege = nil
     }
 
+    /// Creates a Track backed by a device-local audio file (MP3/FLAC/M4A/WAV/AAC).
+    static func localAudioFile(
+        id: Int,
+        name: String,
+        artist: String,
+        album: String,
+        durationMS: Int,
+        artworkFileURL: URL?
+    ) -> Track {
+        let artistName = artist.isEmpty ? "本地音乐" : artist
+        let albumName = album.isEmpty ? "本机文件" : album
+        let song = ProviderSong(
+            id: id,
+            name: name,
+            artists: artistName,
+            album: albumName,
+            coverURL: artworkFileURL,
+            duration: TimeInterval(max(0, durationMS)) / 1000.0,
+            reference: .netease,
+            fee: 0
+        )
+        return Track(
+            id: id,
+            song: song,
+            artists: [ArtistRef(id: 0, name: artistName)],
+            album: AlbumRef(id: 0, name: albumName, picUrl: artworkFileURL?.absoluteString)
+        )
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(Int.self, forKey: .id)

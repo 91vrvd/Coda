@@ -214,6 +214,7 @@ struct CoverFlowOverlay: View {
     @ObservedObject private var collectionsPage = CollectionsPage.shared
     @ObservedObject private var collections = AggregateCollections.shared
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedPlaylistOrder = ""
@@ -228,6 +229,7 @@ struct CoverFlowOverlay: View {
     @State private var isTurning = false
     @State private var isWaiting = false
     @State private var turn: Task<Void, Never>?
+    @State private var settleSyncTask: Task<Void, Never>?
     /// The row being left, while its picture slides away.
     @State private var hidesRow = false
     /// Being pushed in over an ordinary page: Core Animation draws the floor too.
@@ -288,6 +290,7 @@ struct CoverFlowOverlay: View {
             // Pushed away by its own picture, which goes with this view; the push's
             // task lets go of the transition once it is over.
             guard CoverFlowPush.drawnByLayer != controlsOwner else { return }
+            settleSyncTask?.cancel()
             turn?.cancel()
             flip.end()
         }
@@ -327,8 +330,17 @@ struct CoverFlowOverlay: View {
                 if hidesRow {
                     Color.clear
                 } else if !items.isEmpty {
-                    CoverFlowView(items: items, initial: initial(of: displayed), bottomInset: bottomInset,
-                                  showsControls: !isTurning, onFocus: focus, onPlay: play, onOpen: open)
+                    CoverFlowView(
+                        items: items,
+                        initial: initial(of: displayed),
+                        syncedFocusID: syncedTrackCardID(in: items),
+                        bottomInset: bottomInset,
+                        showsControls: !isTurning,
+                        onFocus: focus,
+                        onUserSettle: handleUserCardSettle,
+                        onPlay: play,
+                        onOpen: open
+                    )
                         .allowsHitTesting(!isTurning)
                 } else if !isTurning {
                     emptyState
@@ -742,6 +754,33 @@ struct CoverFlowOverlay: View {
     private func start(of page: Page, in cards: [CoverFlowItem]) -> Int {
         let id = initial(of: page)
         return cards.firstIndex { $0.id == id } ?? 0
+    }
+
+    private func syncedTrackCardID(in items: [CoverFlowItem]) -> String? {
+        guard case .songs = displayed,
+              let currentID = player.currentTrack?.id else { return nil }
+        return items.first { item in
+            if case .track(let id) = item.target { return id == currentID }
+            return false
+        }?.id
+    }
+
+    private func handleUserCardSettle(_ item: CoverFlowItem) {
+        settleSyncTask?.cancel()
+        guard case .songs = displayed,
+              case .track(let id) = item.target,
+              let songs,
+              player.currentTrack?.id != id,
+              player.source == songs.source || player.isPlaying else { return }
+        guard let track = songs.tracks.first(where: { $0.id == id }) else { return }
+        settleSyncTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(280))
+            guard !Task.isCancelled else { return }
+            guard player.currentTrack?.id != track.id else { return }
+            if player.isPlaying {
+                player.play(tracks: songs.tracks, source: songs.source, startAt: track, context: songs.context)
+            }
+        }
     }
 
     private func focus(_ id: String) {

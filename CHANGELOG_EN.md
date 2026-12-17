@@ -5,6 +5,30 @@
 
 ---
 
+## v1.2.0 (2026-12-17 · macOS Universal Intel+ARM, AltStore Source, Apple Music Collapsible Bar, Smart Bluetooth & Background CPU Fix)
+
+A major cross-platform release spanning macOS Universal (Apple Silicon + Intel), iOS / iPadOS 16–27, and Apple CarPlay, addressing top community requests and deep runtime bottlenecks:
+
+### Major New Features
+- **macOS Universal Binary (`arm64` + `x86_64`)**: Publishes `Coda-1.2.0-macOS-Universal.zip` so both Apple Silicon and Intel Mac users run natively out of the box.
+- **AltStore / SideStore Official Source (`altstore.json`)**: Provides auto-updating sideloading feeds (`https://github.com/91vrvd/Coda/releases/latest/download/altstore.json` and `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`).
+- **Pure Vanilla Mode (3-Tap Version Easter Egg)**: Switch off **Enhanced Features** in **Settings → About** to hide every extra module for maximum battery efficiency; triple-tap the **Version** row in **About** anytime to restore.
+- **Apple Music (iOS 26) Collapsible Liquid Glass Bottom Bar & 3-Way Picker**: Rebuilt both Apple Music and Safari collapsible bars as single continuous Liquid Glass morphing containers with synchronous scroll dispatch and bottom-bounce guards; choose **Standard / Apple Music / Safari Capsule** in iPhone Settings.
+- **True 0 ms Gapless Playback, Click-Free S-Curve Ramps & Embedded Download Tags**: Upgraded the dual-deck audio engine for seamless gapless transitions, instant cached seeks, and automatic cover artwork + ID3/FLAC metadata tagging on downloads.
+- **Smart Bluetooth Classification (`🚗 Car vs 🎧 Headphones`) & CarPlay Lyrics**: Automatically distinguishes car head units from earbuds/headphones with per-device overrides and session dismissal locks so Driving Mode never hijacks headphone sessions; added live lyrics & a dedicated Lyrics tab to Apple CarPlay Now Playing.
+- **iOS 26+ Full-Screen Animated Lock Screen Artwork & Multi-Region Motion Covers**: Added full-screen animated Lock Screen artwork, multi-region (`cn → hk → us`) Apple Music motion cover matching, Mac/iPad support, and a subtle breathing fallback effect when no official video is available.
+- **Opt-In Device Local Audio Scanner, Offline Local Playlists & Cross-Platform Aggregate Roaming**: Scan device `MP3/FLAC/M4A/WAV` files + sidecar `.lrc` lyrics directly (OFF by default alongside the new Library **Recent Collections** toggle for a clutter-free Library); added cross-platform **Aggregate Roaming** radio across signed-in providers.
+- **Custom Source Latency Probing & Fastest-First Auto-Sorting**: Concurrently benchmark all configured custom audio sources (ms) in **Settings → Custom Sources**, auto-sort fastest first, and fold measured latency into playback routing scores.
+- **Reorganized Settings & In-App Afdian Sponsor / Custom Dev Page**: Grouped and cleaned up every Settings section with clear descriptions, and added a native Afdian Sponsor & Custom Dev (`¥5 / ¥20 / ¥100` + custom amount, `≥ ¥100` 1-on-1 custom dev) view in Settings & About.
+
+### Key Fixes & Performance Engineering
+- **Eliminated iOS Background 55% Main-Thread CPU Spike & GPU Crash**: Moved animated artwork decoding off `@MainActor`, blocked background frame extraction, paused video/breathing layers when backgrounded, and removed `URLComponents!` force-unwraps.
+- **Fixed macOS 26 Blank Bottom Side Capsules & 581–847 ms Home Flowing-Cover Stalls**: Removed empty Mac landscape shortcut capsules, eliminated main-thread `FlowingMixArtwork` frame drops, and tightened `ImageCache` memory ceilings.
+- **iOS 16–27 & Container Sideloading Hardening**: Added the `coda://` URL scheme and hardened launch/playback stability across iOS 16.6+ through iOS 27, LiveContainer, and zContainer.
+- **Player Polish**: Tapping the mini-cover in lyrics view jumps cleanly back to the large cover (while preserving large cover → album page navigation); refined the Folia bottom dock and deduplicated Quick Hub controls.
+
+---
+
 ## v1.1.1 (2026-12-16 · Based on Upstream Coda v0.1.7 · Thermal & Legacy Stability, iPad Air 7 Fix, Headphone Auto-Resume & Customizable Action Bar)
 
 Addresses 6 real-device stability/thermal issues and introduces full Now Playing utility bar customization across iPhone, iPad, and macOS:

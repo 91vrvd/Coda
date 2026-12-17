@@ -229,6 +229,7 @@ struct MainWindow: View {
             #endif
             .loginSheet(isPresented: $showLogin)
             .modifier(FirstLaunchOnboarding())
+            .modifier(RemoteAnnouncementHost())
             #if os(macOS)
             // iOS presents Now Playing exclusively in IOSMainWindow. Adding it
             // here as well leaves a second player visible behind a dragged cover.

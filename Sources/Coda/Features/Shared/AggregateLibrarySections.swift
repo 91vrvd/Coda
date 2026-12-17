@@ -107,6 +107,154 @@ struct PlatformPlaylistsView: View {
     }
 }
 
+/// Expanded grid of recently played playlists and albums, with multi-select
+/// batch removal of history records (never deletes the underlying playlists).
+struct RecentCollectionsView: View {
+    @ObservedObject private var recentCollections = RecentCollectionHistory.shared
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var confirmsRemove = false
+
+    var body: some View {
+        let items = recentCollections.items
+        let allIDs = Set(items.map(\.id))
+        ScenePreservingScrollView {
+            VStack(spacing: Theme.Spacing.section) {
+                if items.isEmpty {
+                    EmptyStateView(icon: "clock", title: "暂无最近播放歌单")
+                        .frame(maxWidth: .infinity, minHeight: 300)
+                } else {
+                    CardGrid {
+                        ForEach(items) { item in
+                            if isSelecting {
+                                selectableCard(item)
+                            } else {
+                                NavigationLink(value: item.destination) {
+                                    CoverCardBody(
+                                        coverURL: item.coverURL?.resizedImageURL(384),
+                                        playlistID: item.kind == .playlist ? item.itemID : nil,
+                                        title: item.name,
+                                        subtitle: item.kindLabel,
+                                        size: Theme.Layout.cardSize,
+                                        cornerRadius: Theme.Radius.cover,
+                                        badge: item.provider
+                                    )
+                                }
+                                .buttonStyle(.interactiveCard)
+                                .contextMenu {
+                                    Button(role: .destructive) {
+                                        recentCollections.remove(item)
+                                    } label: {
+                                        Label("从最近移除", systemImage: "trash")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
+                PlayerClearanceSpacer()
+            }
+            .padding(.top, Theme.Spacing.component)
+        }
+        .navigationTitle("最近播放")
+        .task { recentCollections.refreshCoversIfNeeded() }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .toolbar {
+            if !items.isEmpty {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(isSelecting ? "取消" : "选择") {
+                        withAnimation(AppAnimation.quick) {
+                            isSelecting.toggle()
+                            selectedIDs.removeAll()
+                        }
+                    }
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isSelecting {
+                let allSelected = !allIDs.isEmpty && allIDs.isSubset(of: selectedIDs)
+                HStack(spacing: Theme.Spacing.control) {
+                    Button(allSelected ? "取消全选" : "全选") {
+                        if allSelected { selectedIDs.removeAll() } else { selectedIDs = allIDs }
+                    }
+                    .font(Theme.Typography.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    Spacer()
+                    Button(role: .destructive) {
+                        confirmsRemove = true
+                    } label: {
+                        Text(selectedIDs.isEmpty ? "移除记录" : "移除记录 (\(selectedIDs.count))")
+                            .font(Theme.Typography.body.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .frame(height: 36)
+                            .background(selectedIDs.isEmpty ? Color.secondary.opacity(0.14) : Color.red.opacity(0.16), in: Capsule())
+                    }
+                    .disabled(selectedIDs.isEmpty)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .compatGlass(in: Capsule())
+                .padding(.horizontal, Theme.Layout.contentInset)
+                .padding(.bottom, 10)
+            }
+        }
+        .alert("移除选中的 \(selectedIDs.count) 条记录？", isPresented: $confirmsRemove) {
+            Button("移除", role: .destructive) {
+                let count = selectedIDs.count
+                recentCollections.remove(ids: selectedIDs)
+                withAnimation(AppAnimation.quick) {
+                    isSelecting = false
+                    selectedIDs.removeAll()
+                }
+                ToastCenter.shared.show(String(localized: "已移除 \(count) 条记录"))
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("仅从最近播放记录中移除，不会删除原歌单或专辑。")
+        }
+        .onChange(of: items.map(\.id)) { ids in
+            selectedIDs.formIntersection(Set(ids))
+            if ids.isEmpty, isSelecting { isSelecting = false }
+        }
+    }
+
+    private func selectableCard(_ item: RecentCollectionItem) -> some View {
+        let isSelected = selectedIDs.contains(item.id)
+        return Button {
+            if isSelected { selectedIDs.remove(item.id) } else { selectedIDs.insert(item.id) }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                CoverCardBody(
+                    coverURL: item.coverURL?.resizedImageURL(384),
+                    playlistID: item.kind == .playlist ? item.itemID : nil,
+                    title: item.name,
+                    subtitle: item.kindLabel,
+                    size: Theme.Layout.cardSize,
+                    cornerRadius: Theme.Radius.cover,
+                    badge: item.provider
+                )
+                ZStack {
+                    Circle()
+                        .fill(isSelected ? Color.white : Color.black.opacity(0.32))
+                        .frame(width: 24, height: 24)
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(isSelected ? Theme.accent : Color.white.opacity(0.92))
+                }
+                .padding(8)
+            }
+        }
+        .buttonStyle(.interactiveCard)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 /// One playlist of the merged library, with the platform it comes from.
 struct LibraryPlaylistEntry: Identifiable {
     let playlist: PlaylistSummary
@@ -120,6 +268,7 @@ struct AggregateLibrarySections: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var collections = AggregateCollections.shared
+    @ObservedObject private var recentCollections = RecentCollectionHistory.shared
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
     var sectionSpacing: CGFloat = Theme.Spacing.control
@@ -139,15 +288,51 @@ struct AggregateLibrarySections: View {
     private var inset: CGFloat { insetsHeaders ? Theme.Layout.contentInset : 0 }
 
     var body: some View {
-        if settings.mergedCollectionEnabled && !mode.providers.isEmpty {
+        if settings.enhancedFeaturesEnabled && settings.mergedCollectionEnabled && !mode.providers.isEmpty {
             MergedCollectionLibraryBanner()
                 .padding(.horizontal, inset)
+        }
+        if settings.showRecentCollectionsSection && !recentCollections.items.isEmpty {
+            recentCollectionsSection
+                .task(id: recentCollections.items.map(\.id)) {
+                    recentCollections.refreshCoversIfNeeded()
+                }
         }
         playlistSection
         if layout == .merged && account.isLoggedIn(on: .netease) {
             NeteasePodcastLibraryShelf(inset: inset)
         }
         if !collections.albums.isEmpty { albumSection }
+    }
+
+    private var recentCollectionsSection: some View {
+        VStack(alignment: .leading, spacing: sectionSpacing) {
+            SectionHeader(title: "最近播放", subtitle: "\(recentCollections.items.count)") {
+                openDestination(.recentCollections)
+            }
+            .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)
+            HomeCoverShelf(items: recentCollections.items, cardWidth: Theme.Layout.cardSize, rows: 1) { item in
+                Button { openDestination(item.destination) } label: {
+                    CoverCardBody(
+                        coverURL: item.coverURL?.resizedImageURL(384),
+                        playlistID: item.kind == .playlist ? item.itemID : nil,
+                        title: item.name,
+                        subtitle: item.kindLabel,
+                        size: Theme.Layout.cardSize,
+                        cornerRadius: Theme.Radius.cover,
+                        badge: item.provider
+                    )
+                }
+                .buttonStyle(.interactiveCard)
+                .contextMenu {
+                    Button(role: .destructive) {
+                        recentCollections.remove(item)
+                    } label: {
+                        Label("从最近移除", systemImage: "trash")
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Playlists

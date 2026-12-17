@@ -34,6 +34,20 @@
     <array>
         <string>audio</string>
     </array>
+    <!-- URL scheme improves foreground app activation & Lock Screen / Dynamic Island routing. -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>coda</string>
+            </array>
+        </dict>
+    </array>
     <!-- .codaplugin packages (Settings ▸ 插件 ▸ 从文件安装). Without this the
          file picker sees them as an unknown type and greys them out. -->
     <key>UTExportedTypeDeclarations</key>

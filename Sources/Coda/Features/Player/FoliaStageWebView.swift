@@ -474,7 +474,14 @@ enum FoliaThermalBudget {
 
     static func currentViewportSize() -> CGSize {
         #if os(iOS)
-        return UIScreen.main.bounds.size
+        if let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let size = scene.screen.bounds.size
+            if size.width > 0 && size.height > 0 { return size }
+        }
+        return CGSize(width: 393, height: 852)
         #else
         return NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
         #endif

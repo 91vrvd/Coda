@@ -86,7 +86,7 @@ struct HighQualityPlaylistsPage: Decodable {
 }
 
 /// A playlist generated for the listener (NetEase's 「私人雷达」), with its current seed-song line.
-struct RadarPlaylist: Identifiable, Hashable {
+struct RadarPlaylist: Identifiable, Hashable, Codable {
     let id: Int
     let title: String
     let subtitle: String?

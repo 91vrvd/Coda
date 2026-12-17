@@ -38,7 +38,17 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.1.1` (2026-12-16 · Latest · Based on Upstream Coda v0.1.7)
+### `v1.2.0` (2026-12-17 · Latest · macOS Universal Intel+ARM, AltStore Source, Apple Music Collapsible Bar, Smart Bluetooth & Background CPU Fix)
+- **New · macOS Universal Binary (Apple Silicon + Intel) & AltStore / SideStore Source**: Ships **`Coda-1.2.0-macOS-Universal.zip`** natively supporting both M-series and Intel (`x86_64`) Macs, plus official **`altstore.json`** feeds for one-tap sideloading updates.
+- **New · Pure Vanilla Mode (3-Tap Version Easter Egg)**: One toggle hides every enhanced feature for an ultra-lightweight stock experience; triple-tap the Version row in **Settings → About** anytime to bring enhanced controls back.
+- **New · Apple Music (iOS 26) Collapsible Liquid Glass Bottom Bar + 3-Way Tab Bar Picker**: Rebuilt both Apple Music and Safari collapsible bottom bars as single continuous Liquid Glass morphing containers with synchronous scroll tracking and zero bottom-bounce jitter; pick **Standard / Apple Music / Safari Capsule** in Settings.
+- **New · True 0 ms Gapless Playback, Click-Free S-Curve Ramps & Embedded Download Tags**: Upgraded the dual-deck audio engine for seamless gapless handoffs, instant cached seeks, and automatic cover art + ID3/FLAC metadata embedding on downloaded tracks.
+- **New · Smart Bluetooth Classification (`🚗 Car vs 🎧 Headphones`) & CarPlay Lyrics**: Automatically distinguishes car audio from headphones with per-device manual overrides and session-wide dismissal locks so Driving Mode never pops up on earbuds or hijacks your screen; added live lyrics & a dedicated Lyrics tab to Apple CarPlay Now Playing.
+- **New · iOS 26+ Full-Screen Animated Lock Screen Artwork & Multi-Region Motion Covers**: Added full-screen Lock Screen animated cover support, multi-region (`cn → hk → us`) Apple Music motion cover lookup, Mac/iPad support, and a subtle breathing fallback animation when no official video exists.
+- **New · Real Device Local Audio Scanner (OFF by Default), Aggregate Roaming Radio & Custom Source Latency Probing**: Opt-in local audio scanning (`MP3/FLAC/M4A/WAV` + sidecar `.lrc`) and optional Library Recent Collections shelf (both default OFF for a clean Library); added cross-platform **Aggregate Roaming** radio; added one-tap concurrent latency probing & fastest-first auto-sorting for custom sources.
+- **Improved & Fixed · Reorganized Settings, Built-In Afdian Sponsor Page & Major Stability Fixes**: Fixed iOS background 55% main-thread CPU spike from animated artwork, macOS 26 blank side bottom capsules, 581–847 ms Mac home flowing-cover stalls, tightened image cache caps, added `coda://` URL scheme & iOS 16–27/container hardening, enabled lyrics mini-cover tap back to large cover (preserving large cover → album navigation), polished the Folia bottom dock, and integrated the in-app Afdian Sponsor & Custom Dev (`≥ ¥100`) page.
+
+### `v1.1.1` (2026-12-16 · Based on Upstream Coda v0.1.7)
 - **New · Customizable Now Playing Utility Bar (15 Actions)**: Visit **Settings → Customize Player Action Bar** to preview live, add/remove, and reorder 15 practical mini-actions with 3 presets and 1-tap reset — adding **Pro EQ / Audio Studio, Karaoke Room, Sleep Timer, Similar Songs, Lyric Share Card, Speed Menu, 1-Tap A-B Loop, 1-Tap Download (with downloaded indicator), and Add to Playlist** alongside the 6 defaults (auto horizontal scroll on mobile when > 6).
 - **New · Headphone Remove-to-Pause & Put-Back Auto-Resume (iPhone, iPad & Mac)**: Tracks AirPods, Bluetooth, USB, and wired headphone disconnections across iOS/iPadOS (`AVAudioSession` + ear detection) and macOS (CoreAudio + 3.5mm jack), auto-resuming within 15 minutes when worn back while strictly respecting manual pauses and other playing apps.
 - **Fixed · Run Log Sheet Missing Exit Button & iPad Top-Bar Overlap**: Wrapped modal Run Log views in `NavigationStack` with Close/Done buttons and visible iPadOS navigation bar background.
@@ -52,9 +62,9 @@
 
 ---
 
-## ✨ 19 Major Additions, Upgrades & Deep Fixes (Full Overview)
+## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **19 major feature areas / 30+ upgrades & real-device fixes** (latest release **`v1.1.1`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **22 major feature areas / 40+ upgrades & real-device fixes** (latest release **`v1.2.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -74,7 +84,10 @@
 16. **📱 Safari-Style Compact Capsule Bar & Two-Finger Quick Hub**: Collapses iPhone portrait bottom bar into a minimal capsule (Home / Library / swipe-up Explore / swipe-skip), two-finger long-press quick hub, and compact square reorderable featured cards.
 17. **⏱️ Configurable iOS Portrait Lyrics Auto-Fullscreen Delay, Enhanced Report & Sleep Timer**: Replaces hardcoded 3s auto-collapse with configurable `3–60s` or **Never Auto-Fullscreen** (default 15s), plus in-app volume controls, battery-saving stats toggle, clickable top songs/artists, and custom sleep timer.
 18. **🧩 Customizable Player Action Bar (15 Actions) & Headphone Auto-Resume (New in v1.1.1)**: Add, remove, and reorder up to 15 practical mini-actions in **Settings → Customize Player Action Bar** with live preview & 3 presets (Pro EQ, Karaoke, Sleep Timer, Similar Songs, Lyric Share, Speed Menu, 1-Tap A-B Loop, 1-Tap Download, Add to Playlist; auto horizontal scroll when > 6); iPhone, iPad & Mac automatically pause on headphone removal and auto-resume when worn back within 15 minutes.
-19. **🍃 Low-Power Eco Mode, Thermal Overhaul & Legacy Device Hardening**: Strict on-demand Folia lifecycle with explicit `WEBGL_lose_context` GPU release when closed or on classic lyrics; demand/thermal-gated FFT eliminates idle heat; fixed iPad Air 7 & legacy device stage freezes, frozen progress bars, missing Run Log exit button, iOS 17+ silent dry playback, flat/double-limited audio, pitch-down distortion & repeated macOS Keychain prompts — verified by **760/760** macOS + iOS tests.
+19. **🍃 Low-Power Eco Mode, Thermal Overhaul & Legacy Device Hardening**: Strict on-demand Folia lifecycle with explicit `WEBGL_lose_context` GPU release when closed or on classic lyrics; demand/thermal-gated FFT eliminates idle heat; fixed iOS background 55% main-thread CPU spikes, Mac home flowing-cover 581–847 ms stalls, macOS 26 blank side capsules, iPad Air 7 & legacy device stage freezes, frozen progress bars, missing Run Log exit button, iOS 17+ silent dry playback, flat/double-limited audio, pitch-down distortion & repeated macOS Keychain prompts — verified across full macOS + iOS test suites.
+20. **🧭 Apple Music (iOS 26) Continuous Liquid Glass Bottom Bar & Pure Vanilla Mode (New in v1.2.0)**: Choose **Standard / Apple Music / Safari Capsule** in iPhone Settings with single-container spring geometry morphing and zero bounce glitches; flip **Pure Vanilla Mode** to hide all enhanced modules for maximum battery life and triple-tap the Version row in **About** anytime to restore.
+21. **🚗 Smart Bluetooth Classification (`Car vs Headphones`), iOS 26+ Full-Screen Animated Lock Screen & 0 ms Gapless (New in v1.2.0)**: Auto-classifies cars vs headphones with per-device overrides & session dismissal locks; adds live CarPlay Now Playing lyrics; supports iOS 26+ full-screen animated Lock Screen covers, multi-region (`cn→hk→us`) motion covers with breathing fallback, true 0 ms gapless playback, and automatic ID3/FLAC artwork embedding on downloads.
+22. **📂 Device Local Audio Scanner, Cross-Platform Aggregate Roaming & Custom Source Latency Sorting (New in v1.2.0)**: Opt-in local audio scanner (`MP3/FLAC/M4A/WAV` + `.lrc`, default OFF), cross-platform **Aggregate Roaming** radio, and one-tap concurrent latency probing with fastest-first automatic custom source sorting.
 
 ---
 
@@ -149,7 +162,7 @@ Built incrementally atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) a
 | :--- | :--- | :--- |
 | **Driving Mode (Blind-Touch UI)** | Optional auto-launch on car Bluetooth connection; oversized transport controls moved up, collapsible Pro DSP & streamlined pitch/speed controls, slide-over queue drawer, and oversized chorus jump + continuous-preview bar. | Player bottom bar **`🚗` Car** icon, or **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** |
 | **Car Bluetooth Lyrics Calibration & Apple CarPlay** | Fixed missing car track metadata, broken skip controls, stalled next-track playback, and multi-second Bluetooth lyric lag; added Bluetooth lyric lead/offset calibration and CarPlay connection dynamic-lyrics prompt. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** |
-| **Lock Screen, Control Center & Dynamic Island Fixes** | Restored Lock Screen/Control Center controls inside LiveContainer; fixed stalled background playback on failed tracks; eliminated Dynamic Island artwork flickering by splitting text-lyric and cover-lyric toggles; added long-press Dynamic Island floating HUD; enabled smart audio coexistence with automatic Lock Screen/Dynamic Island reclaim after third-party audio ends. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** & **General** |
+| **Lock Screen, Control Center & Dynamic Island Fixes** | Restored Lock Screen/Control Center controls inside LiveContainer/zContainer with `coda://` URL scheme; supports iOS 26+ full-screen animated Lock Screen covers; fixed stalled background playback on failed tracks and background animated artwork CPU spikes; eliminated Dynamic Island artwork flickering by splitting text-lyric and cover-lyric toggles; enabled smart audio coexistence with automatic Lock Screen/Dynamic Island reclaim after third-party audio ends. | **Settings → Car Bluetooth, Lock Screen Lyrics & Stats** & **General** |
 
 ### 1.7 Minimalist Interactions, Power Saver Mode, Run Logs & Stability Engineering
 
@@ -187,20 +200,26 @@ Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https
 
 Download the clean, compliant builds from **[Releases](https://github.com/91vrvd/Coda/releases)**:
 
-### macOS (Apple Silicon / Intel, macOS 15+)
-1. Download `Coda-1.1.1-macOS-arm64.zip`, unzip it, and drag `Coda.app` into `/Applications`.
+### macOS (Universal Apple Silicon + Intel `x86_64`, macOS 15+)
+1. Download **`Coda-1.2.0-macOS-Universal.zip`** (native Universal binary for both Apple Silicon and Intel Macs), unzip it, and drag `Coda.app` into `/Applications`.
 2. Because community builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run this command once in Terminal:
    ```bash
    xattr -cr /Applications/Coda.app
    ```
    Or allow it in **System Settings → Privacy & Security**.
 
-### iOS / iPadOS (iOS 16+)
-1. Download the unsigned `Coda-1.1.1-iOS.ipa`.
-2. Sideload with **AltStore**, **SideStore**, **TrollStore**, or **LiveContainer**.
+### iOS / iPadOS (iOS 16+ · AltStore / SideStore Source Ready)
+- **Option 1 (Recommended — AltStore / SideStore Auto-Updating Source)**:
+  Add either source JSON URL in AltStore / SideStore (**Sources → `+`**):
+  - Release Permalink: `https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`
+  - Repo Raw Mirror: `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`
+- **Option 2 (Manual IPA Sideloading)**:
+  1. Download the unsigned **`Coda-1.2.0-iOS.ipa`**.
+  2. Sideload with **AltStore**, **SideStore**, **TrollStore**, **LiveContainer**, or **zContainer**.
 
 ### Quick Tips
-- **Clean Distribution**: Ships with zero bundled plugins or custom sources. Visit **Settings → Plugins** or **Settings → Custom Sources** to import your own lawful sources, or play local downloaded files immediately.
+- **Clean Distribution**: Ships with zero bundled plugins or custom sources. Visit **Settings → Plugins** or **Settings → Custom Sources** (now with one-tap latency probing & fastest-first auto-sorting) to import your own lawful sources, or enable **Settings → Local Audio** to play local `MP3/FLAC/M4A/WAV` files right away.
+- **Pure Vanilla Mode Easter Egg**: Toggle off **Enhanced Features** in **Settings → About** for an ultra-minimal stock experience; triple-tap the **Version** row in **About** anytime to bring enhanced features back.
 - **Chorus Flame Gesture**: Tap **🔥** in the player bar to jump straight to the chorus; **long-press 🔥 on iPhone/iPad** or **right-click 🔥 on Mac** to open the quick menu for Chorus-Surfing Auto-Play, Listen Full Track, and 15s/30s/45s/60s/90s duration presets.
 
 ---
@@ -230,7 +249,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 5. Version Iteration History
 
-See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1` and `v1.1.1`:
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, and `v1.2.0`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
 

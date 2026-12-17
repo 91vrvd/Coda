@@ -809,7 +809,6 @@ public struct IOSMainWindow: View {
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
-    @ObservedObject private var islandHUD = DynamicIslandHUDController.shared
     @State private var pendingPlayerDestination: (() -> Void)?
     @State private var destinationRouter = DestinationRouter()
     @State private var loginRouter = ActionRouter()
@@ -822,8 +821,25 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
-    private var usesSafariCompactBar: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone && !isPhoneLandscape && settings.safariCompactBottomBar
+    private var activeBottomBarStyle: IOSBottomBarStyle {
+        guard UIDevice.current.userInterfaceIdiom == .phone,
+              !isPhoneLandscape,
+              settings.enhancedFeaturesEnabled else {
+            return .native
+        }
+        return settings.iosBottomBarStyle
+    }
+
+    private var usesCustomBottomBar: Bool {
+        activeBottomBarStyle != .native
+    }
+
+    private var customBottomBarClearance: CGFloat {
+        switch activeBottomBarStyle {
+        case .native: return 0
+        case .safariCompact: return 74
+        case .appleMusicCollapsible: return 126
+        }
     }
 
     /// The app's intended scheme, read on this ancestor so the search-active
@@ -916,19 +932,8 @@ public struct IOSMainWindow: View {
             .background(TwoFingerLongPressHost {
                 StudioQuickHubController.shared.open()
             })
-            .background(DynamicIslandPullDownHost(
-                isEnabled: UIDevice.current.userInterfaceIdiom == .phone && settings.dynamicIslandPullDownEnabled
-            ) {
-                islandHUD.open()
-            })
-            .overlay {
-                if islandHUD.isPresented {
-                    DynamicIslandPullDownOverlay()
-                        .environmentObject(player)
-                        .zIndex(999)
-                }
-            }
             .modifier(FirstLaunchOnboarding())
+            .modifier(RemoteAnnouncementHost())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
     }
@@ -1111,7 +1116,7 @@ public struct IOSMainWindow: View {
         }
         .modifier(MiniPlayerAccessoryModifier(
             transitionNamespace: nowPlayingTransition,
-            isEnabled: !isPhoneLandscape && !usesSafariCompactBar
+            isEnabled: !isPhoneLandscape && !usesCustomBottomBar
         ))
     }
 
@@ -1126,17 +1131,26 @@ public struct IOSMainWindow: View {
                 // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
                 // being found as the Now Playing zoom source, so the player grew out of, and
                 // shrank back into, the middle of the screen.
-                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : (usesSafariCompactBar ? 74 : 0))
-                .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape || usesSafariCompactBar))
+                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : customBottomBarClearance)
+                .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape || usesCustomBottomBar))
 
-            if usesSafariCompactBar {
+            if activeBottomBarStyle == .safariCompact {
                 SafariCompactBottomBar(
                     selectedTab: tabSelection,
                     onReselect: popToRoot,
                     transitionNamespace: nowPlayingTransition
                 )
-                .padding(.bottom, 8)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.bottom, 6)
+            } else if activeBottomBarStyle == .appleMusicCollapsible {
+                AppleMusicCollapsibleTabBar(
+                    selectedTab: tabSelection,
+                    onReselect: popToRoot,
+                    onOpenSearch: {
+                        searchPath = []
+                    },
+                    transitionNamespace: nowPlayingTransition
+                )
+                .padding(.bottom, 6)
             }
         }
     }
@@ -1188,10 +1202,20 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                if usesSafariCompactBar {
+                if activeBottomBarStyle == .safariCompact {
                     SafariCompactBottomBar(
                         selectedTab: tabSelection,
                         onReselect: popToRoot,
+                        transitionNamespace: nowPlayingTransition
+                    )
+                    .padding(.bottom, 8)
+                } else if activeBottomBarStyle == .appleMusicCollapsible {
+                    AppleMusicCollapsibleTabBar(
+                        selectedTab: tabSelection,
+                        onReselect: popToRoot,
+                        onOpenSearch: {
+                            searchPath = []
+                        },
                         transitionNamespace: nowPlayingTransition
                     )
                     .padding(.bottom, 8)
@@ -1696,7 +1720,7 @@ private struct ScreenAwake: ViewModifier {
     }
 }
 
-private enum NowPlayingTransitionID {
+enum NowPlayingTransitionID {
     static let surface = "now-playing-surface"
 }
 

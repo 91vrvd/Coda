@@ -66,6 +66,28 @@ struct StorageSpaceSections: View {
                 }
                 .accessibilityIdentifier("storageDownloadQuality")
 
+                if settings.enhancedFeaturesEnabled {
+                    Toggle(isOn: $settings.unifiedMP3Download) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Label("统一 MP3 格式下载", systemImage: "music.note")
+                            Text("下载时优先请求 320k / 128k MP3 格式，体积更小、车机与各设备兼容性更好；关闭后按所选无损/母带原格式下载")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+
+                    Toggle(isOn: $settings.embedAudioMetadataOnDownload) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Label("下载自动写入标签与高清封面", systemImage: "tag.fill")
+                            Text("保存 MP3 / FLAC / M4A 时自动写入歌名、歌手、专辑、曲目号与高清专辑封面，导入其他播放器也能完美显示")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+                }
+
                 ForEach(StorageItem.visible, id: \.self) { item in
                     itemRow(item)
                 }
@@ -85,6 +107,46 @@ struct StorageSpaceSections: View {
                         }
                     } label: {
                         Label("上限", systemImage: "arrow.up.to.line")
+                    }
+
+                    if settings.enhancedFeaturesEnabled {
+                        Stepper(value: $settings.wifiPrefetchCount, in: 0...5) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Wi-Fi 自动预缓存：\(settings.wifiPrefetchCount == 0 ? "关闭" : "后 \(settings.wifiPrefetchCount) 首")")
+                                Text("Wi-Fi 环境下自动提前缓存队列中的后续歌曲，切歌秒开")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        Stepper(value: $settings.cellularPrefetchCount, in: 0...3) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("蜂窝网络自动预缓存：\(settings.cellularPrefetchCount == 0 ? "关闭（省流量）" : "后 \(settings.cellularPrefetchCount) 首")")
+                                Text("使用手机流量时控制是否提前缓存后续歌曲，默认关闭省流量")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
+                if settings.enhancedFeaturesEnabled {
+                    Toggle(isOn: $settings.homeSnapshotCacheEnabled) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Label("首页本地秒开缓存", systemImage: "bolt.fill")
+                            Text("将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+
+                    Button {
+                        HomeSnapshotCache.clearAll()
+                        ToastCenter.shared.show("已清空首页本地快照缓存")
+                    } label: {
+                        Label("清空首页快照缓存", systemImage: "trash")
+                            .foregroundStyle(.secondary)
                     }
                 }
 

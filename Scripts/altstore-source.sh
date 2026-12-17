@@ -50,6 +50,8 @@ MIN_OS="$(setting IPHONEOS_DEPLOYMENT_TARGET)"
 [ -n "$MIN_OS" ] || { echo "ERROR: no IPHONEOS_DEPLOYMENT_TARGET in $XCCONFIG" >&2; exit 1; }
 
 REPO="${GITHUB_REPOSITORY:-$REPO}"
+ALTSTORE_DEV="${ALTSTORE_DEVELOPER_NAME:-$DEVELOPER_NAME}"
+ALTSTORE_SUBTITLE="${ALTSTORE_SUBTITLE:-Coda 7obu 增强版 · Native music client}"
 RELEASE_BASE="https://github.com/$REPO/releases/download/v$VERSION"
 ICON_URL="https://raw.githubusercontent.com/$REPO/main/docs/assets/icon.png"
 TINT="#EC4949" # Theme.accent — Sources/Coda/DesignSystem/Theme.swift
@@ -83,7 +85,7 @@ NOTES_JSON="$(
 cat <<JSON
 {
   "name": "Coda",
-  "subtitle": "原生音乐客户端 · Native music client",
+  "subtitle": "$ALTSTORE_SUBTITLE",
   "description": "Coda 是独立维护的原生音乐客户端，应用不内置任何音乐平台，平台与音源由用户自行安装的第三方插件提供。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client. No music service is built in; services and audio sources come from third-party plugins you install yourself. The iOS IPA requires signing before installation.",
   "iconURL": "$ICON_URL",
   "website": "https://github.com/$REPO",
@@ -93,8 +95,8 @@ cat <<JSON
     {
       "name": "Coda",
       "bundleIdentifier": "$BUNDLE_ID",
-      "developerName": "$DEVELOPER_NAME",
-      "subtitle": "原生音乐客户端 · Native music client",
+      "developerName": "$ALTSTORE_DEV",
+      "subtitle": "$ALTSTORE_SUBTITLE",
       "localizedDescription": "原生播放、歌词与歌单管理。在「设置 › 插件」安装插件后接入音乐平台，可用功能由插件决定。安装前需对 IPA 签名。\n\nNative playback, lyrics and playlists. Add plugins in Settings to connect music services; available features depend on the plugin. Sign the IPA with an applicable sideloading tool before installation.",
       "iconURL": "$ICON_URL",
       "tintColor": "$TINT",

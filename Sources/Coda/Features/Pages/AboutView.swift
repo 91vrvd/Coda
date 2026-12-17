@@ -1,9 +1,14 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 /// Product information, updates, project links and notices: the content of
 /// Settings › 关于. The disclaimer sheet is hosted on the Form by the caller.
 struct AboutSections: View {
     @Binding var showsDisclaimer: Bool
+    @EnvironmentObject private var settings: SettingsManager
+    @State private var versionTapTracker = VanillaModeEasterEggTracker()
     private let info = AppAboutInfo()
 
     var body: some View {
@@ -11,7 +16,20 @@ struct AboutSections: View {
             AboutHeader(info: info)
 
             Group {
-                LabeledContent { Text(info.version) } label: { Label("版本", systemImage: "number") }
+                Button {
+                    handleVersionTap()
+                } label: {
+                    LabeledContent {
+                        Text(info.version)
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label("版本", systemImage: "number")
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("连续点击 3 次版本号可解锁或切换增强版开发者功能")
+
                 LabeledContent { Text(info.build) } label: { Label("构建号", systemImage: "hammer") }
                 if let commit = info.commit {
                     LabeledContent { Text(commit) } label: { Label("提交", systemImage: "arrow.triangle.branch") }
@@ -20,21 +38,47 @@ struct AboutSections: View {
             }
             .textSelection(.enabled)
 
+            if settings.enhancedEasterEggUnlocked {
+                Toggle(isOn: $settings.enhancedFeaturesEnabled) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("增强版功能（开发者模式）", systemImage: "sparkles")
+                        Text(settings.enhancedFeaturesEnabled
+                             ? "已开启全部增强功能（专业音效、Folia 舞台、车载蓝牙、本地歌单、聚合漫游等）；关闭即进入纯净原版超省电模式"
+                             : "当前为纯净原版模式，开启后立即恢复所有增强版功能与完整设置项")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tint(Theme.accent)
+            }
+
             AboutUpdateRows()
 
+            NavigationLink(value: Destination.settings(.sponsor)) {
+                LabeledContent {
+                    Text("爱发电 · 赞助 / 专属定制")
+                        .foregroundStyle(.secondary)
+                } label: {
+                    Label("赞助支持与专属定制", systemImage: "heart.circle.fill")
+                }
+            }
+            .pageFormNavigationRow()
+
+            if let url = info.customWebsiteURL ?? info.websiteURL {
+                AboutLinkRow(title: "官网", systemImage: "globe", detail: AppAboutInfo.displayAddress(url), url: url)
+            }
             if let url = info.customRepositoryURL ?? info.repositoryURL {
                 AboutLinkRow(title: "GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right",
                              detail: AppAboutInfo.displayAddress(url), url: url)
             }
-            if let url = info.repositoryURL {
-                AboutLinkRow(title: "上游原版仓库", systemImage: "arrow.triangle.branch",
-                             detail: AppAboutInfo.displayAddress(url), url: url)
+            if let url = info.communityURL {
+                AboutLinkRow(title: "交流群", systemImage: "bubble.left.and.bubble.right", detail: "Telegram", url: url)
             }
             if let url = info.customIssuesURL ?? info.issuesURL {
-                AboutLinkRow(title: "问题反馈", systemImage: "exclamationmark.bubble", detail: nil, url: url)
+                AboutLinkRow(title: "问题反馈", systemImage: "exclamationmark.bubble", detail: AppAboutInfo.displayAddress(url), url: url)
             }
             if let url = info.customReleasesURL ?? info.releasesURL {
-                AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: nil, url: url)
+                AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: AppAboutInfo.displayAddress(url), url: url)
             }
 
             NavigationLink(value: Destination.settings(.licenses)) {
@@ -54,6 +98,20 @@ struct AboutSections: View {
             SettingsPageHeader("关于")
         } footer: {
             Text("Coda 是开源的第三方音乐播放器，以 GNU AGPL v3.0 发布，使用并参考了多个开源项目。内容版权归原权利人所有。")
+        }
+    }
+
+    private func handleVersionTap() {
+        guard versionTapTracker.registerTap() else { return }
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        #endif
+        if !settings.enhancedFeaturesEnabled {
+            settings.enableEnhancedFeaturesFromEasterEgg()
+            ToastCenter.shared.show("🎉 已解锁开发者增强版功能，全部功能与设置已恢复")
+        } else {
+            settings.enhancedEasterEggUnlocked = true
+            ToastCenter.shared.show("✨ 开发者增强开关已显示，可随时切换纯净原版模式")
         }
     }
 }

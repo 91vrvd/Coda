@@ -32,16 +32,66 @@ struct AppAboutInfo {
     var websiteURL: URL? { Self.pagesURL(for: repository) }
 
     static let customAccountHandle = "91vrvd"
-    static let forkRepository = "\(customAccountHandle)/Coda"
+    static let customRepositorySlug = "91vrvd/Coda"
     static let fixedGitHubWatermark = "GitHub:\(customAccountHandle)"
     static let customEditionBadge = "91vrvd Studio 开源版"
     var developerWithCustomAccount: String { "\(developer) · \(Self.customAccountHandle)" }
-    var customRepositoryURL: URL? { URL(string: "https://github.com/\(Self.forkRepository)") }
-    var customWebsiteURL: URL? { URL(string: "https://github.com/\(Self.forkRepository)") }
-    var customIssuesURL: URL? { customRepositoryURL?.appendingPathComponent("issues") }
-    var customReleasesURL: URL? { customRepositoryURL?.appendingPathComponent("releases") }
+    var customWebsiteURL: URL? { URL(string: "https://github.com/\(Self.customAccountHandle)") }
+    var customRepositoryURL: URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)") }
+    var customIssuesURL: URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)/issues") }
+    var customReleasesURL: URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)/releases") }
+    var customSponsorURL: URL? { URL(string: "https://ifdian.net/a/\(Self.customAccountHandle)") }
 
-    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(Self.forkRepository)/blob/main/\(path)") }
+    struct SponsorTier: Identifiable, Equatable, Sendable {
+        let id: String
+        let title: String
+        let price: String
+        let icon: String
+        let badge: String?
+        let summary: String
+        let perks: [String]
+
+        static let all: [SponsorTier] = [
+            SponsorTier(
+                id: "small-sun",
+                title: "小太阳",
+                price: "¥5 / 月",
+                icon: "sun.min.fill",
+                badge: nil,
+                summary: "请我喝一瓶快乐水，支持我更好的创作",
+                perks: ["无偿支持，为爱发电", "加入感谢名单，公开鸣谢"]
+            ),
+            SponsorTier(
+                id: "big-sun",
+                title: "大太阳",
+                price: "¥20 / 月",
+                icon: "sun.max.fill",
+                badge: nil,
+                summary: "请我喝一杯咖啡，支持我更好的创作",
+                perks: ["无偿支持，为爱发电", "加入感谢名单，公开鸣谢"]
+            ),
+            SponsorTier(
+                id: "custom-dev",
+                title: "专属定制",
+                price: "¥100 / 月",
+                icon: "wrench.and.screwdriver.fill",
+                badge: "1对1定制",
+                summary: "针对你所提的要求，对你的设备进行深度优化与深度升级，专属为你定制你想要的功能",
+                perks: ["专属机型深度优化与适配", "按需定制专属功能，付款后爱发电私信沟通需求"]
+            ),
+            SponsorTier(
+                id: "custom-amount",
+                title: "自选金额（自定义充值）",
+                price: "任意金额",
+                icon: "heart.fill",
+                badge: "满¥100可定制",
+                summary: "支持自定义任意充值金额，可反复发电；凡打赏金额满 ¥100 及以上，均可享 1 对 1 单独定制",
+                perks: ["支持任意金额灵活打赏", "单笔/自定义金额 ≥ ¥100 同样支持专属功能与机型深度定制"]
+            ),
+        ]
+    }
+
+    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)/blob/main/\(path)") }
 
     static func pagesURL(for repository: String) -> URL? {
         let parts = repository.split(separator: "/")

@@ -33,6 +33,10 @@ struct AddToPlaylistContent: View {
     /// Platforms whose search found no acceptable match.
     @State private var unmatched: Set<MusicProvider> = []
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var localPlaylists = LocalPlaylistStore.shared
+    @ObservedObject private var settings = SettingsManager.shared
+    @State private var showCreateLocalAlert = false
+    @State private var newLocalName = ""
 
     private var foreground: Color { isPlayerPanel ? .white : .primary }
     private var secondaryForeground: Color { isPlayerPanel ? .white.opacity(0.6) : .secondary }
@@ -132,7 +136,10 @@ struct AddToPlaylistContent: View {
                         creationEditor(on: createPlatform)
                         Divider().overlay(separator)
                     }
-                    if platforms.isEmpty {
+                    if settings.enhancedFeaturesEnabled && settings.localPlaylistsEnabled {
+                        localPlaylistsBlock
+                    }
+                    if platforms.isEmpty && (!settings.enhancedFeaturesEnabled || !settings.localPlaylistsEnabled) {
                         Text("登录音乐平台后即可收藏歌曲")
                             .foregroundStyle(secondaryForeground)
                             .frame(maxWidth: .infinity, minHeight: 100)
@@ -158,6 +165,73 @@ struct AddToPlaylistContent: View {
         .overlay { if isSaving { ProgressView().tint(foreground) } }
         .task(id: membershipKey) { await loadMembership() }
         .onDisappear { isNameFocused = false }
+        .alert("新建本地歌单", isPresented: $showCreateLocalAlert) {
+            TextField("歌单名称", text: $newLocalName)
+            Button("取消", role: .cancel) {}
+            Button("创建并收入") {
+                let created = localPlaylists.createPlaylist(name: newLocalName, initialTracks: [track])
+                ToastCenter.shared.show("已创建本地歌单「\(created.name)」并收入")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localPlaylistsBlock: some View {
+        let filteredLocal = localPlaylists.playlists.filter {
+            query.isEmpty || $0.name.localizedStandardContains(query)
+        }
+        HStack(spacing: Theme.Spacing.tight) {
+            Image(systemName: "folder.badge.plus")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+            Text("本地歌单（离线跨平台）")
+                .font(Theme.Typography.secondary.weight(.semibold))
+                .foregroundStyle(foreground)
+            Spacer()
+            Button {
+                newLocalName = ""
+                showCreateLocalAlert = true
+            } label: {
+                Label("新建", systemImage: "plus")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.vertical, 8)
+        ForEach(filteredLocal) { playlist in
+            let alreadyIn = localPlaylists.contains(trackID: track.id, in: playlist.id)
+            Button {
+                if alreadyIn {
+                    localPlaylists.removeTrack(trackID: track.id, from: playlist.id)
+                    ToastCenter.shared.show("已从本地歌单「\(playlist.name)」移除")
+                } else {
+                    _ = localPlaylists.addTracks([track], to: playlist.id)
+                    ToastCenter.shared.show("已加入本地歌单「\(playlist.name)」")
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    LocalPlaylistCoverGrid(urls: playlist.collageArtworkURLs, size: 38, cornerRadius: 8)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(playlist.name)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(foreground)
+                            .lineLimit(1)
+                        Text("\(playlist.tracks.count) 首歌曲")
+                            .font(.caption)
+                            .foregroundStyle(secondaryForeground)
+                    }
+                    Spacer()
+                    Image(systemName: alreadyIn ? "checkmark.circle.fill" : "plus.circle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(alreadyIn ? Theme.accent : secondaryForeground)
+                }
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Divider().overlay(separator)
+        }
     }
 
     @ViewBuilder

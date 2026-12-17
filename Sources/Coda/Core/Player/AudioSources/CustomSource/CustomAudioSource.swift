@@ -83,6 +83,7 @@ struct CustomAudioSource: AudioSource {
                 let declared = script.capabilities ?? everyPlatform
                 return platforms(for: query.origin, declared: declared).map { platform in
                     var score = stats.successRate(script.id, platform: platform) * 10
+                    score += store.speedPriorityBonus(for: script.id)
                     if platform == platforms(for: query.origin, declared: everyPlatform).first { score += 20 }
                     if last?.sourceID == script.id, last?.platform == platform { score += 50 }
                     if stats.shouldDefer(script.id, platform: platform) { score -= 40 }

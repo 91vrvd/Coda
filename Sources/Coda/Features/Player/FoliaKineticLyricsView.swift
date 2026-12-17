@@ -862,10 +862,11 @@ struct FoliaSeamlessStageView: View {
                         bumpImmersiveHUD()
                     } label: {
                         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 17, weight: .bold))
+                            .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(.black)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 36, height: 36)
                             .background(.white, in: Circle())
+                            .shadow(color: .white.opacity(0.28), radius: 8, y: 1)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
@@ -877,7 +878,7 @@ struct FoliaSeamlessStageView: View {
                         Image(systemName: "forward.fill")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.92))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 30, height: 30)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("下一首")
@@ -890,8 +891,9 @@ struct FoliaSeamlessStageView: View {
                 } label: {
                     Image(systemName: "car.fill")
                         .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.86))
-                        .frame(width: 28, height: 28)
+                        .foregroundStyle(.white.opacity(0.88))
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.10), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("切换到车载驾驶模式")
@@ -904,25 +906,46 @@ struct FoliaSeamlessStageView: View {
                     } label: {
                         Image(systemName: "square.and.arrow.up")
                             .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .frame(width: 28, height: 28)
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .help("生成歌词分享卡片（长按歌词也可呼出）")
                     .accessibilityLabel("生成歌词分享卡片")
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.bottom, 9)
+            .padding(.horizontal, 14)
+            .padding(.bottom, 10)
         }
-        .padding(.top, 4)
+        .padding(.top, 6)
         .frame(maxWidth: isCompact ? .infinity : 760)
-        .background(.ultraThinMaterial.opacity(0.75), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .background(Color.black.opacity(0.42), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.10), Color.black.opacity(0.46)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                )
+        }
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(.white.opacity(0.18), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [.white.opacity(0.32), .white.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.85
+                )
         )
+        .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
         .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
     }
 

@@ -15,9 +15,13 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         RunLog.recordLaunch()
-        PerformanceMonitor.shared.start()
-        ShakeOrientationController.shared.activate()
-        FoliaExternalDisplayController.shared.activate()
+        // Defer hardware/scene observers past `didFinishLaunching` so sandboxed containers
+        // (e.g. zContainer / LiveContainer on iOS 16–27) finish hooking UIWindowScene before activation.
+        DispatchQueue.main.async {
+            PerformanceMonitor.shared.start()
+            ShakeOrientationController.shared.activate()
+            FoliaExternalDisplayController.shared.activate()
+        }
         return true
     }
 

@@ -120,17 +120,26 @@ enum PlaybackSourceResolver {
     /// Asks the track's own platform.
     static func official(_ track: Track) async -> Official {
         let settings = SettingsManager.shared
+        let preferSpatial = settings.preferSpatialAudio
+        let quality = settings.preferredPlaybackQuality
+        let alwaysHighest = settings.alwaysHighestAudioQuality
+        let trackID = track.id
         do {
-            // The spatial mix is asked for alone first: a platform without it
-            // answers a lower tier, which the slider's own request decides.
-            if settings.preferSpatialAudio,
-               let spatial = try? await MusicLibrary.preferredSongURL(id: track.id, quality: .sky, alwaysHighest: false),
-               spatial.resolvedAudioQuality == .sky, spatial.freeTrialInfo == nil, spatial.url?.isEmpty == false {
-                return Official(data: spatial)
+            // Query the spatial mix and the expected tier concurrently so songs
+            // without spatial audio don't pay two sequential network round-trips.
+            if preferSpatial, quality != .sky {
+                async let spatialTask = try? MusicLibrary.preferredSongURL(
+                    id: trackID, quality: .sky, alwaysHighest: false)
+                async let preferredTask = MusicLibrary.preferredSongURL(
+                    id: trackID, quality: quality, alwaysHighest: alwaysHighest)
+                if let spatial = await spatialTask,
+                   spatial.resolvedAudioQuality == .sky, spatial.freeTrialInfo == nil, spatial.url?.isEmpty == false {
+                    return Official(data: spatial)
+                }
+                return Official(data: try await preferredTask)
             }
             return Official(data: try await MusicLibrary.preferredSongURL(
-                id: track.id, quality: settings.preferredPlaybackQuality,
-                alwaysHighest: settings.alwaysHighestAudioQuality))
+                id: trackID, quality: quality, alwaysHighest: alwaysHighest))
         } catch {
             return Official(error: error)
         }
@@ -292,9 +301,28 @@ enum PlaybackSourceResolver {
         let enabled = await AudioSourceResolver.enabledPlatforms()
         let asksOwn = known != nil || (AudioSourceID(platform: track.provider).map(excluded.contains) != true
             && enabled.contains(track.provider))
+        // Optional fast-path: try the track's own platform first when user enabled "优先原平台音源".
+        var preAnswered = known
+        if SettingsManager.shared.preferOriginPlatformSource, asksOwn {
+            let ownAnswer: Official
+            if let existing = preAnswered { ownAnswer = existing } else { ownAnswer = await Self.official(track) }
+            preAnswered = ownAnswer
+            let ownURL = ownAnswer.data?.url.flatMap { track.playbackURL($0) }
+            if let ownURL, ownAnswer.data?.freeTrialInfo == nil {
+                let served = (ownAnswer.data?.resolvedAudioQuality?.rawValue ?? ownAnswer.data?.level)
+                    .flatMap(AudioQuality.init(rawValue:))
+                if goal.meetsTier(served) {
+                    PlaybackDiagnostics.note("  preferOrigin hit \(track.provider.rawValue) \(served?.rawValue ?? "?")")
+                    return Resolution(url: ownURL, data: ownAnswer.data, attemptedSources: [],
+                                      failure: PlaybackFailure(platform: platformName(track), official: nil),
+                                      official: ownAnswer)
+                }
+            }
+        }
+        let resolvedPreAnswered = preAnswered
         let officialEntries: [@Sendable () async -> QualityRace.Answer<Candidate>] = asksOwn ? [{
             let official: Official
-            if let known { official = known } else { official = await Self.official(box.track) }
+            if let resolvedPreAnswered { official = resolvedPreAnswered } else { official = await Self.official(box.track) }
             return await MainActor.run {
                 let url = official.data?.url.flatMap { box.track.playbackURL($0) }
                 guard url != nil, official.data?.freeTrialInfo == nil else {

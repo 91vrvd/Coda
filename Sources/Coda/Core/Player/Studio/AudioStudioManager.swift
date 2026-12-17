@@ -164,6 +164,10 @@ final class AudioStudioManager: ObservableObject {
     }
 
     var currentRenderConfiguration: StudioRenderConfiguration {
+        // Pure Vanilla Mode bypasses all Studio FX and pitch/speed DSP for stock dry playback & lowest power.
+        if !SettingsManager.shared.enhancedFeaturesEnabled {
+            return StudioRenderConfiguration()
+        }
         // Low-power mode suspends heavy visualizers and optional EQ/Reverb/Spatial FX,
         // but ALWAYS honors explicit user pitch/speed/varispeed tuning so 升降调 never silently breaks.
         if SettingsManager.shared.lowPowerMode {
