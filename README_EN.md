@@ -7,7 +7,7 @@
 <h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition (91vrvd Fork)</h3>
 
 <p align="center">
-  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">Downloads</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 Report Bug / Request Feature</a>
+  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">Downloads</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 Report Bug / Request Feature</a> · <a href="https://ifdian.net/a/91vrvd">❤️ Sponsor / Custom Dev (Afdian)</a>
 </p>
 
 <p align="center">
@@ -233,6 +233,23 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1` and `v1.1.1`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
+
+---
+
+## ❤️ Sponsor & 1-on-1 Custom Development (Afdian)
+
+Coda 7obu Enhanced is free and open-source. If you enjoy using it, you can support ongoing development on **Afdian (爱发电)** — or pick the **Custom Development** tier if you would like dedicated device optimization or personalized feature customization:
+
+👉 **Afdian Page: [https://ifdian.net/a/91vrvd](https://ifdian.net/a/91vrvd)**
+
+| Tier | Amount | Details |
+| :--- | :--- | :--- |
+| **☀️ Small Sun (小太阳)** | `¥5 / mo` | Buy me a drink to support ongoing development · Public thank-you list |
+| **🌟 Big Sun (大太阳)** | `¥20 / mo` | Buy me a coffee to support continued work · Public thank-you list |
+| **🛠️ Custom Dev (专属定制)** | `¥100 / mo` | Deep device optimization & custom feature upgrades tailored to your needs (message on Afdian after sponsoring) |
+| **💖 Custom Amount (自选金额)** | `Any amount` | Repeatable one-time or flexible support |
+
+> Sponsorship is completely voluntary; the open-source releases remain 100% free.
 
 ---
 

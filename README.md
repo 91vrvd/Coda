@@ -7,7 +7,7 @@
 <h3 align="center">好的音乐，没有“围墙” · 全场景专业听歌、动态歌词、K 歌与高潮速听增强版（91vrvd Fork）</h3>
 
 <p align="center">
-  <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">下载安装包</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 问题反馈 / 提建议</a>
+  <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">下载安装包</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 问题反馈 / 提建议</a> · <a href="https://ifdian.net/a/91vrvd">❤️ 爱发电赞助 / 专属定制</a>
 </p>
 
 <p align="center">
@@ -241,6 +241,23 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1` 每一轮功能升级与真机 Bug 根治记录）请查看：
 - 中文更新日志：[CHANGELOG.md](CHANGELOG.md)
 - English Changelog：[CHANGELOG_EN.md](CHANGELOG_EN.md)
+
+---
+
+## ❤️ 赞助支持与专属定制（爱发电）
+
+Coda 7obu 增强版坚持开源免费更新维护。如果这个软件让你的听歌体验更好，欢迎通过 **爱发电** 请我喝一瓶快乐水或一杯咖啡；如果你有**专属功能开发或设备深度优化**需求，也可以直接拍「专属定制」档位付款并在爱发电私信沟通需求：
+
+👉 **爱发电主页：[https://ifdian.net/a/91vrvd](https://ifdian.net/a/91vrvd)**
+
+| 方案档位 | 金额 | 说明与权益 |
+| :--- | :--- | :--- |
+| **☀️ 小太阳** | `¥5 / 月` | 请我喝一瓶快乐水，支持持续创作 · 无偿支持，加入公开鸣谢名单 |
+| **🌟 大太阳** | `¥20 / 月` | 请我喝一杯咖啡，支持更好创作 · 无偿支持，加入公开鸣谢名单 |
+| **🛠️ 专属定制** | `¥100 / 月` | 针对你所提的要求，对你的设备进行深度优化与深度升级，专属为你定制想要的功能（付款后爱发电私信沟通） |
+| **💖 自选金额** | `随心发电` | 支持反复发电，任意金额随心支持 |
+
+> 所有赞助均为完全自愿行为，开源版本本身永久免费。
 
 ---
 
