@@ -247,9 +247,9 @@ Coda 7obu Enhanced is free and open-source. If you enjoy using it, you can suppo
 | **☀️ Small Sun (小太阳)** | `¥5 / mo` | Buy me a drink to support ongoing development · Public thank-you list |
 | **🌟 Big Sun (大太阳)** | `¥20 / mo` | Buy me a coffee to support continued work · Public thank-you list |
 | **🛠️ Custom Dev (专属定制)** | `¥100 / mo` | Deep device optimization & custom feature upgrades tailored to your needs (message on Afdian after sponsoring) |
-| **💖 Custom Amount (自选金额)** | `Any amount` | Repeatable one-time or flexible support |
+| **💖 Custom Amount (自选金额)** | `Any amount` | Repeatable custom-amount support; **any sponsorship of ¥100 or above qualifies for 1-on-1 custom feature development & device optimization** (message on Afdian after payment) |
 
-> Sponsorship is completely voluntary; the open-source releases remain 100% free.
+> 💡 **Custom Dev Note:** Whether you pick the ¥100 Custom Dev tier or enter **¥100 or more** via Custom Amount, you qualify for 1-on-1 custom feature development and device optimization. Sponsorship is completely voluntary; the open-source releases remain 100% free.
 
 ---
 
