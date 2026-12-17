@@ -1,0 +1,37 @@
+{
+  "name": "Coda",
+  "subtitle": "Coda 7obu 增强版 · Native music client",
+  "description": "Coda 是独立维护的原生音乐客户端，应用不内置任何音乐平台，平台与音源由用户自行安装的第三方插件提供。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client. No music service is built in; services and audio sources come from third-party plugins you install yourself. The iOS IPA requires signing before installation.",
+  "iconURL": "https://raw.githubusercontent.com/91vrvd/Coda/main/docs/assets/icon.png",
+  "website": "https://github.com/91vrvd/Coda",
+  "tintColor": "#EC4949",
+  "featuredApps": ["wow.caicai.coda"],
+  "apps": [
+    {
+      "name": "Coda",
+      "bundleIdentifier": "wow.caicai.coda",
+      "developerName": "Wow-CaiCai · 91vrvd",
+      "subtitle": "Coda 7obu 增强版 · Native music client",
+      "localizedDescription": "原生播放、歌词与歌单管理。在「设置 › 插件」安装插件后接入音乐平台，可用功能由插件决定。安装前需对 IPA 签名。\n\nNative playback, lyrics and playlists. Add plugins in Settings to connect music services; available features depend on the plugin. Sign the IPA with an applicable sideloading tool before installation.",
+      "iconURL": "https://raw.githubusercontent.com/91vrvd/Coda/main/docs/assets/icon.png",
+      "tintColor": "#EC4949",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "1.2.0",
+          "buildVersion": "120",
+          "marketingVersion": "1.2.0",
+          "date": "2026-12-17",
+          "localizedDescription": "# Coda 7obu 增强版 `v1.2.0`（Build 120）\n\n> 面向 Mac（**Apple Silicon + Intel 通用双架构**）、iPhone / iPad（iOS 16–27）与 Apple CarPlay 的全平台大版本更新。\n> **合规声明**：本公开版严格遵循方案 A 最高合规标准——**零内置第三方平台插件（`.codaplugin`）、零内置自定义音源脚本、零预设第三方仓库地址**；安装后请在「设置 → 插件 / 自定义源管理」按需导入合法来源，或开启「本地音乐」直接扫描本机离线音频。\n\n## ✨ v1.2.0 核心新增与重磅升级\n- **🖥️ macOS Universal 通用双架构（Apple Silicon + Intel `x86_64`）**：原生同时支持 M 系列与 Intel 芯片 Mac，下载 `Coda-1.2.0-macOS-Universal.zip` 解压拖入应用程序即可使用（如首次提示隔离，执行一次 `xattr -cr /Applications/Coda.app`）。\n- **📲 AltStore / SideStore 官方软件源（`altstore.json`）**：支持在 AltStore / SideStore 中一次订阅、后续版本自动检查更新：\n  - Release 永久源：`https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`\n  - GitHub Raw 镜像：`https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`\n- **🍃 纯净原版模式（连点 3 次版本号彩蛋）**：在「设置 → 关于」可一键关闭并隐藏全部增强功能回归轻快原版极致省电；随时在「关于」页连点版本号 3 次即可重新唤醒。\n- **🧭 Apple Music (iOS 26) 滚动收缩底栏 + 底部导航三选一 + Safari 收缩重构**：全新单一连续液态玻璃几何收缩动效（无跳变、无触底回弹抖动），支持在「标准底栏 / Apple Music 风格 / Safari 极简胶囊」间自由切换。\n- **🎵 0ms 真无缝切歌 + 离线下载自动写入封面与 ID3/FLAC 标签**：重构双通道播放引擎实现真无缝切歌、防爆音 S 曲线平滑起停与已缓存曲目极速定位；离线下载自动内嵌高清封面与元数据标签。\n- **🚗 智能蓝牙设备分级（车载 vs 耳机）+ Apple CarPlay 实时歌词**：自动区分车载蓝牙与普通耳机（支持逐设备手动指定），戴耳机绝不误弹驾驶模式，手动退出后本次连接锁死不反复抢占主界面；Apple CarPlay 正在播放页全面支持实时歌词与「词」入口。\n- **🖼️ iOS 26+ 锁屏全屏动态封面 & 跨区动态封面增强**：支持 iOS 26+ 锁屏大封面全屏与动态视频封面；动态封面新增 `cn → hk → us` 多区匹配、Mac/iPad 适配与无官方视频时的轻呼吸动效兜底。\n- **📂 本机音频扫描（默认关闭）、跨平台「聚合漫游」电台 & 自定义音源一键测速排序**：支持按需扫描本机 `MP3/FLAC/M4A/WAV` 及同名 `.lrc` 歌词（与音乐库「最近播放」区块均默认关闭，按需在设置开启）；推荐页新增多平台自由组合的「聚合漫游」；自定义源管理支持一键并发测速并自动按延迟由快到慢排序。\n- **🛠️ 设置页全面重构 & 内置爱发电赞助/专属定制页**：按场景归类整理全部设置项并去除重复入口；在「设置」与「关于」内置爱发电赞助与 `≥ ¥100` 1 对 1 专属定制入口（`https://ifdian.net/a/91vrvd`）。\n\n## 🐛 关键修复与性能治理\n- **根治 iOS 后台锁屏状态 55% 主线程 CPU 飙升与 GPU 崩溃**：动态封面帧生成移出主线程且后台立即拦截，暂停后台视频与动效层，显著降低发热耗电。\n- **根治 macOS 26 底部左右空白胶囊与首页流动封面 581–847ms 卡顿**：修复 Mac 底部双侧捷径胶囊空白占位与首页掉帧，收紧全端图片缓存内存上限。\n- **iOS 16–27 与容器侧载稳定性加固**：补齐 `coda://` URL Scheme，强化 iOS 16.6+ 至 iOS 27 及 LiveContainer / zContainer 侧载兼容。\n- **播放页体验打磨**：歌词界面点击左上角小封面直接切回大封面（同时完整保留点击大封面跳转专辑详情页），美化 Folia 动态歌词底部播控栏。\n\n---\n\n## English Summary (`v1.2.0`)\n- **macOS Universal (`arm64` + `x86_64`)**: `Coda-1.2.0-macOS-Universal.zip` runs natively on both Apple Silicon and Intel Macs.\n- **AltStore / SideStore Source**: Add `https://github.com/91vrvd/Coda/releases/latest/download/altstore.json` (or `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`) for automatic iOS updates.\n- **Major Features**: Pure Vanilla Mode (triple-tap Version in About to restore), Apple Music iOS 26 continuous Liquid Glass collapsible bottom bar + 3-way tab bar picker + rebuilt Safari scroll-collapse, true 0 ms gapless playback & automatic ID3/FLAC artwork tagging on downloads, Smart Bluetooth `Car vs Headphones` classification + CarPlay live lyrics, iOS 26+ full-screen animated Lock Screen covers & multi-region (`cn → hk → us`) motion covers with breathing fallback, opt-in local audio scanner (`MP3/FLAC/M4A/WAV` + `.lrc`, OFF by default), cross-platform Aggregate Roaming radio, one-tap Custom Source latency probing & fastest-first auto-sorting, reorganized Settings, and in-app Afdian sponsorship & custom dev (`≥ ¥100`) page.\n- **Critical Fixes**: Eliminated iOS background 55% main-thread CPU spike & GPU crash, fixed macOS 26 blank side bottom capsules & 581–847 ms Mac home flowing-cover stalls, tightened image cache caps, added `coda://` URL scheme & iOS 16–27/container hardening, added lyrics mini-cover tap back to large cover (preserving large cover → album page), and polished the Folia bottom dock.\n- **Clean Distribution**: Zero bundled `.codaplugin` files, zero bundled audio-source JSON scripts, and empty default source/plugin repositories.",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.2.0/Coda-1.2.0-iOS.ipa",
+          "size": 22983499,
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ]
+}
