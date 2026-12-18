@@ -11,6 +11,7 @@ struct NowPlayingPortraitArtwork: View {
     let image: PlatformImage?
     let isArtworkPage: Bool
     let isPlaying: Bool
+    var rippleTransition: RippleCoverTransition? = nil
 
     @State private var bounceScale: CGFloat = 1
 
@@ -28,6 +29,12 @@ struct NowPlayingPortraitArtwork: View {
                     Image(systemName: "music.note")
                         .font(.system(size: 48, weight: .light))
                         .foregroundStyle(.white.opacity(0.3))
+                }
+            }
+            .overlay {
+                if let rippleTransition {
+                    RippleCoverTransitionView(transition: rippleTransition)
+                        .allowsHitTesting(false)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

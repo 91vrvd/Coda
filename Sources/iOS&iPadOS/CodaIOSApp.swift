@@ -64,3 +64,135 @@ extension CarPlaySceneDelegate {
         CarPlayConnector.shared.didDisconnect()
     }
 }
+
+// MARK: - Shortcuts / Siri App Intents (ported from Heartbeat)
+
+import AppIntents
+
+struct CodaPlaylistEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "歌单" }
+    static var defaultQuery = CodaPlaylistEntityQuery()
+
+    let id: Int
+    let name: String
+
+    var displayRepresentation: DisplayRepresentation {
+        DisplayRepresentation(title: "\(name)")
+    }
+}
+
+struct CodaPlaylistEntityQuery: EntityStringQuery {
+    func entities(for identifiers: [Int]) async throws -> [CodaPlaylistEntity] {
+        let playlists = await SiriPlaybackBridge.shared.playlists()
+        return identifiers.compactMap { id in
+            playlists.first(where: { $0.id == id }).map { CodaPlaylistEntity(id: $0.id, name: $0.name) }
+        }
+    }
+
+    func entities(matching string: String) async throws -> [CodaPlaylistEntity] {
+        let playlists = await SiriPlaybackBridge.shared.playlists()
+        let spoken = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return playlists.map { CodaPlaylistEntity(id: $0.id, name: $0.name) } }
+        let exact = playlists.filter { $0.name == spoken }
+        if !exact.isEmpty { return exact.map { CodaPlaylistEntity(id: $0.id, name: $0.name) } }
+        return playlists
+            .filter { $0.name.localizedCaseInsensitiveContains(spoken) || spoken.localizedCaseInsensitiveContains($0.name) }
+            .map { CodaPlaylistEntity(id: $0.id, name: $0.name) }
+    }
+
+    func suggestedEntities() async throws -> [CodaPlaylistEntity] {
+        await SiriPlaybackBridge.shared.playlists().map { CodaPlaylistEntity(id: $0.id, name: $0.name) }
+    }
+}
+
+struct ResumePlaybackIntent: AppIntent {
+    static var title: LocalizedStringResource { "继续播放" }
+    static var openAppWhenRun: Bool { true }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await SiriPlaybackBridge.shared.resume())")
+    }
+}
+
+struct PausePlaybackIntent: AppIntent {
+    static var title: LocalizedStringResource { "暂停播放" }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(SiriPlaybackBridge.shared.pause())")
+    }
+}
+
+struct NextTrackIntent: AppIntent {
+    static var title: LocalizedStringResource { "下一首" }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(SiriPlaybackBridge.shared.next())")
+    }
+}
+
+struct PreviousTrackIntent: AppIntent {
+    static var title: LocalizedStringResource { "上一首" }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(SiriPlaybackBridge.shared.previous())")
+    }
+}
+
+struct PlayDailyRecommendationsIntent: AppIntent {
+    static var title: LocalizedStringResource { "播放每日推荐" }
+    static var openAppWhenRun: Bool { true }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await SiriPlaybackBridge.shared.playDailyRecommendations())")
+    }
+}
+
+struct PlayLikedSongsShuffledIntent: AppIntent {
+    static var title: LocalizedStringResource { "随机播放我喜欢的音乐" }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await SiriPlaybackBridge.shared.playLikedSongs(shuffle: true))")
+    }
+}
+
+struct PlayLikedSongsInOrderIntent: AppIntent {
+    static var title: LocalizedStringResource { "顺序播放我喜欢的音乐" }
+    static var openAppWhenRun: Bool { true }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await SiriPlaybackBridge.shared.playLikedSongs(shuffle: false))")
+    }
+}
+
+struct PlayPlaylistIntent: AppIntent {
+    static var title: LocalizedStringResource { "播放歌单" }
+    static var openAppWhenRun: Bool { true }
+
+    @Parameter(title: "歌单")
+    var playlist: CodaPlaylistEntity
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("播放歌单 \(\.$playlist)")
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(await SiriPlaybackBridge.shared.playPlaylist(id: playlist.id, name: playlist.name))")
+    }
+}
+
+struct ToggleChorusPreviewIntent: AppIntent {
+    static var title: LocalizedStringResource { "切换高潮速听连播" }
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        .result(dialog: "\(SiriPlaybackBridge.shared.toggleChorusPreview())")
+    }
+}

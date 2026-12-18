@@ -830,15 +830,27 @@ public struct IOSMainWindow: View {
         return settings.iosBottomBarStyle
     }
 
+    /// On iOS 26+, `.native` and `.appleMusicCollapsible` use Apple's genuine native Liquid Glass
+    /// `TabView` + `tabViewBottomAccessory` (with `.tabBarMinimizeBehavior(.onScrollDown)` driving silky
+    /// native morphing collapse). `.safariCompact` ALWAYS renders our custom Safari compact glass capsule
+    /// on all iOS versions (16–27). On iOS 16–18, `.appleMusicCollapsible` renders our custom collapsible bar.
     private var usesCustomBottomBar: Bool {
-        activeBottomBarStyle != .native
+        if activeBottomBarStyle == .safariCompact {
+            return true
+        }
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            return false
+        }
+        #endif
+        return activeBottomBarStyle == .appleMusicCollapsible
     }
 
     private var customBottomBarClearance: CGFloat {
         switch activeBottomBarStyle {
         case .native: return 0
         case .safariCompact: return 74
-        case .appleMusicCollapsible: return 126
+        case .appleMusicCollapsible: return usesCustomBottomBar ? 126 : 0
         }
     }
 
@@ -1123,31 +1135,25 @@ public struct IOSMainWindow: View {
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        ZStack(alignment: .bottom) {
+        let shouldMinimizeOnScroll = activeBottomBarStyle == .appleMusicCollapsible
+            && settings.safariBarScrollCollapseEnabled
+            && !isPhoneLandscape
+        let hidesNativeBar = isPhoneLandscape || activeBottomBarStyle == .safariCompact
+        return ZStack(alignment: .bottom) {
             iOS26TabView
-                .tabBarMinimizeBehavior(.never)
+                .tabBarMinimizeBehavior(shouldMinimizeOnScroll ? .onScrollDown : .never)
                 // Turned, the tab bar gives way to `LandscapeChromeBar`. Neither is done with
                 // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
                 // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
                 // being found as the Now Playing zoom source, so the player grew out of, and
                 // shrank back into, the middle of the screen.
                 .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : customBottomBarClearance)
-                .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape || usesCustomBottomBar))
+                .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
 
             if activeBottomBarStyle == .safariCompact {
                 SafariCompactBottomBar(
                     selectedTab: tabSelection,
                     onReselect: popToRoot,
-                    transitionNamespace: nowPlayingTransition
-                )
-                .padding(.bottom, 6)
-            } else if activeBottomBarStyle == .appleMusicCollapsible {
-                AppleMusicCollapsibleTabBar(
-                    selectedTab: tabSelection,
-                    onReselect: popToRoot,
-                    onOpenSearch: {
-                        searchPath = []
-                    },
                     transitionNamespace: nowPlayingTransition
                 )
                 .padding(.bottom, 6)
@@ -1607,6 +1613,7 @@ private struct QuickHubSheetModifier: ViewModifier {
     let enabled: Bool
     let player: PlayerService
     @ObservedObject private var quickHub = StudioQuickHubController.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: Binding(
@@ -1615,6 +1622,8 @@ private struct QuickHubSheetModifier: ViewModifier {
         )) {
             StudioQuickHubSheet()
                 .environmentObject(player)
+                .environmentObject(settings)
+                .environmentObject(AccountStore.shared)
         }
     }
 }

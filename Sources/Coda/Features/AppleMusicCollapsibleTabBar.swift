@@ -22,6 +22,7 @@ struct AppleMusicCollapsibleTabBar: View {
     var transitionNamespace: Namespace.ID
 
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var scrollController = SafariBarScrollController.shared
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -67,12 +68,28 @@ struct AppleMusicCollapsibleTabBar: View {
         settings.safariBarScrollCollapseEnabled && scrollController.isCollapsed
     }
 
+    private var visibleLeadingKinds: [LeadingKind] {
+        settings.appleMusicBarShowSearchTab ? [.home, .explore, .search] : [.home, .explore]
+    }
+
     private var leadingSelection: LeadingKind? {
         switch selectedTab {
         case .home: return .home
-        case .search: return activeLeadingKind == .search ? .search : .explore
+        case .search:
+            return (settings.appleMusicBarShowSearchTab && activeLeadingKind == .search) ? .search : .explore
         case .library: return nil
         }
+    }
+
+    private var activeLiveLyricText: String? {
+        guard settings.appleMusicBarLiveLyricsEnabled,
+              player.hasCurrentTrack,
+              let lyrics = player.lyrics,
+              !lyrics.lines.isEmpty,
+              let idx = lyricsCursor.activeIndex,
+              lyrics.lines.indices.contains(idx) else { return nil }
+        let line = lyrics.lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? nil : line
     }
 
     private var collapsedLeadingIcon: String {
@@ -132,26 +149,29 @@ struct AppleMusicCollapsibleTabBar: View {
                 // When collapsed, mini player drops smoothly straight down (`y = 0`) into the center slot.
                 let miniOffsetY: CGFloat = isCollapsed ? 0 : -(expandedTabHeight + expandedRowGap)
 
-                CompatLiquidGlassContainer(spacing: 12) {
-                    ZStack(alignment: .bottom) {
-                        // 1. Bottom-leading continuous morphing tab capsule:
-                        //    Wide `[推荐 | 探索 | 搜索]` smoothly shrinks right-to-left into `[🏠]` circle.
+                // Position each floating surface inside its own exact hit-test frame (NO full-width
+                // `maxWidth: .infinity` wrapper on `continuousMiniPlayer` at higher `zIndex`) so
+                // expanding/collapsing Now Playing NEVER blocks taps on the Home or Library orbs (Issue #17).
+                ZStack(alignment: .bottom) {
+                    HStack(alignment: .bottom, spacing: sideGap) {
+                        // 1. Bottom-leading continuous morphing tab capsule
                         morphingLeadingCapsule(width: leftWidth, height: leftHeight)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                            .zIndex(3)
 
-                        // 2. Bottom-trailing anchored Library circle (`音乐库`):
-                        //    Stays pinned on the right throughout expansion & collapse.
+                        Spacer(minLength: 0)
+
+                        // 2. Bottom-trailing anchored Library circle (`音乐库`)
                         libraryCircleButton(diameter: rightDiameter)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-
-                        // 3. Continuous floating mini-player capsule:
-                        //    Drops straight down & narrows inward to nestle between left & right orbs.
-                        continuousMiniPlayer(width: miniWidth, height: miniHeight)
-                            .offset(x: dragOffsetX * 0.24, y: miniOffsetY)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .zIndex(2)
+                            .zIndex(3)
                     }
+                    .frame(width: totalWidth, height: max(leftHeight, rightDiameter), alignment: .bottom)
+
+                    // 3. Continuous floating mini-player capsule (strictly sized to `miniWidth × miniHeight`)
+                    continuousMiniPlayer(width: miniWidth, height: miniHeight)
+                        .offset(x: dragOffsetX * 0.24, y: miniOffsetY)
+                        .zIndex(2)
                 }
+                .frame(width: totalWidth, height: totalContainerHeight, alignment: .bottom)
             }
             .frame(height: totalContainerHeight)
         }
@@ -168,9 +188,9 @@ struct AppleMusicCollapsibleTabBar: View {
 
     private func morphingLeadingCapsule(width: CGFloat, height: CGFloat) -> some View {
         ZStack {
-            // Expanded 3-tab selector (smoothly fades & scales down as capsule contracts leftward)
+            // Expanded tab selector (2 tabs [推荐 | 探索] by default, or 3 tabs with Search toggle)
             HStack(spacing: 0) {
-                ForEach(LeadingKind.allCases, id: \.self) { kind in
+                ForEach(visibleLeadingKinds, id: \.self) { kind in
                     let isSelected = leadingSelection == kind
                     Button {
                         selectLeading(kind)
@@ -263,17 +283,42 @@ struct AppleMusicCollapsibleTabBar: View {
         return HStack(spacing: isCollapsed ? 8 : 10) {
             coverThumb(size: thumbSize, cornerRadius: thumbRadius)
 
-            VStack(alignment: .leading, spacing: 1.5) {
-                Text(player.currentTrack?.name ?? "未在播放")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Text(player.currentTrack?.artistNames ?? "点击挑选歌曲开始播放")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            let titleText = player.currentTrack?.name ?? "未在播放"
+            let subtitleText = activeLiveLyricText ?? player.currentTrack?.artistNames ?? "点击挑选歌曲开始播放"
+            if settings.titleMarqueeEnabled && !settings.lowPowerMode && player.hasCurrentTrack && scenePhase == .active {
+                SyncedMarqueePair(
+                    resetKey: "amBar:\(player.currentTrack?.id ?? 0):\(titleText):\(subtitleText)",
+                    spacing: 1.5,
+                    alignment: .leading,
+                    showsSecondary: true,
+                    pauseDuration: 1.6,
+                    speed: 30
+                ) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                } secondary: {
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(activeLiveLyricText != nil ? Theme.accent : .secondary)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(activeLiveLyricText != nil ? Theme.accent : .secondary)
+                        .lineLimit(1)
+                        .animation(.easeInOut(duration: 0.18), value: activeLiveLyricText)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: isCollapsed ? 0 : 2) {
                 // Previous track button collapses smoothly in width & opacity when tucked between orbs

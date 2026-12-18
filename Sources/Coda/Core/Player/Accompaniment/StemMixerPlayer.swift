@@ -40,11 +40,7 @@ final class StemMixerPlayer: ObservableObject {
     private var varispeed = AVAudioUnitVarispeed()
     private var timePitch: AVAudioUnitTimePitch = {
         let node = AVAudioUnitTimePitch()
-        #if os(iOS)
-        node.overlap = 24.0
-        #else
-        node.overlap = 32.0
-        #endif
+        node.configureStudioPitchQuality()
         return node
     }()
     private let studioChain = StudioAudioChain(includeOutputLimiter: true)
@@ -120,6 +116,7 @@ final class StemMixerPlayer: ObservableObject {
     func applyStudioConfiguration(_ config: StudioRenderConfiguration) {
         varispeed.rate = min(max(config.varispeedRate, 0.25), 4.0)
         varispeed.bypass = !config.isVarispeedActive
+        timePitch.configureStudioPitchQuality()
         timePitch.rate = min(max(config.rate, 0.25), 4.0)
         timePitch.pitch = min(max(config.pitchCents, -2400), 2400)
         timePitch.bypass = !config.isTimePitchActive

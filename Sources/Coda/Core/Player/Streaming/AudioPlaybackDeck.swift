@@ -106,7 +106,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
         get { outputVolume }
         set {
             outputVolume = newValue
-            if isReady { player?.volume = newValue }
+            player?.volume = newValue
         }
     }
 
@@ -235,11 +235,12 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
 
     func resetAutoMixEqualizer() { setAutoMixEqualizer(lowGain: 0, midGain: 0, highGain: 0) }
 
-    func pause() {
+    func pause(immediate: Bool = false) {
         wantsPlayback = false
-        // A muted initial load or seek keeps decoding until it can settle at the requested sample.
-        if !isSeeking, loadContinuation == nil {
-            player?.pause()
+        // A muted initial load or seek keeps decoding until it can settle at the requested sample,
+        // unless an OS audio interruption requires immediately releasing hardware IO.
+        if immediate || (!isSeeking && loadContinuation == nil) {
+            player?.pause(immediate: immediate)
             if hasCurrentItem { transition(to: .paused) }
         }
     }

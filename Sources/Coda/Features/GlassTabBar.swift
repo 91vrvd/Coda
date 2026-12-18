@@ -242,6 +242,8 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     let presentation: Presentation
     /// Marks the bar as the Now Playing zoom source (bars that draw their own glass).
     var transitionNamespace: Namespace.ID? = nil
@@ -277,6 +279,7 @@ struct IOSMiniPlayerBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel(nowPlayingAccessibilityLabel)
             .accessibilityHint("打开正在播放")
+            .accessibilityIdentifier("iosMiniPlayerOpenButton")
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
@@ -302,8 +305,25 @@ struct IOSMiniPlayerBar: View {
         .animation(nil, value: presentation.isInline)
     }
 
+    private var activeLiveLyricText: String? {
+        guard settings.enhancedFeaturesEnabled,
+              settings.appleMusicBarLiveLyricsEnabled,
+              player.hasCurrentTrack,
+              let lyrics = player.lyrics,
+              !lyrics.lines.isEmpty,
+              let idx = lyricsCursor.activeIndex,
+              lyrics.lines.indices.contains(idx) else { return nil }
+        let line = lyrics.lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return line.isEmpty ? nil : line
+    }
+
     private var trackSummary: some View {
-        HStack(spacing: presentation.isInline ? 8 : 10) {
+        let titleText = player.currentTrack?.name ?? String(localized: "未在播放")
+        let subtitleText = activeLiveLyricText ?? player.currentTrack?.artistNames ?? "Coda"
+        let subtitleColor: Color = activeLiveLyricText != nil
+            ? Theme.accent
+            : (ink.map { $0.opacity(0.6) } ?? .secondary)
+        return HStack(spacing: presentation.isInline ? 8 : 10) {
             CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                 .frame(
                     width: artworkSize,
@@ -312,18 +332,40 @@ struct IOSMiniPlayerBar: View {
                 .clipShape(RoundedRectangle(cornerRadius: presentation.isInline ? 6 : Theme.Radius.small, style: .continuous))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
-            VStack(alignment: .leading, spacing: 1) {
-                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(ink ?? .primary)
-                    .lineLimit(1)
+            if settings.titleMarqueeEnabled && !settings.lowPowerMode && player.hasCurrentTrack {
+                SyncedMarqueePair(
+                    resetKey: "mini:\(player.currentTrack?.id ?? 0):\(titleText):\(subtitleText)",
+                    spacing: 1,
+                    alignment: .leading,
+                    showsSecondary: true,
+                    pauseDuration: 1.6,
+                    speed: 30
+                ) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink ?? .primary)
+                        .lineLimit(1)
+                } secondary: {
+                    Text(subtitleText)
+                        .font(presentation.isInline ? .caption2 : .caption)
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(titleText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(ink ?? .primary)
+                        .lineLimit(1)
 
-                Text(player.currentTrack?.artistNames ?? "Coda")
-                    .font(presentation.isInline ? .caption2 : .caption)
-                    .foregroundStyle(ink.map { $0.opacity(0.6) } ?? .secondary)
-                    .lineLimit(1)
+                    Text(subtitleText)
+                        .font(presentation.isInline ? .caption2 : .caption)
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -313,6 +313,7 @@ struct LocalPlaylistDetailView: View {
     var body: some View {
         Group {
             if let playlist {
+                ScrollViewReader { scrollProxy in
                 List {
                     Section {
                         VStack(spacing: 14) {
@@ -436,6 +437,8 @@ struct LocalPlaylistDetailView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .id(track.id)
+                                .overlay { TrackLocateHighlightOverlay(trackID: track.id) }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) {
                                         store.removeTrack(trackID: track.id, from: playlistID)
@@ -510,6 +513,21 @@ struct LocalPlaylistDetailView: View {
                 }
                 .sheet(isPresented: $showImportDownloads) {
                     ImportDownloadsToLocalPlaylistSheet(playlistID: playlistID)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if let playingID = player.currentTrack?.id,
+                       filteredTracks.contains(where: { $0.id == playingID }) {
+                        LocatePlayingTrackButton {
+                            withAnimation(.easeInOut(duration: 0.35)) {
+                                scrollProxy.scrollTo(playingID, anchor: .center)
+                            }
+                            TrackLocateCoordinator.shared.pulse(trackID: playingID)
+                        }
+                        .padding(.trailing, 18)
+                        .padding(.bottom, 22)
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                }
                 }
             } else {
                 Text("歌单已删除")

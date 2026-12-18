@@ -6,6 +6,16 @@ import UIKit
 import AppKit
 #endif
 
+@MainActor
+func copyTextToPasteboard(_ text: String) {
+    #if os(iOS)
+    UIPasteboard.general.string = text
+    #elseif os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType: .string)
+    #endif
+}
+
 /// Horizontally loops overflowing title and optional subtitle lines in sync:
 /// both pause for `pauseDuration` (default 3s) before scrolling left; when both
 /// overflow, whichever finishes first stops at the leading edge and waits for

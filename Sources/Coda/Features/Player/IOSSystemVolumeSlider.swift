@@ -190,8 +190,29 @@ struct IOSSystemVolumeSlider: View {
 
         override func volumeSliderRect(forBounds bounds: CGRect) -> CGRect { bounds }
 
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if let slider = findVolumeSlider(in: self) {
+                slider.isContinuous = true
+                slider.isUserInteractionEnabled = true
+                slider.accessibilityLabel = "系统音量"
+            }
+        }
+
+        override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+            bounds.insetBy(dx: -8, dy: -12).contains(point)
+        }
+
+        private func findVolumeSlider(in root: UIView) -> UISlider? {
+            if let slider = root as? UISlider { return slider }
+            for child in root.subviews {
+                if let found = findVolumeSlider(in: child) { return found }
+            }
+            return nil
+        }
+
         func nudgeVolume(by delta: Float) {
-            guard let slider = subviews.compactMap({ $0 as? UISlider }).first else { return }
+            guard let slider = findVolumeSlider(in: self) else { return }
             let next = min(max(slider.value + delta, 0), 1)
             slider.setValue(next, animated: true)
             slider.sendActions(for: .valueChanged)
@@ -204,7 +225,7 @@ struct IOSSystemVolumeSlider: View {
             let minimum = Self.trackImage(height: height, color: .white)
             let maximum = Self.trackImage(height: height,
                                           color: .white.withAlphaComponent(NowPlayingSliderStyle.trackOpacity))
-            let normalThumb = Self.thumbImage(diameter: max(12, NowPlayingSliderStyle.hoveringThumbDiameter))
+            let normalThumb = Self.thumbImage(diameter: max(14, NowPlayingSliderStyle.hoveringThumbDiameter))
             let draggingThumb = Self.thumbImage(diameter: NowPlayingSliderStyle.draggingThumbDiameter)
             for state: UIControl.State in [.normal, .highlighted, .disabled] {
                 setMinimumVolumeSliderImage(minimum, for: state)
@@ -212,7 +233,7 @@ struct IOSSystemVolumeSlider: View {
                 setVolumeThumbImage(state == .highlighted ? draggingThumb : normalThumb, for: state)
             }
             // Keep VoiceOver on the native adjustable control.
-            subviews.compactMap { $0 as? UISlider }.first?.accessibilityLabel = "系统音量"
+            findVolumeSlider(in: self)?.accessibilityLabel = "系统音量"
         }
 
         private static func trackImage(height: CGFloat, color: UIColor) -> UIImage {

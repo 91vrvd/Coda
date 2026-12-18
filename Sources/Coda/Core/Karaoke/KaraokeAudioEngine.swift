@@ -210,6 +210,9 @@ final class KaraokeAudioEngine: ObservableObject {
     private var reviewVocalReverb: AVAudioUnitReverb?
     private var reviewAutoGainDB: Float = 14.0
     private var reviewStartOffset: TimeInterval = 0
+    #if os(iOS)
+    private var didActivateAudioSession = false
+    #endif
 
     private final class CaptureControlBridge: @unchecked Sendable {
         let queue: DispatchQueue
@@ -474,6 +477,7 @@ final class KaraokeAudioEngine: ObservableObject {
             try session.setCategory(.playAndRecord, mode: .default, options: options)
             try session.setPreferredIOBufferDuration(routeKind == .wiredHeadphones ? 0.005 : 0.012)
             try session.setActive(true)
+            didActivateAudioSession = true
         } catch {
             errorMessage = "配置录音音频会话失败：\(error.localizedDescription)"
             RunLogStore.shared.log(category: .playback, level: .error, message: "K歌录音会话配置失败：\(error.localizedDescription)")
@@ -533,6 +537,7 @@ final class KaraokeAudioEngine: ObservableObject {
         // Always attach native TimePitch (bypassed at 原调 1.0x for zero latency) so key changes work live.
         let backingSum = AVAudioMixerNode()
         let timePitch = AVAudioUnitTimePitch()
+        timePitch.configureStudioPitchQuality()
         let needsTP = (pitchShiftSemitones != 0 || abs(playbackSpeed - 1.0) > 0.001)
         timePitch.rate = Float(min(max(playbackSpeed, 0.5), 2.0))
         timePitch.pitch = Float(pitchShiftSemitones) * 100
@@ -1013,6 +1018,7 @@ final class KaraokeAudioEngine: ObservableObject {
             try? session.setCategory(.playback, mode: .default, options: [])
         }
         try? session.setActive(true)
+        didActivateAudioSession = true
         #endif
         errorMessage = nil
 
@@ -1021,6 +1027,7 @@ final class KaraokeAudioEngine: ObservableObject {
         let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: outSR > 0 ? outSR : 48_000, channels: 2)!
         let sumMixer = AVAudioMixerNode()
         let tp = AVAudioUnitTimePitch()
+        tp.configureStudioPitchQuality()
         let needsTP = (pitchShiftSemitones != 0 || abs(playbackSpeed - 1.0) > 0.001)
         tp.rate = Float(min(max(playbackSpeed, 0.5), 2.0))
         tp.pitch = Float(pitchShiftSemitones) * 100
@@ -1187,6 +1194,7 @@ final class KaraokeAudioEngine: ObservableObject {
             try? session.setCategory(.playback, mode: .default, options: [])
         }
         try? session.setActive(true)
+        didActivateAudioSession = true
         #endif
 
         let vocalURL = KaraokeRecordingStore.shared.vocalURL(for: recording)
@@ -1345,12 +1353,15 @@ final class KaraokeAudioEngine: ObservableObject {
         currentTime = 0
         recordedDuration = 0
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        if (try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])) == nil {
-            try? session.setCategory(.playback, mode: .default, options: [])
+        if didActivateAudioSession {
+            didActivateAudioSession = false
+            let session = AVAudioSession.sharedInstance()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            if (try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])) == nil {
+                try? session.setCategory(.playback, mode: .default, options: [])
+            }
+            NowPlayingManager.shared.reassertRemoteCommands()
         }
-        try? session.setActive(true)
-        NowPlayingManager.shared.reassertRemoteCommands()
         #endif
     }
 

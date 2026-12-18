@@ -19,6 +19,7 @@ struct DrivingModePlayerView: View {
     @ObservedObject private var similarService = SimilarSongsService.shared
     @ObservedObject private var chorusLocator = ChorusLocatorService.shared
 
+    var availableWidth: CGFloat? = nil
     let onExitDrivingMode: () -> Void
     let onCloseNowPlaying: () -> Void
 
@@ -68,6 +69,8 @@ struct DrivingModePlayerView: View {
     }
 
     var body: some View {
+        let safeWidth = max(280, availableWidth ?? 560)
+        let columnWidth = min(safeWidth, 560)
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 12) {
                 topBar
@@ -82,12 +85,13 @@ struct DrivingModePlayerView: View {
                 centeredEffectsModule
                 centeredTuningModule
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .padding(.top, topSafePadding)
-            .padding(.bottom, 20)
-            .frame(maxWidth: 560)
+            .padding(.bottom, 36)
+            .frame(width: columnWidth)
             .frame(maxWidth: .infinity)
         }
+        .accessibilityIdentifier("drivingModeScrollView")
         .onAppear { applyKeepAwake(true) }
         .onDisappear { applyKeepAwake(false) }
         .onChange(of: settings.drivingModeKeepAwake) { enabled in
@@ -302,15 +306,54 @@ struct DrivingModePlayerView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .shadow(color: .black.opacity(0.35), radius: 8, y: 3)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(player.currentTrack?.name ?? "未播放歌曲")
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text(player.currentTrack?.artistNames.isEmpty == false ? (player.currentTrack?.artistNames ?? "") : "等待播放")
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.76))
-                    .lineLimit(1)
+            if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
+                SyncedMarqueePair(
+                    resetKey: "driving:\(track.provider.rawValue):\(track.id):\(track.name)",
+                    spacing: 3,
+                    alignment: .leading,
+                    showsSecondary: true,
+                    pauseDuration: 1.6,
+                    speed: 32
+                ) {
+                    Text(track.name)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                } secondary: {
+                    Text(track.artistNames.isEmpty ? "等待播放" : track.artistNames)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contextMenu {
+                    Button {
+                        copyTextToPasteboard(track.name)
+                        ToastCenter.shared.show("已复制歌名：《\(track.name)》")
+                    } label: {
+                        Label("复制歌名", systemImage: "doc.on.doc")
+                    }
+                    if !track.artistNames.isEmpty {
+                        Button {
+                            copyTextToPasteboard("\(track.name) - \(track.artistNames)")
+                            ToastCenter.shared.show("已复制「\(track.name) - \(track.artistNames)」")
+                        } label: {
+                            Label("复制歌名与歌手", systemImage: "music.note")
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(player.currentTrack?.name ?? "未播放歌曲")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(player.currentTrack?.artistNames.isEmpty == false ? (player.currentTrack?.artistNames ?? "") : "等待播放")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.76))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
 
@@ -622,14 +665,18 @@ struct DrivingModePlayerView: View {
                     }
 
                     HStack(spacing: 7) {
-                        drivingTuningChip("原调 0", highlighted: studio.tuning.semitones == 0) {
+                        drivingTuningChip("原调 0", highlighted: studio.tuning.semitones == 0 && abs(studio.tuning.cents) < 0.5) {
                             studio.tuning.semitones = 0
                             studio.tuning.cents = 0
                         }
-                        drivingTuningChip("降 2 键", highlighted: studio.tuning.semitones == -2) {
+                        drivingTuningChip("降 2 键", highlighted: studio.tuning.semitones == -2 && abs(studio.tuning.cents) < 0.5) {
+                            ensureTuningActive()
+                            studio.tuning.cents = 0
                             studio.tuning.semitones = -2
                         }
-                        drivingTuningChip("升 2 键", highlighted: studio.tuning.semitones == 2) {
+                        drivingTuningChip("升 2 键", highlighted: studio.tuning.semitones == 2 && abs(studio.tuning.cents) < 0.5) {
+                            ensureTuningActive()
+                            studio.tuning.cents = 0
                             studio.tuning.semitones = 2
                         }
                     }

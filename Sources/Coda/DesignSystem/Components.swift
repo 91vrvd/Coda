@@ -355,11 +355,12 @@ struct PlayerSlider: View {
                 )
             }
             #else
-            .gesture(
-                DragGesture(minimumDistance: 0)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($gestureIsActive) { _, active, _ in active = true }
                     .onChanged { value in
                         guard acceptedGesture || CGRect(origin: .zero, size: geometry.size)
+                            .insetBy(dx: -12, dy: -14)
                             .contains(value.startLocation),
                               let fraction = fraction(at: value.location, size: geometry.size) else { return }
                         acceptedGesture = true

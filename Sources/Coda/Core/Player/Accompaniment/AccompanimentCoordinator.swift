@@ -37,10 +37,105 @@ final class AccompanimentCoordinator: ObservableObject {
     private var lyricsBindingsByAccompanimentID: [Int: AccompanimentLyricsBinding] = [:]
     private var trackSubscription: AnyCancellable?
     private var studioConfigSubscription: AnyCancellable?
+    private var aiStemsToggleObserver: NSObjectProtocol?
     private var onlineSearchTask: Task<Void, Never>?
     private var separationTask: Task<Void, Never>?
 
-    private init() {}
+    private init() {
+        aiStemsToggleObserver = NotificationCenter.default.addObserver(
+            forName: .codaAIStemsEnabledChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !SettingsManager.shared.aiStemsEnabled {
+                    self.cancelLocalAISeparation()
+                    if StemMixerPlayer.shared.isLoaded {
+                        StemMixerPlayer.shared.stop()
+                    }
+                    StemModelManager.shared.cancelAllDownloads()
+                    await LocalStemSeparationEngine.shared.unloadModel()
+                }
+            }
+        }
+    }
+
+    struct StemCacheMeta: Codable, Equatable, Sendable {
+        let trackKey: String
+        let title: String
+        let artist: String
+        let duration: TimeInterval
+    }
+
+    nonisolated static func normalizedMatchToken(_ raw: String) -> String {
+        let lower = raw.lowercased()
+            .replacingOccurrences(of: "（", with: "(")
+            .replacingOccurrences(of: "）", with: ")")
+        let stripped = lower.replacingOccurrences(of: #"\([^)]*\)|\[[^\]]*\]"#, with: " ", options: .regularExpression)
+        return stripped.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    nonisolated static func fuzzyMatches(meta: StemCacheMeta, title: String, artist: String, duration: TimeInterval) -> Bool {
+        let targetTitle = normalizedMatchToken(title)
+        let metaTitle = normalizedMatchToken(meta.title)
+        guard !targetTitle.isEmpty, targetTitle == metaTitle else { return false }
+        let targetArtist = normalizedMatchToken(artist)
+        let metaArtist = normalizedMatchToken(meta.artist)
+        if !targetArtist.isEmpty && !metaArtist.isEmpty {
+            let artistMatch = targetArtist == metaArtist || targetArtist.contains(metaArtist) || metaArtist.contains(targetArtist)
+            if !artistMatch { return false }
+        }
+        if duration > 5 && meta.duration > 5 {
+            return abs(duration - meta.duration) <= 4.0
+        }
+        return true
+    }
+
+    nonisolated static func findCachedStems(for track: Track, trackKey: String, cacheRoot: URL) -> (result: SeparatedStemsResult, directory: URL)? {
+        let safe = trackKey.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+        let directDir = cacheRoot.appendingPathComponent(safe.isEmpty ? "track" : safe, isDirectory: true)
+        if let hit = loadValidStemCache(in: directDir) {
+            return hit
+        }
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: cacheRoot,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return nil }
+        for dir in entries {
+            let metaURL = dir.appendingPathComponent("meta.json")
+            guard let data = try? Data(contentsOf: metaURL),
+                  let meta = try? JSONDecoder().decode(StemCacheMeta.self, from: data),
+                  fuzzyMatches(meta: meta, title: track.name, artist: track.artistNames, duration: track.duration),
+                  let hit = loadValidStemCache(in: dir) else { continue }
+            return hit
+        }
+        return nil
+    }
+
+    nonisolated private static func loadValidStemCache(in directory: URL) -> (result: SeparatedStemsResult, directory: URL)? {
+        let manifestURL = directory.appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifestURL),
+              let result = try? JSONDecoder().decode(SeparatedStemsResult.self, from: data),
+              FileManager.default.fileExists(atPath: directory.appendingPathComponent(result.vocalsFileName).path),
+              FileManager.default.fileExists(atPath: directory.appendingPathComponent(result.accompanimentFileName).path) else {
+            return nil
+        }
+        return (result, directory)
+    }
+
+    nonisolated private static func writeStemMeta(for track: Track, trackKey: String, in directory: URL) {
+        let meta = StemCacheMeta(
+            trackKey: trackKey,
+            title: track.name,
+            artist: track.artistNames,
+            duration: track.duration
+        )
+        if let data = try? JSONEncoder().encode(meta) {
+            try? data.write(to: directory.appendingPathComponent("meta.json"), options: Data.WritingOptions.atomic)
+        }
+    }
 
     /// Called once when the app starts to wire track-change observation for
     /// AudioStudioManager (per-track tuning + BPM/Key) and cached stems.
@@ -91,12 +186,17 @@ final class AccompanimentCoordinator: ObservableObject {
         let localURL = await resolveCachedLocalAudioURL(for: track)
         AudioStudioManager.shared.handleTrackChanged(trackKey: key, localFileURL: localURL)
 
-        // Check if this track already has cached AI stems on disk (zero model load).
-        if let cached = await LocalStemSeparationEngine.shared.cachedResult(
-            for: key,
-            cacheRoot: StemModelManager.shared.stemCacheDirectory
-        ) {
-            separationPhase = .ready(cached.result, cached.directory)
+        // Check if this track already has cached AI stems on disk (exact or cross-platform fuzzy match, zero model load).
+        if SettingsManager.shared.aiStemsEnabled {
+            let cacheRoot = StemModelManager.shared.stemCacheDirectory
+            let cached = await Task.detached(priority: .utility) {
+                Self.findCachedStems(for: track, trackKey: key, cacheRoot: cacheRoot)
+            }.value
+            if let cached {
+                separationPhase = .ready(cached.result, cached.directory)
+            } else {
+                separationPhase = .idle
+            }
         } else {
             separationPhase = .idle
         }
@@ -242,39 +342,87 @@ final class AccompanimentCoordinator: ObservableObject {
         }
     }
 
-    /// Starts optional local CoreML AI stem separation for `track`.
-    func startLocalAISeparation(for track: Track) {
+    /// Starts AI stem separation for `track` using the configured method
+    /// (Local CoreML HTDemucs / Replicate / HuggingFace Free Space / Custom API).
+    /// Supports both automatic whole-song fetch from the stream URL (without waiting
+    /// to play the full track) and an explicit local audio file chosen by the user.
+    func startLocalAISeparation(for track: Track, explicitURL: URL? = nil) {
         separationTask?.cancel()
-        let models = StemModelManager.shared
-        guard let model = models.activeInstalledModel else {
-            separationPhase = .failed(LocalStemSeparationEngine.SeparationError.modelNotInstalled.localizedDescription)
-            return
+        if !SettingsManager.shared.aiStemsEnabled {
+            SettingsManager.shared.aiStemsEnabled = true
         }
-        let compiledURL = models.compiledModelURL(for: model.id)
-        let modelURL = FileManager.default.fileExists(atPath: compiledURL.path)
-            ? compiledURL
-            : models.packageModelURL(for: model.id)
+        let models = StemModelManager.shared
+        let method = SeparationSettings.method
         let key = Self.trackKey(for: track)
         let cacheRoot = models.stemCacheDirectory
 
-        separationPhase = .running(progress: 0.01, status: "正在准备本地音频缓存…")
+        if let cached = Self.findCachedStems(for: track, trackKey: key, cacheRoot: cacheRoot) {
+            separationPhase = .ready(cached.result, cached.directory)
+            return
+        }
+
+        let localModel: StemModelDescriptor? = (method == .local) ? models.activeInstalledModel : nil
+        if method == .local, localModel == nil {
+            separationPhase = .failed(LocalStemSeparationEngine.SeparationError.modelNotInstalled.localizedDescription)
+            return
+        }
+
+        separationPhase = .running(progress: 0.01, status: explicitURL != nil ? "正在读取所选音频…" : "正在高速获取整首歌曲音频…")
         separationTask = Task {
             do {
-                guard let localAudioURL = await self.ensureLocalAudioURL(for: track) else {
-                    throw LocalStemSeparationEngine.SeparationError.invalidAudioFile
+                let localAudioURL: URL
+                var scopedExplicitURL: URL?
+                defer {
+                    if let scopedExplicitURL {
+                        scopedExplicitURL.stopAccessingSecurityScopedResource()
+                    }
                 }
-                let separated = try await LocalStemSeparationEngine.shared.separate(
-                    audioURL: localAudioURL,
-                    trackKey: key,
-                    modelID: model.id,
-                    modelURL: modelURL,
-                    cacheRoot: cacheRoot
-                ) { progress, status in
-                    Task { @MainActor in
-                        self.separationPhase = .running(progress: progress, status: status)
+                if let explicitURL {
+                    if explicitURL.startAccessingSecurityScopedResource() {
+                        scopedExplicitURL = explicitURL
+                    }
+                    guard Self.isReadableAudioFile(explicitURL) else {
+                        throw LocalStemSeparationEngine.SeparationError.invalidAudioFile
+                    }
+                    localAudioURL = explicitURL
+                } else {
+                    guard let resolved = await self.ensureLocalAudioURL(for: track, resolveRemotelyIfNeeded: true) else {
+                        throw LocalStemSeparationEngine.SeparationError.invalidAudioFile
+                    }
+                    localAudioURL = resolved
+                }
+
+                let separated: (result: SeparatedStemsResult, directory: URL)
+                if method == .local, let model = localModel {
+                    let compiledURL = models.compiledModelURL(for: model.id)
+                    let modelURL = FileManager.default.fileExists(atPath: compiledURL.path)
+                        ? compiledURL
+                        : models.packageModelURL(for: model.id)
+                    separated = try await LocalStemSeparationEngine.shared.separate(
+                        audioURL: localAudioURL,
+                        trackKey: key,
+                        modelID: model.id,
+                        modelURL: modelURL,
+                        cacheRoot: cacheRoot
+                    ) { progress, status in
+                        Task { @MainActor in
+                            self.separationPhase = .running(progress: progress, status: status)
+                        }
+                    }
+                } else {
+                    separated = try await OnlineStemSeparator.separate(
+                        audioURL: localAudioURL,
+                        trackKey: key,
+                        cacheRoot: cacheRoot,
+                        method: method
+                    ) { progress, status in
+                        Task { @MainActor in
+                            self.separationPhase = .running(progress: progress, status: status)
+                        }
                     }
                 }
                 guard !Task.isCancelled else { return }
+                Self.writeStemMeta(for: track, trackKey: key, in: separated.directory)
                 self.separationPhase = .ready(separated.result, separated.directory)
                 models.refreshStemCacheSize()
             } catch is CancellationError {

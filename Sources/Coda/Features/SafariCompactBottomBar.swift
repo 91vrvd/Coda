@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Pure hysteresis state machine deciding whether the Safari compact bottom bar
+/// Pure hysteresis state machine deciding whether the Safari / Apple Music collapsible bottom bar
 /// should collapse on downward scroll and expand on upward scroll / near top.
 struct SafariBarScrollCollapsePolicy {
     static let topExpandThreshold: CGFloat = 12
@@ -70,7 +70,8 @@ struct SafariBarScrollCollapsePolicy {
 #if os(iOS)
 import UIKit
 
-/// Shared scroll-collapse coordinator for the Safari compact bottom bar across all iOS scroll views.
+/// Shared scroll-collapse coordinator for the Safari compact bottom bar (all iOS versions)
+/// and the iOS 16–18 fallback Apple Music collapsible bottom bar.
 @MainActor
 final class SafariBarScrollController: ObservableObject {
     static let shared = SafariBarScrollController()
@@ -130,6 +131,7 @@ final class SafariBarScrollController: ObservableObject {
 ///   - Tap: open full-screen Now Playing (or expand when scroll-collapsed)
 ///   - Swipe Left / Right: Next / Previous song
 ///   - Swipe Up: jump straight into 探索 (Explore / Search)
+///   - Optional live synced lyrics subtitle when `appleMusicBarLiveLyricsEnabled` is on
 /// - Right glass circle: 音乐库 (Library)
 /// - Scroll down: smoothly shrinks into a sleek bottom mini-capsule just like iOS Safari;
 ///   scroll up or tap to expand back.
@@ -166,73 +168,72 @@ struct SafariCompactBottomBar: View {
             let collapsedCenterWidth = min(max(196, totalWidth * 0.62), 238)
             let centerWidth: CGFloat = isCollapsed ? collapsedCenterWidth : expandedCenterWidth
 
-            CompatLiquidGlassContainer(spacing: 10) {
-                ZStack(alignment: .bottom) {
-                    // Left circular glass button: 推荐 (Home) — glides smoothly inward & fades on scroll-down
-                    Button {
-                        dismissKeyboardIfNeeded()
-                        triggerLightHaptic()
-                        scrollController.expand()
-                        if selectedTab == .home {
-                            onReselect(.home)
-                        } else {
-                            selectedTab = .home
+            // Keep each glass pill/orb in its own independent coordinate frame (NO outer
+            // `GlassEffectContainer` bridging `.scaleEffect`/`.offset` across collapsing orbs),
+            // keeping iOS 26/27 Liquid Glass crisp and perfectly aligned.
+            ZStack(alignment: .bottom) {
+                if !isCollapsed {
+                    HStack(spacing: sideSpacing) {
+                        // Left circular glass button: 推荐 (Home)
+                        Button {
+                            dismissKeyboardIfNeeded()
+                            triggerLightHaptic()
+                            scrollController.expand()
+                            if selectedTab == .home {
+                                onReselect(.home)
+                            } else {
+                                selectedTab = .home
+                            }
+                        } label: {
+                            Image(systemName: selectedTab == .home ? "house.fill" : "house")
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(selectedTab == .home ? Color.accentColor : Color.secondary)
+                                .frame(width: circleSize, height: circleSize)
+                                .compatGlass(interactive: true, in: Circle())
+                                .contentShape(Circle())
                         }
-                    } label: {
-                        Image(systemName: selectedTab == .home ? "house.fill" : "house")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(selectedTab == .home ? Color.accentColor : Color.secondary)
-                            .frame(width: circleSize, height: circleSize)
-                            .compatGlass(interactive: true, in: Circle())
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("推荐")
-                    .scaleEffect(isCollapsed ? 0.52 : 1.0)
-                    .opacity(isCollapsed ? 0 : 1)
-                    .offset(x: isCollapsed ? 28 : 0, y: isCollapsed ? 6 : 0)
-                    .allowsHitTesting(!isCollapsed)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("推荐")
 
-                    // Right circular glass button: 音乐库 (Library) — glides smoothly inward & fades on scroll-down
-                    Button {
-                        dismissKeyboardIfNeeded()
-                        triggerLightHaptic()
-                        scrollController.expand()
-                        if selectedTab == .library {
-                            onReselect(.library)
-                        } else {
-                            selectedTab = .library
+                        Spacer(minLength: expandedCenterWidth)
+
+                        // Right circular glass button: 音乐库 (Library)
+                        Button {
+                            dismissKeyboardIfNeeded()
+                            triggerLightHaptic()
+                            scrollController.expand()
+                            if selectedTab == .library {
+                                onReselect(.library)
+                            } else {
+                                selectedTab = .library
+                            }
+                        } label: {
+                            Image(uiImage: LibraryStackIcon.tabBarImage)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 22, height: 22)
+                                .foregroundStyle(selectedTab == .library ? Color.accentColor : Color.secondary)
+                                .frame(width: circleSize, height: circleSize)
+                                .compatGlass(interactive: true, in: Circle())
+                                .contentShape(Circle())
                         }
-                    } label: {
-                        Image(uiImage: LibraryStackIcon.tabBarImage)
-                            .renderingMode(.template)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 22, height: 22)
-                            .foregroundStyle(selectedTab == .library ? Color.accentColor : Color.secondary)
-                            .frame(width: circleSize, height: circleSize)
-                            .compatGlass(interactive: true, in: Circle())
-                            .contentShape(Circle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("音乐库")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("音乐库")
-                    .scaleEffect(isCollapsed ? 0.52 : 1.0)
-                    .opacity(isCollapsed ? 0 : 1)
-                    .offset(x: isCollapsed ? -28 : 0, y: isCollapsed ? 6 : 0)
-                    .allowsHitTesting(!isCollapsed)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-
-                    // Center swipeable floating mini-player capsule — smoothly narrows, compresses & sinks toward home bar
-                    centerCapsule
-                        .frame(width: centerWidth, height: capsuleHeight)
-                        .offset(x: dragOffset.width, y: dragOffset.height + (isCollapsed ? 6 : 0))
-                        .nowPlayingTransitionSource(in: transitionNamespace)
-                        .gesture(capsuleSwipeGesture)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .zIndex(2)
+                    .frame(width: totalWidth, height: circleSize, alignment: .center)
+                    .transition(.opacity.combined(with: .scale(scale: 0.86)))
                 }
+
+                // Center swipeable floating mini-player capsule — smoothly narrows, compresses & sinks toward home bar
+                centerCapsule
+                    .frame(width: centerWidth, height: capsuleHeight)
+                    .offset(x: dragOffset.width, y: dragOffset.height + (isCollapsed ? 4 : 0))
+                    .nowPlayingTransitionSource(in: transitionNamespace)
+                    .gesture(capsuleSwipeGesture)
+                    .zIndex(2)
             }
+            .frame(width: totalWidth, height: circleSize, alignment: .bottom)
         }
         .frame(height: circleSize)
         .padding(.horizontal, 14)
@@ -250,6 +251,8 @@ struct SafariCompactBottomBar: View {
             }
         }
         .zIndex(50)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("safariCompactBottomBar")
         .animation(.spring(response: 0.42, dampingFraction: 0.84, blendDuration: 0.12), value: isCollapsed)
         .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.78), value: dragOffset)
         .animation(.easeOut(duration: 0.16), value: activeSwipeHint)
@@ -259,7 +262,8 @@ struct SafariCompactBottomBar: View {
     }
 
     private var centerCapsule: some View {
-        HStack(spacing: isCollapsed ? 8 : 10) {
+        let marqueeOn = settings.titleMarqueeEnabled && player.isPlaying && !settings.lowPowerMode && !player.showNowPlaying && scenePhase == .active
+        return HStack(spacing: isCollapsed ? 8 : 10) {
             // Cover thumbnail (or subtle Explore indicator when idle)
             ZStack {
                 let thumbSize: CGFloat = isCollapsed ? 26 : 36
@@ -280,26 +284,58 @@ struct SafariCompactBottomBar: View {
             }
 
             VStack(alignment: .leading, spacing: isCollapsed ? 0 : 1.5) {
-                HStack(spacing: 4) {
-                    if selectedTab == .search {
-                        Image(systemName: "safari.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Color.accentColor)
+                if marqueeOn && activeMiniLyricLine == nil {
+                    SyncedMarqueePair(
+                        resetKey: "safari:\(player.currentTrack?.id ?? 0):\(player.currentTrack?.name ?? ""):\(subtitleText):\(isCollapsed)",
+                        spacing: isCollapsed ? 0 : 1.5,
+                        alignment: .leading,
+                        showsSecondary: !isCollapsed,
+                        pauseDuration: 1.6,
+                        speed: 28
+                    ) {
+                        HStack(spacing: 4) {
+                            if selectedTab == .search {
+                                Image(systemName: "safari.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            Text(player.currentTrack?.name ?? "未在播放")
+                                .font(isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                    } secondary: {
+                        Text(subtitleText)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
-                    CapsuleMarqueeText(
-                        text: player.currentTrack?.name ?? "未在播放",
-                        font: isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold),
-                        color: .primary,
-                        enabled: settings.titleMarqueeEnabled && player.isPlaying && !settings.lowPowerMode && !player.showNowPlaying && scenePhase == .active
-                    )
-                }
-                if !isCollapsed {
-                    CapsuleMarqueeText(
-                        text: subtitleText,
-                        font: .caption2,
-                        color: .secondary,
-                        enabled: settings.titleMarqueeEnabled && player.isPlaying && !settings.lowPowerMode && !player.showNowPlaying && scenePhase == .active
-                    )
+                } else {
+                    HStack(spacing: 4) {
+                        if selectedTab == .search {
+                            Image(systemName: "safari.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color.accentColor)
+                        }
+                        Text(player.currentTrack?.name ?? "未在播放")
+                            .font(isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                    if !isCollapsed {
+                        if let lyricLine = activeMiniLyricLine {
+                            Text(lyricLine)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Theme.accent)
+                                .lineLimit(1)
+                                .transition(.opacity)
+                        } else {
+                            Text(subtitleText)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -343,6 +379,18 @@ struct SafariCompactBottomBar: View {
         }
     }
 
+    private var activeMiniLyricLine: String? {
+        guard settings.appleMusicBarLiveLyricsEnabled,
+              player.hasCurrentTrack,
+              let lines = player.lyrics?.lines,
+              let idx = player.lyricsCursor.activeIndex,
+              lines.indices.contains(idx) else {
+            return nil
+        }
+        let text = lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     private var subtitleText: String {
         if let track = player.currentTrack {
             if !track.artistNames.isEmpty {
@@ -359,7 +407,6 @@ struct SafariCompactBottomBar: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if abs(dy) > abs(dx) && dy < 0 {
-                    // Vertical upward swipe -> Explore (haptic once crossing threshold, matching CodaTweak feel)
                     dragOffset = CGSize(width: 0, height: max(-22, dy * 0.35))
                     if dy < -26 {
                         if !swipeUpHapticFired {
@@ -371,7 +418,6 @@ struct SafariCompactBottomBar: View {
                         activeSwipeHint = "上划进入探索"
                     }
                 } else if abs(dx) > abs(dy) {
-                    // Horizontal swipe -> Prev / Next track
                     dragOffset = CGSize(width: max(-26, min(26, dx * 0.32)), height: 0)
                     if dx < -24 {
                         activeSwipeHint = "下一首"
@@ -416,71 +462,6 @@ struct SafariCompactBottomBar: View {
     private func triggerLightHaptic() {
         let impact = UIImpactFeedbackGenerator(style: .light)
         impact.impactOccurred()
-    }
-}
-
-/// Lightweight scrolling marquee label for long track titles/artists inside the
-/// compact capsule, inspired by CodaTweak's `CodaMarqueeLabel`. Automatically stays
-/// static when text fits or when Low Power Mode is active.
-private struct CapsuleMarqueeText: View {
-    let text: String
-    let font: Font
-    let color: Color
-    let enabled: Bool
-
-    @State private var containerWidth: CGFloat = 0
-    @State private var textWidth: CGFloat = 0
-    @State private var offsetX: CGFloat = 0
-    @State private var animID = UUID()
-
-    private var overflow: CGFloat {
-        max(0, textWidth - containerWidth)
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            Text(text)
-                .font(font)
-                .foregroundStyle(color)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .background(
-                    GeometryReader { textGeo in
-                        Color.clear
-                            .onAppear { textWidth = textGeo.size.width }
-                            .onChange(of: textGeo.size.width) { textWidth = $0 }
-                    }
-                )
-                .offset(x: offsetX)
-                .frame(maxHeight: .infinity, alignment: .leading)
-                .onAppear { containerWidth = geo.size.width }
-                .onChange(of: geo.size.width) { containerWidth = $0 }
-        }
-        .frame(height: 18)
-        .clipped()
-        .id(animID)
-        .task(id: "\(text)|\(enabled)|\(Int(overflow))") {
-            offsetX = 0
-            guard enabled, overflow > 6 else { return }
-            let travel = overflow + 10
-            let duration = max(2.2, Double(travel) / 28.0)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if Task.isCancelled { break }
-                withAnimation(.linear(duration: duration)) {
-                    offsetX = -travel
-                }
-                try? await Task.sleep(nanoseconds: UInt64((duration + 1.2) * 1_000_000_000))
-                if Task.isCancelled { break }
-                withAnimation(.easeInOut(duration: 0.45)) {
-                    offsetX = 0
-                }
-                try? await Task.sleep(nanoseconds: 600_000_000)
-            }
-        }
-        .onChange(of: text) { _ in
-            offsetX = 0
-        }
     }
 }
 #endif

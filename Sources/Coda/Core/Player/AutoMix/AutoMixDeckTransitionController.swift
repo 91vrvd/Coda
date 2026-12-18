@@ -201,10 +201,10 @@ final class AutoMixDeckTransitionController {
         }
     }
 
-    func pauseAll() {
+    func pauseAll(immediate: Bool = false) {
         wantsPlayback = false
         for deck in decks {
-            deck.pause()
+            deck.pause(immediate: immediate)
         }
     }
 

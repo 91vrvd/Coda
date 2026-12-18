@@ -209,6 +209,47 @@ enum NeteaseAudioFingerprint {
         )
     }
 
+    private static let heartbeatQueryAllowed: CharacterSet = {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.!~*'()")
+        return allowed
+    }()
+
+    /// Queries NetEase's public `audio/match` API using Heartbeat's exact GET protocol
+    /// (mirrors `@neteaseapireborn/api` `audio_match.js`) with an official WASM `afp` fingerprint.
+    static func recognizeHeartbeatRawFingerprint(
+        _ rawFingerprint: String,
+        duration: Int
+    ) async throws -> [RecognizedSong] {
+        let clampedDuration = min(max(duration, 1), 15)
+        guard !rawFingerprint.isEmpty,
+              let encoded = rawFingerprint.addingPercentEncoding(withAllowedCharacters: heartbeatQueryAllowed) else {
+            return []
+        }
+        var components = URLComponents(string: "https://interface.music.163.com/api/music/audio/match")
+        components?.percentEncodedQuery = [
+            "sessionId=0123456789abcdef",
+            "algorithmCode=shazam_v2",
+            "duration=\(clampedDuration)",
+            "rawdata=\(encoded)",
+            "times=1",
+            "decrypt=1",
+        ].joined(separator: "&")
+        guard let url = components?.url else { return [] }
+
+        var req = URLRequest(url: url, timeoutInterval: 12)
+        req.httpMethod = "GET"
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        req.setValue("zh-CN,zh-TW;q=0.9,zh;q=0.8", forHTTPHeaderField: "Accept-Language")
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 NeteaseMusic/9.1.0", forHTTPHeaderField: "User-Agent")
+
+        let (data, response) = try await session.data(for: req)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return []
+        }
+        return parseMatchCandidates(data)
+    }
+
     /// Queries NetEase Cloud Music's public `audio/match` API and returns ranked recognized candidates.
     static func recognizeCandidates(
         fingerprint: EncodedFingerprint,

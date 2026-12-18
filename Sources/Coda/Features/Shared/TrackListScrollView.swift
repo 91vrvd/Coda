@@ -189,6 +189,7 @@ struct MusicTrackPanel: View {
     @ScaledMetric(relativeTo: .body) private var compactRowHeight: CGFloat = Theme.Layout.trackRowHeight
     @ScaledMetric(relativeTo: .body) private var denseRowHeight: CGFloat = Theme.Layout.denseTrackRowHeight
     @Environment(\.denseTrackRows) private var denseRows
+    @ObservedObject private var playback = TrackRowPlaybackState.shared
 
     var phoneLayout = PhonePageLayout()
     private var isCompact: Bool { phoneLayout.isEnabled }
@@ -200,6 +201,14 @@ struct MusicTrackPanel: View {
         } else {
             songList()
                 .musicLibraryTrackPanel(true)
+                .preference(
+                    key: TrackLocateCandidateKey.self,
+                    value: TrackLocateHelper.findTarget(
+                        in: tracks,
+                        rowIDs: rowIDs,
+                        playingTrackID: playback.snapshot.trackID
+                    )
+                )
         }
     }
 

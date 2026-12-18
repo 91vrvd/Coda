@@ -338,7 +338,7 @@ enum BluetoothDeviceClassifier {
 }
 
 /// Pure 3-tap-within-window easter egg tracker for toggling Pure Vanilla Mode ↔ Enhanced Studio Mode.
-/// Three selectable portrait bottom bar styles on iPhone (Settings › 外观与界面).
+/// Three polished portrait bottom bar styles on iPhone (Settings › 通用、底栏与显示).
 enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
     case native
     case appleMusicCollapsible
@@ -357,11 +357,47 @@ enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
     var summary: String {
         switch self {
         case .native:
-            return "经典苹果原生底部导航与悬浮播放条"
+            return "经典苹果原生底部导航与悬浮播放条（始终展开不收缩）"
         case .appleMusicCollapsible:
-            return "顶部悬浮播控 + 左「推荐/探索/搜索」胶囊 + 右独立「音乐库」圆钮；下滑时播控自动沉入左右圆钮中间缩成单行"
+            return "向下滑动页面时底部导航自动收成单行液态玻璃形态（iOS 26 采用系统原生滚动收缩），上滑或轻触自动展开"
         case .safariCompact:
-            return "左推荐、右音乐库，中间迷你播控上划进探索、左右滑切歌；下滑时自动收成极简贴底胶囊"
+            return "左右圆形玻璃按钮（推荐 / 音乐库）+ 中央可滑动迷你播控胶囊（左右滑切歌、上滑进探索、下滑收缩）"
+        }
+    }
+}
+
+/// Visual style of the chorus highlight overlay on the Now Playing progress scrubber (Issue #16).
+enum ChorusHighlightStyle: String, CaseIterable, Identifiable, Sendable {
+    case classicRed
+    case subtleGray
+    case startMarkerOnly
+    case hidden
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .classicRed: return "经典红（高亮区间 + 起跳点）"
+        case .subtleGray: return "低调灰白（半透明区间 + 白点）"
+        case .startMarkerOnly: return "仅起跳点（极简小白点）"
+        case .hidden: return "隐藏高潮进度标记"
+        }
+    }
+}
+
+/// Cover art transition style when switching tracks (1:1 Heartbeat Ripple & Ripple 2.0).
+enum CoverTransitionStyle: String, CaseIterable, Identifiable, Sendable {
+    case normal
+    case ripple
+    case ripple2
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .normal: return "默认"
+        case .ripple: return "水波纹"
+        case .ripple2: return "水波纹 2.0（自定义参数）"
         }
     }
 }
@@ -513,6 +549,22 @@ final class SettingsManager: ObservableObject {
         static let lyricsTapMiniCoverReturnsToCover = "settings.lyricsTapMiniCoverReturnsToCover"
         static let iPhoneLastNowPlayingShowsLyrics = "settings.iPhoneLastNowPlayingShowsLyrics"
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
+        static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
+        static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
+        static let lockPortraitLyricsControls = "settings.lockPortraitLyricsControls"
+        static let chorusHighlightStyle = "settings.chorusHighlightStyle"
+        static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
+        static let syncLikeToAllSignedInPlatforms = "settings.syncLikeToAllSignedInPlatforms"
+        static let settingsAccountSectionExpanded = "settings.settingsAccountSectionExpanded"
+        static let aiStemsEnabled = "settings.aiStemsEnabled"
+        static let aiStemsFloatingButtonEnabled = "settings.aiStemsFloatingButtonEnabled"
+        static let coverTransitionStyle = "settings.coverTransitionStyle"
+        static let coverRippleTransitionEnabled = "settings.coverRippleTransitionEnabled"
+        static let ripple2Strength = "settings.ripple2Strength"
+        static let ripple2Density = "settings.ripple2Density"
+        static let ripple2Duration = "settings.ripple2Duration"
+        static let ripple2Softness = "settings.ripple2Softness"
+        static let lockScreenFaceFramingEnabled = "settings.lockScreenFaceFramingEnabled"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -796,6 +848,11 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("锁屏全屏封面与动态封面", oldValue, lockScreenFullScreenArtworkEnabled)
             UserDefaults.standard.set(lockScreenFullScreenArtworkEnabled, forKey: Keys.lockScreenFullScreenArtworkEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
             NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
@@ -1118,27 +1175,27 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// When true, portrait iPhone uses the Apple Music / Safari compact bottom bar.
+    /// When true, portrait iPhone uses a compact/collapsible bottom bar (Safari or Apple Music).
     /// Kept synced with `iosBottomBarStyle` for backwards compatibility.
     @Published var safariCompactBottomBar: Bool {
         didSet {
             UserDefaults.standard.set(safariCompactBottomBar, forKey: Keys.safariCompactBottomBar)
             if safariCompactBottomBar && iosBottomBarStyle == .native {
                 iosBottomBarStyle = .safariCompact
-            } else if !safariCompactBottomBar && iosBottomBarStyle == .safariCompact {
+            } else if !safariCompactBottomBar && iosBottomBarStyle != .native {
                 iosBottomBarStyle = .native
             }
         }
     }
 
-    /// Portrait iPhone bottom navigation style: Native, Apple Music Collapsible (Issue #9), or Safari Compact.
+    /// Portrait iPhone bottom navigation style: Native, Apple Music Collapsible, or Safari Compact.
     @Published var iosBottomBarStyle: IOSBottomBarStyle {
         didSet {
             RunLog.setting("iPhone 底部栏样式", oldValue.rawValue, iosBottomBarStyle.rawValue)
             UserDefaults.standard.set(iosBottomBarStyle.rawValue, forKey: Keys.iosBottomBarStyle)
-            let isSafari = (iosBottomBarStyle == .safariCompact)
-            if safariCompactBottomBar != isSafari {
-                safariCompactBottomBar = isSafari
+            let isCompactOrCollapsible = (iosBottomBarStyle != .native)
+            if safariCompactBottomBar != isCompactOrCollapsible {
+                safariCompactBottomBar = isCompactOrCollapsible
             }
         }
     }
@@ -1166,6 +1223,108 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("显示本机本地音乐扫描", oldValue, localAudioLibraryEnabled)
             UserDefaults.standard.set(localAudioLibraryEnabled, forKey: Keys.localAudioLibraryEnabled)
+        }
+    }
+
+    /// Shows the third "搜索" tab inside the Apple Music collapsible bottom bar (default OFF so 推荐/探索 don't duplicate Search; Issue #17).
+    @Published var appleMusicBarShowSearchTab: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarShowSearchTab, forKey: Keys.appleMusicBarShowSearchTab)
+        }
+    }
+
+    /// Displays real-time synced lyric line inside the Apple Music collapsible mini-player bar (default OFF; Issue #22).
+    @Published var appleMusicBarLiveLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarLiveLyricsEnabled, forKey: Keys.appleMusicBarLiveLyricsEnabled)
+        }
+    }
+
+    /// Prevents scrolling lyrics upward from hiding bottom transport controls (default OFF; Issue #20).
+    @Published var lockPortraitLyricsControls: Bool {
+        didSet {
+            UserDefaults.standard.set(lockPortraitLyricsControls, forKey: Keys.lockPortraitLyricsControls)
+        }
+    }
+
+    /// Progress bar chorus highlight visual style (Issue #16).
+    @Published var chorusHighlightStyle: ChorusHighlightStyle {
+        didSet {
+            UserDefaults.standard.set(chorusHighlightStyle.rawValue, forKey: Keys.chorusHighlightStyle)
+        }
+    }
+
+    /// Hides recommended playlist & radio shelves on Home for a cleaner track-focused feed (default OFF; Issue #16).
+    @Published var hideHomePlaylistsAndRadios: Bool {
+        didSet {
+            UserDefaults.standard.set(hideHomePlaylistsAndRadios, forKey: Keys.hideHomePlaylistsAndRadios)
+        }
+    }
+
+    /// When liking a track, optionally attempt to also like the matched song on all other signed-in platforms (default OFF; Issue #18).
+    @Published var syncLikeToAllSignedInPlatforms: Bool {
+        didSet {
+            UserDefaults.standard.set(syncLikeToAllSignedInPlatforms, forKey: Keys.syncLikeToAllSignedInPlatforms)
+        }
+    }
+
+    /// Controls whether the Settings › 账号管理 section starts expanded (default OFF / collapsed; Issue #19).
+    @Published var settingsAccountSectionExpanded: Bool {
+        didSet {
+            UserDefaults.standard.set(settingsAccountSectionExpanded, forKey: Keys.settingsAccountSectionExpanded)
+        }
+    }
+
+    /// Master switch for the upgraded native AI Local Stem Separation engine (Linwf2004 v1.0.2; default OFF).
+    @Published var aiStemsEnabled: Bool {
+        didSet {
+            RunLog.setting("AI 本地分轨伴奏开关", oldValue, aiStemsEnabled)
+            UserDefaults.standard.set(aiStemsEnabled, forKey: Keys.aiStemsEnabled)
+            NotificationCenter.default.post(name: .codaAIStemsEnabledChanged, object: nil)
+        }
+    }
+
+    /// Optional draggable floating "伴奏" pill on the Now Playing page when AI Stems is enabled (default OFF).
+    @Published var aiStemsFloatingButtonEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(aiStemsFloatingButtonEnabled, forKey: Keys.aiStemsFloatingButtonEnabled)
+        }
+    }
+
+    /// Cover transition style on song change (Heartbeat 1:1: 默认 / 水波纹 / 水波纹 2.0).
+    @Published var coverTransitionStyle: CoverTransitionStyle {
+        didSet {
+            UserDefaults.standard.set(coverTransitionStyle.rawValue, forKey: Keys.coverTransitionStyle)
+            UserDefaults.standard.set(coverTransitionStyle != .normal, forKey: Keys.coverRippleTransitionEnabled)
+        }
+    }
+
+    /// Ripple 2.0 tuning parameters (Heartbeat 1:1 ranges & defaults).
+    @Published var ripple2Strength: Double {
+        didSet { UserDefaults.standard.set(ripple2Strength, forKey: Keys.ripple2Strength) }
+    }
+
+    @Published var ripple2Density: Double {
+        didSet { UserDefaults.standard.set(ripple2Density, forKey: Keys.ripple2Density) }
+    }
+
+    @Published var ripple2Duration: Double {
+        didSet { UserDefaults.standard.set(ripple2Duration, forKey: Keys.ripple2Duration) }
+    }
+
+    @Published var ripple2Softness: Double {
+        didSet { UserDefaults.standard.set(ripple2Softness, forKey: Keys.ripple2Softness) }
+    }
+
+    /// Uses Vision face/saliency framing for full-screen Lock Screen artwork (Heartbeat 1:1; default ON).
+    @Published var lockScreenFaceFramingEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenFaceFramingEnabled, forKey: Keys.lockScreenFaceFramingEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
         }
     }
 
@@ -1268,7 +1427,7 @@ final class SettingsManager: ObservableObject {
         return trimmed.isEmpty ? AppAboutInfo.customAccountHandle : trimmed
     }
 
-    /// Editable custom author/signature text on exported Lyrics Share Cards (defaults to `91vrvd`).
+    /// Editable custom author/signature text on exported Lyrics Share Cards (default: `91vrvd`).
     @Published var lyricShareCustomSignature: String {
         didSet {
             UserDefaults.standard.set(lyricShareCustomSignature, forKey: Keys.lyricShareCustomSignature)
@@ -1618,6 +1777,28 @@ final class SettingsManager: ObservableObject {
         remoteAnnouncementsEnabled = defaults.object(forKey: Keys.remoteAnnouncementsEnabled) as? Bool ?? true
         lyricsTapMiniCoverReturnsToCover = defaults.object(forKey: Keys.lyricsTapMiniCoverReturnsToCover) as? Bool ?? true
         iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
+        appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
+        appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
+        lockPortraitLyricsControls = defaults.object(forKey: Keys.lockPortraitLyricsControls) as? Bool ?? false
+        chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
+        hideHomePlaylistsAndRadios = defaults.object(forKey: Keys.hideHomePlaylistsAndRadios) as? Bool ?? false
+        syncLikeToAllSignedInPlatforms = defaults.object(forKey: Keys.syncLikeToAllSignedInPlatforms) as? Bool ?? false
+        settingsAccountSectionExpanded = defaults.object(forKey: Keys.settingsAccountSectionExpanded) as? Bool ?? false
+        aiStemsEnabled = defaults.object(forKey: Keys.aiStemsEnabled) as? Bool ?? false
+        aiStemsFloatingButtonEnabled = defaults.object(forKey: Keys.aiStemsFloatingButtonEnabled) as? Bool ?? false
+        if let rawTransition = defaults.string(forKey: Keys.coverTransitionStyle),
+           let parsedTransition = CoverTransitionStyle(rawValue: rawTransition) {
+            coverTransitionStyle = parsedTransition
+        } else if defaults.bool(forKey: Keys.coverRippleTransitionEnabled) {
+            coverTransitionStyle = .ripple
+        } else {
+            coverTransitionStyle = .normal
+        }
+        ripple2Strength = min(max(defaults.object(forKey: Keys.ripple2Strength) as? Double ?? 25, 5), 60)
+        ripple2Density = min(max(defaults.object(forKey: Keys.ripple2Density) as? Double ?? 20, 5), 45)
+        ripple2Duration = min(max(defaults.object(forKey: Keys.ripple2Duration) as? Double ?? 2.0, 0.6), 4.0)
+        ripple2Softness = min(max(defaults.object(forKey: Keys.ripple2Softness) as? Double ?? 100, 20), 240)
+        lockScreenFaceFramingEnabled = defaults.object(forKey: Keys.lockScreenFaceFramingEnabled) as? Bool ?? true
         motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
         aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
         aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
@@ -1685,9 +1866,15 @@ final class SettingsManager: ObservableObject {
         lockScreenLyricsMode = defaults.string(forKey: Keys.lockScreenLyricsMode).flatMap(CarBluetoothLyricsMode.init) ?? .artist
         let storedSafariBar = defaults.object(forKey: Keys.safariCompactBottomBar) as? Bool ?? false
         safariCompactBottomBar = storedSafariBar
-        if let rawStyle = defaults.string(forKey: Keys.iosBottomBarStyle),
-           let parsedStyle = IOSBottomBarStyle(rawValue: rawStyle) {
-            iosBottomBarStyle = parsedStyle
+        if let rawStyle = defaults.string(forKey: Keys.iosBottomBarStyle) {
+            if let parsedStyle = IOSBottomBarStyle(rawValue: rawStyle) {
+                iosBottomBarStyle = parsedStyle
+            } else if rawStyle == "heartbeatExpandable" {
+                iosBottomBarStyle = .appleMusicCollapsible
+                defaults.set(IOSBottomBarStyle.appleMusicCollapsible.rawValue, forKey: Keys.iosBottomBarStyle)
+            } else {
+                iosBottomBarStyle = .native
+            }
         } else {
             iosBottomBarStyle = storedSafariBar ? .safariCompact : .native
         }
@@ -1739,6 +1926,7 @@ extension Notification.Name {
     static let codaCarPlayDidConnect = Notification.Name("coda.carPlayDidConnect")
     static let codaCarPlaySettingsChanged = Notification.Name("coda.carPlaySettingsChanged")
     static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
+    static let codaAIStemsEnabledChanged = Notification.Name("coda.aiStemsEnabledChanged")
 }
 
 /// Pure policy governing smart audio coexistence with third-party apps (Douyin, Bilibili,
@@ -1751,9 +1939,17 @@ enum AudioInterruptionRecoveryPolicy {
     static func shouldReclaimNowPlaying(
         smartCoexistence: Bool,
         hasCurrentTrack: Bool,
-        otherAudioPlaying: Bool
+        otherAudioPlaying: Bool,
+        isAudioSessionInterrupted: Bool = false,
+        isAppActive: Bool = true,
+        hasVoiceMicRoute: Bool = false
     ) -> Bool {
-        guard smartCoexistence, hasCurrentTrack, !otherAudioPlaying else { return false }
+        guard smartCoexistence,
+              hasCurrentTrack,
+              isAppActive,
+              !otherAudioPlaying,
+              !isAudioSessionInterrupted,
+              !hasVoiceMicRoute else { return false }
         return true
     }
 
@@ -1770,12 +1966,93 @@ enum AudioInterruptionRecoveryPolicy {
         return interruptionDuration >= 0 && interruptionDuration <= maxImplicitAutoResumeSeconds
     }
 
+    /// Watcher fallback ONLY recovers when another app was genuinely observed outputting audio
+    /// (`sawOtherAudioActive == true`) and then stopped without sending `.ended`.
+    /// When `sawOtherAudioActive == false` (e.g. WeChat/QQ voice message recording, phone call,
+    /// Siri, dictation where `isOtherAudioPlaying` remains `false`), the watcher MUST stay silent
+    /// so Coda never hijacks or cuts off the user's microphone recording; recovery happens cleanly
+    /// upon `.interruptionNotification(.ended)`.
     static func shouldTriggerWatcherRecovery(
         consecutiveSilentTicks: Int,
         otherAudioPlaying: Bool,
-        smartCoexistence: Bool
+        smartCoexistence: Bool,
+        sawOtherAudioActive: Bool = true,
+        isAudioSessionInterrupted: Bool = false
     ) -> Bool {
-        smartCoexistence && !otherAudioPlaying && consecutiveSilentTicks >= requiredSilentWatcherTicks
+        guard smartCoexistence, sawOtherAudioActive, !otherAudioPlaying, !isAudioSessionInterrupted else {
+            return false
+        }
+        return consecutiveSilentTicks >= requiredSilentWatcherTicks
+    }
+}
+
+/// Pure policy preventing Coda from ever stealing or blocking iOS microphone sessions
+/// (WeChat/QQ voice messages, voice-to-text input, system keyboard dictation, phone calls, Siri)
+/// whether music is paused, idle, or playing in the background.
+enum AudioSessionActivationPolicy {
+    enum RouteChangeKind: Equatable {
+        case newDeviceAvailable
+        case oldDeviceUnavailable
+        case categoryChange
+        case override
+        case other
+    }
+
+    /// Reacting to `.categoryChange` or `.override` by calling `setCategory(.playback)` + `setActive(true)`
+    /// immediately hijacks WeChat/QQ/dictation `.playAndRecord` microphone sessions even when Coda is paused.
+    static func shouldReactivateOnRouteChange(
+        kind: RouteChangeKind,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard kind == .newDeviceAvailable else { return false }
+        return isPlaying && !isInterrupted && !hasVoiceMicRoute
+    }
+
+    /// Deactivate the iOS audio session cleanly when entering background while not playing
+    /// (unless temporarily paused by headphone ear-detection waiting for automatic ear-in resume).
+    static func shouldDeactivateOnBackground(
+        isPlaying: Bool,
+        hasPendingHeadphoneAutoResume: Bool
+    ) -> Bool {
+        !isPlaying && !hasPendingHeadphoneAutoResume
+    }
+
+    /// Automatic car/Bluetooth metadata refreshes may only re-activate `AVAudioSession` while
+    /// actively playing and uninterrupted; user-initiated refreshes require foreground and no active mic route.
+    static func shouldActivateOnCarRefresh(
+        userInitiated: Bool,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        isAppActive: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !isInterrupted, !hasVoiceMicRoute else { return false }
+        if userInitiated {
+            return isAppActive
+        }
+        return isPlaying
+    }
+
+    /// Guard interruption-end resumption against active secondary-audio silence hints or active voice-mic routes.
+    static func shouldResumeAfterInterruptionEnd(
+        smartCoexistence: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasShouldResumeOption: Bool,
+        interruptionDuration: TimeInterval,
+        otherAudioPlaying: Bool,
+        secondaryAudioShouldBeSilenced: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !secondaryAudioShouldBeSilenced, !hasVoiceMicRoute else { return false }
+        return AudioInterruptionRecoveryPolicy.shouldAutoResume(
+            smartCoexistence: smartCoexistence,
+            wasPlayingBeforeInterruption: wasPlayingBeforeInterruption,
+            hasShouldResumeOption: hasShouldResumeOption,
+            interruptionDuration: interruptionDuration,
+            otherAudioPlaying: otherAudioPlaying
+        )
     }
 }
 

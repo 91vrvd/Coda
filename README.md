@@ -38,7 +38,16 @@
 
 ## 🆕 历次版本更新与修复记录（不用翻日志，直接看这里）
 
-### `v1.2.1`（2026-12-17 · 最新版 · 紧急修复 macOS 15+ 及非本机 Mac 启动闪退）
+### `v1.3.0`（2026-12-19 · 最新版 · Metal 水波纹切歌 + 锁屏全屏封面 + 双引擎识曲 + AI 分轨引擎升级 + 彻底根治微信/QQ 语音占用与 15 项社区 Issue）
+- **新增 · 播放页 Metal 水波纹切歌过渡（1:1 移植 Heartbeat，响应 Issue #10）**：支持「默认 / 水波纹 / 水波纹 2.0」三种过渡样式，内置原生 Metal 着色器渲染中心扩散水波纹并平滑融合动态流动背景；水波纹 2.0 开放水波时长、振幅、频率、显现时长与羽化值自由定制。
+- **新增 · 锁屏全屏封面视觉框选管线（1:1 移植 Heartbeat）**：接入 Vision 人脸/显著主体构图与 3:4 全屏封面视频编码管线，iOS 26+ 锁屏大封面全屏呈现更自然（可在设置自由开关）。
+- **新增 · 双引擎听歌识曲（网易云 WASM 声纹 AFP + Apple Shazam 并行）**：内置开源轻量网易云声纹算法与 ShazamKit 并行识曲，全面提升麦克风外放、哼唱与 Mac 系统音频内录的华语曲库识别率。
+- **升级 · 全新原生 AI 分轨伴奏引擎（融入 Linwf2004 AI Stems 核心能力）**：支持本地 CoreML（`htdemucs` 4 轨）与在线免费分轨双模式，内置 `hf-mirror.com` 镜像优先加速与跨曲库模糊缓存命中（纯可选模块，按需使用）。
+- **新增 · Siri 快捷指令（AppIntents）& 多项社区高频功能（Issues #16 / #18 / #19 / #20 / #22）**：新增全平台同步点红心（自动跳过未登录平台，#18）、Apple Music / Safari 底栏实时同步歌词开关（#22）、锁定竖屏歌词播控栏永不误全屏（#20）、进度条高潮 4 档样式与首页隐藏歌单电台开关（#16）、设置「账号管理」支持展开收起（#19），以及 Folia 顶栏一键「切换下一个主题（`»`）」按钮。
+- **关键修复 · 彻底根治 iOS 麦克风 / 微信 QQ 语音与系统语音输入被占用打断**：重构 `AVAudioSession` 生命周期与 `AudioSessionActivationPolicy`，冷启动不抢占、后台暂停主动释放会话、路由切换（`.categoryChange` / `.override`）绝不抢回音频焦点、中断时 0ms 同步停硬件并在识别到语音/HFP 麦克风通道时严格避让；无论音乐是否在播，微信/QQ 语音与语音输入均不再被拦截，发完自动平滑续播。
+- **关键修复 · 专业变调对称保真 + 恢复歌单右下角定位按钮 + 全端 UI 与社区 Bug 修复（Issues #12 / #13 / #14 / #15 / #17 / #21 / #23 / #24）**：升级 `AVAudioUnitTimePitch` 录音室级对称升降调参数并通过真信号 FFT 验证；全歌单与本地列表恢复右下角「定位当前播放（🎯）」悬浮按钮；重构 Safari 极简胶囊底栏根治 iOS 27 滑动玻璃错位（#14 / #15）；修复 Apple Music 底栏切换 Tab 无响应、多余搜索 Tab 与展开收缩生硬动画（#17 / #21）；重构 iPhone 横屏默认歌词双栏满屏显示与 Folia 横屏顶栏点击遮挡；修复车载驾驶模式安全区裁切、快捷插件面板点「功能栏自定义」闪退（#23）、Mac 首页进门空白（#24）、iPad 主页平台切换不全（#12）、iOS 16.6.1 音量条不动（#13）与收藏歌手报错（#17）。
+
+### `v1.2.1`（2026-12-17 · 热修复：彻底解决 macOS 15+ 及非本机 Mac 启动闪退）
 - **关键修复 · 彻底根治所有 Mac（macOS 15 Sequoia ～ macOS 27）启动秒退与打开 Folia 舞台崩溃**：
   - 修复 `PluginManager.bundledPluginURLs` 与 `FoliaBundleSchemeHandler` 直接调用 SwiftPM `Bundle.module` 导致的 `SIGTRAP / _assertionFailure` 致命崩溃（此前在离开编译机后、`Bundle.module` 找不到 `Coda.app/` 根目录的 `Coda_CodaCore.bundle` 而立即闪退，同时影响 macOS 15.x 与 macOS 26/27）。
   - 新增统一安全资源定位器 `CodaResourceBundle`，全端优先解析 `Coda.app/Contents/Resources/Coda_CodaCore.bundle`（iOS 解析 `.app/Coda_CodaCore.bundle`）并做缺包降级保护，离线移走编译目录独立启动验真通过，彻底恢复 Intel & Apple Silicon 全版本 macOS（15.0+）稳定性。
@@ -69,7 +78,7 @@
 
 ## ✨ 22 大核心新增与重磅升级一览（全量亮点）
 
-> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **22 大方向 / 40+ 项重磅升级与底层修复**（最新版本 **`v1.2.1`**，完整版本演进详见 [CHANGELOG.md](CHANGELOG.md)，详细入口与用法见下方功能表）：
+> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **25 大方向 / 55+ 项重磅升级与底层修复**（最新版本 **`v1.3.0`**，完整版本演进详见 [CHANGELOG.md](CHANGELOG.md)，详细入口与用法见下方功能表）：
 
 1. **🎛️ 38 套专业音乐音效 + 10 段均衡器**：内置人声增强、重低音、3D/8D 空间声场、音乐厅/录音室/演唱会、苹果母带 Hi-Fi、哈曼 2019 及 iPhone/MacBook/AirPods 专属声学校准，本地 DSP 实时处理，关音效零开销原声直通。
 2. **🎚️ 专业升降调 / 变速 + 独家「变速无极补偿（0%～100%）」**：支持按半音升降调、精细音分微调（含 432Hz）、目标 BPM 变速、人声共振峰、声道平衡、单曲记忆、AB 段落循环与节拍器；独创 `AVAudioUnitVarispeed` 无极补偿滑块，大幅消除降调电音。
@@ -93,6 +102,9 @@
 20. **🧭 Apple Music (iOS 26) 连续液态玻璃收缩底栏 & 纯净原版模式（v1.2.0 新增）**：iPhone 底部导航支持「标准 / Apple Music 风格 / Safari 极简胶囊」三选一，单一容器连续弹簧几何变形零跳变；新增一键「纯净原版模式」隐藏全部增强功能极致省电，在「关于」页连点 3 次版本号即可唤醒彩蛋恢复。
 21. **🚗 智能蓝牙分级（车载 vs 耳机）、iOS 26+ 锁屏全屏动态封面 & 0ms 真无缝切歌（v1.2.0 新增）**：精准区分蓝牙车机与耳机并支持手动指定、手动退出驾驶模式后本次连接锁死不抢焦点；CarPlay 正在播放页显示实时歌词；支持 iOS 26+ 锁屏全屏与动态视频封面、跨区动态封面与轻呼吸兜底；升级 0ms 真无缝切歌与离线下载自动写封面/标签。
 22. **📂 本机本地音乐扫描、跨平台「聚合漫游」电台 & 自定义音源测速排序（v1.2.0 新增）**：按需开启扫描本机 `MP3/FLAC/M4A/WAV` 与 `.lrc` 歌词（默认关闭，界面干净）；新增多平台自由组合的「聚合漫游」电台；自定义音源支持一键并发测延迟并自动按速度从快到慢排序。
+23. **🌊 切歌 Metal 水波纹特效 & 锁屏全屏视觉框选封面（v1.3.0 新增）**：1:1 移植 Heartbeat 原生 Metal 水波纹 / 水波纹 2.0（支持 4 项精细参数自定义）与 Vision 智能人脸/主体框选锁屏全屏封面；同步支持 Folia 顶栏一键切下个主题（`»`）与 iPhone 横屏歌词完整分栏。
+24. **🎙️ 双引擎听歌识曲（网易云 WASM 声纹 + Shazam）& 新一代 AI 分轨引擎（v1.3.0 升级）**：新增开源网易云 WASM 声纹识别与 Apple Shazam 并行识曲，大幅提升中文与 Live 识别率；融入 Linwf2004 AI Stems 核心能力（本地 CoreML 4 轨 + 在线免费分轨 + `hf-mirror.com` 镜像加速 + 跨曲库模糊缓存）。
+25. **🛡️ 微信/QQ 语音零占用共存、对称变调 DSP & 社区高频定制全落地（v1.3.0 升级）**：彻底根治 iOS 语音输入/微信 QQ 语音麦克风被占用打断问题；升级对称保真升降调 DSP；新增全平台同步点红心、底栏实时同步歌词、锁定竖屏歌词播控栏、高潮高亮 4 档样式、首页精简开关、账号管理折叠、Siri 快捷指令与全歌单右下角「定位当前播放」悬浮按钮。
 
 ---
 
@@ -262,7 +274,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 五、迭代版本历史
 
-完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1 → v1.2.0 → v1.2.1` 每一轮功能升级与真机 Bug 根治记录）请查看：
+完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1 → v1.2.0 → v1.2.1 → v1.3.0` 每一轮功能升级与真机 Bug 根治记录）请查看：
 - 中文更新日志：[CHANGELOG.md](CHANGELOG.md)
 - English Changelog：[CHANGELOG_EN.md](CHANGELOG_EN.md)
 
@@ -293,6 +305,8 @@ Coda 7obu 增强版坚持开源免费更新维护。如果这个软件让你的�
 | :--- | :--- | :--- |
 | **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** | **直接上游原版项目**（原生 SwiftUI 架构、聚合视图、Cover Flow、插件体系等） | AGPL-3.0 |
 | **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | 离线内嵌原版 **19 套沉浸式动态歌词舞台与 6 套背景渲染器**（v0.8.4，详见 [Folia.md](ThirdPartyNotices/Folia.md)）及插件接口规范 | AGPL-3.0 |
+| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal 切歌封面水波纹着色器、Vision 锁屏全屏封面框选与开源网易云 WASM 声纹识曲思路（详见 [Heartbeat.md](ThirdPartyNotices/Heartbeat.md)） | MIT / AGPL-3.0 |
+| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | AI 本地 CoreML 与在线双路径分轨伴奏引擎及镜像加速架构（详见 [CodaAIStems.md](ThirdPartyNotices/CodaAIStems.md)） | AGPL-3.0 |
 | [missuo/kumone](https://github.com/missuo/kumone) | 上游派生来源 | LGPL-3.0 |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | 播放引擎、AutoMix、逐字歌词与滚动动效 | GPL-3.0-only |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | AutoMix 节拍分析模型（经 MeloX 转为 Core ML） | CC BY 4.0 |

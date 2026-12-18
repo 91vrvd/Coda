@@ -176,6 +176,7 @@ struct LocalAudioLibraryManagerSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { scrollProxy in
             List {
                 Section {
                     HStack(spacing: 10) {
@@ -350,6 +351,8 @@ struct LocalAudioLibraryManagerSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .id(item.id)
+                            .overlay { TrackLocateHighlightOverlay(trackID: item.id) }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
                                     store.removeItem(item, deleteManagedFile: item.isManagedCopy)
@@ -403,6 +406,21 @@ struct LocalAudioLibraryManagerSheet: View {
                 if case .success(let urls) = result, let first = urls.first {
                     Task { await store.addFolder(first) }
                 }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if let playingID = player.currentTrack?.id,
+                   visibleItems.contains(where: { $0.id == playingID }) {
+                    LocatePlayingTrackButton {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            scrollProxy.scrollTo(playingID, anchor: .center)
+                        }
+                        TrackLocateCoordinator.shared.pulse(trackID: playingID)
+                    }
+                    .padding(.trailing, 18)
+                    .padding(.bottom, 22)
+                    .transition(.scale.combined(with: .opacity))
+                }
+            }
             }
         }
         #if os(macOS)

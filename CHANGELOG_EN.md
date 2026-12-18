@@ -5,6 +5,41 @@
 
 ---
 
+## v1.3.0 (2026-12-19 · Metal Water-Ripple Transitions, Full-Screen Lock Screen Framing, Dual-Engine Recognition, Upgraded AI Stems & Zero-Hijack iOS Mic Fix)
+
+A comprehensive cross-platform release spanning visual shaders, acoustic fingerprinting, AI stem separation, core iOS audio-session engineering, and 15 community Issues:
+
+### Major New Features & Upgrades
+- **Metal Water-Ripple Track Cover Transitions (1:1 Heartbeat Port · Issue #10)**:
+  - Choose between **Normal / Ripple / Ripple 2.0** in Settings; real-time Metal shader expands circular water ripples from cover center while smoothly cross-fading the fluid backdrop. Ripple 2.0 exposes duration, amplitude, frequency, reveal duration, and feather tuning sliders.
+- **Full-Screen Lock Screen Artwork Framing Pipeline (1:1 Heartbeat Port)**:
+  - Integrates Vision face & saliency framing (`ArtworkFraming`) with `LockScreenArtworkStore` / `LockScreenArtworkVideoEncoder` for natural 3:4 full-screen Lock Screen presentation on iOS 26+.
+- **Dual-Engine Song Recognition (NetEase WASM AFP + Apple Shazam)**:
+  - Bundles open-source lightweight NetEase audio fingerprinting (`afp.js` + `afp.wasm.js`) running concurrently with ShazamKit across microphone and macOS system audio capture for dramatically better Mandarin & Live recognition accuracy.
+- **Upgraded Native AI Stems Engine (Linwf2004 AI Stems Architecture)**:
+  - Combines local CoreML 4-stem separation (`htdemucs`: Vocals / Drums / Bass / Other) with free online separation, `hf-mirror.com` mirror-first downloads, and fuzzy cross-provider stem cache lookup (strictly opt-in).
+- **Siri & Shortcuts Playback Control (AppIntents)**: Native iOS / iPadOS AppIntents voice playback control & Shortcuts automation bridge.
+- **Community Requests Implemented (Issues #16 / #18 / #19 / #20 / #22)**:
+  - **Cross-Platform Like Sync (#18)**: Syncs Liked hearts across all signed-in platforms while quietly skipping unsigned platforms.
+  - **Live Synced Lyrics in Bottom Bars (#22)**: Optional live lyrics display inside both Apple Music Collapsible and Safari Compact bottom bars.
+  - **Lock Portrait Lyrics Controls (#20)**: Keeps portrait lyrics controls permanently visible even when scrolling up through lyrics.
+  - **4 Chorus Scrubber Highlight Styles + Hide Home Playlists/Radios (#16)**: Choose Classic Red, Subtle Gray/White, Start-Dot Only, or Hidden; optionally hide Home playlists & radio shelves.
+  - **Collapsible Account Management (#19)**: Expand/collapse platform accounts in Settings for faster navigation.
+  - **Folia 1-Tap Next Theme (`»`)**: Tap `»` beside the stage pill to cycle instantly to the next stage (long-press for quick background picker).
+
+### Deep Audio, Layout & Community Bug Fixes
+- **Eliminated iOS Microphone / WeChat / QQ Voice & System Dictation Blocking**:
+  - Re-architected iOS `AVAudioSession` lifecycle via `AudioSessionActivationPolicy`: avoids cold-launch `setActive(true)`, cleanly deactivates when backgrounded idle (`setActive(false, options: .notifyOthersOnDeactivation)`), never hijacks `.playback` on `.categoryChange`/`.override` route notifications, synchronously stops `AURemoteIO` hardware (`0 ms`) on interruption `.began`, strictly yields to active voice/HFP mic routes, and cleanly deactivates recording sessions when Song Recognition or Karaoke stops. WeChat/QQ voice messages and dictation now work reliably whether music is playing or paused, with smooth auto-resume afterward.
+- **Symmetric Studio-Grade Pitch-Shift DSP**: Configures `AVAudioUnitTimePitch` with `overlap = 12.0`, `EnablePeakLocking = 1.0`, and `Preserve Transients = 1.0` across all playback engines, eliminating pitch-up/down tonal imbalance and transient smearing (verified with real-signal FFT & crest-factor tests).
+- **Restored Floating Locate-Playing-Track (`🎯`) Button**: Restored the bottom-right crosshair locate button across playlists, albums, Unified Collection, and local audio lists with smart bottom-bar clearance.
+- **Mobile Bars, Landscape, Driving Mode & Issues #12–#24**:
+  - Rebuilt the **Safari Compact Capsule Bar** with independent glass capsules to fix iOS 27 scroll glass drift (#14 / #15), keeping 3 curated bottom bar styles (**Standard / Apple Music / Safari Compact**).
+  - Fixed Apple Music tab-switch unresponsiveness, duplicate Search tab & expand/collapse animations (#17 / #21).
+  - Redesigned iPhone landscape default lyrics into a full-height 2-column split and fixed landscape Folia header hit-testing obstruction.
+  - Fixed Driving Mode top/bottom safe-area clipping, Quick Hub crash on Action Bar customization (#23), blank Mac Home on initial load (#24), iPad Home platform switcher clipping (#12), iOS 16.6.1 in-app volume slider (#13), and favorite-artist error (#17).
+
+---
+
 ## v1.2.1 (2026-12-17 · Hotfix: Eliminate Startup Crash on macOS 15–27 Outside the Build Machine)
 
 Root-caused and resolved the startup `SIGTRAP` crash reported on macOS 15.7.7 and Issue #11 (macOS 27.3):

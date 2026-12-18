@@ -8,6 +8,7 @@ struct AggregateHomeView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -30,16 +31,24 @@ struct AggregateHomeView: View {
                     if mode.browsingProviders.isEmpty {
                         emptyPage
                     } else {
-                        AggregateFeaturedRow(slots: slots, resetKey: providerKey)
-                            .equatable()
-                            .pageSection(kind: "home-featured", estimatedHeight: 380)
-                            .pageHeaderTopPadding(8)
+                        if settings.compactFeaturedCards {
+                            AggregateFeaturedRow(slots: slots, resetKey: providerKey)
+                                .equatable()
+                        } else {
+                            AggregateFeaturedRow(slots: slots, resetKey: providerKey)
+                                .equatable()
+                                .pageSection(kind: "home-featured", estimatedHeight: 380)
+                        }
                         AggregateRoamingBannerCard()
                             .padding(.horizontal, phoneLayout.contentInset)
                             .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
-                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
+                        ForEach(AggregateSection.all(
+                            in: model.homes,
+                            featured: featured,
+                            hidePlaylistsAndRadios: settings.enhancedFeaturesEnabled && settings.hideHomePlaylistsAndRadios
+                        )) { section in
                             AggregateSectionView(section: section)
                                 .equatable()
                                 .pageSection(kind: section.kind, estimatedHeight: 260)
@@ -539,8 +548,18 @@ private struct AggregateSection: Identifiable, Equatable {
     /// Qishui's listening modes, every platform's songs, then playlists, then albums and artists.
     /// `featured` playlists already have a card in the first row.
     @MainActor
-    static func all(in homes: [AggregateProviderHome], featured: Set<Int>) -> [AggregateSection] {
-        let sections = homes.flatMap { modules(of: $0, featured: featured) }
+    static func all(
+        in homes: [AggregateProviderHome],
+        featured: Set<Int>,
+        hidePlaylistsAndRadios: Bool = false
+    ) -> [AggregateSection] {
+        var sections = homes.flatMap { modules(of: $0, featured: featured) }
+        if hidePlaylistsAndRadios {
+            sections.removeAll { section in
+                if case .playlists = section.content { return true }
+                return false
+            }
+        }
         return (0...4).flatMap { group in sections.filter { $0.group == group } }
     }
 

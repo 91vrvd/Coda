@@ -135,8 +135,46 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var enhancedRootSections: some View {
-        // 1. 账号与云同步
-        MusicAccountsSection(presentation: accountsPresentation)
+        // 1. 账号与云同步（支持一键折叠展开，默认收起让设置页清爽直观 · Issue #19）
+        Section {
+            Button {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
+                    settings.settingsAccountSectionExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "person.2.circle.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("音乐平台账号管理")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        let activeCount = AggregateMode.shared.browsingProviders.count
+                        let signedInCount = MusicAccountManager.shared.accounts.count
+                        Text("已登录 \(signedInCount) 个账号 · 当前启用 \(activeCount) 个平台")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(settings.settingsAccountSectionExpanded ? "收起" : "展开")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(settings.settingsAccountSectionExpanded ? 90 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Text("账号管理")
+        }
+
+        if settings.settingsAccountSectionExpanded {
+            MusicAccountsSection(presentation: accountsPresentation)
+        }
 
         Section("外观、歌词与交互") {
             #if os(macOS)
@@ -418,13 +456,30 @@ private struct GeneralSettingsPage: View {
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.secondary)
 
-                        if settings.iosBottomBarStyle != .native {
+                        if settings.iosBottomBarStyle == .appleMusicCollapsible || settings.iosBottomBarStyle == .safariCompact {
                             settingsToggleRow(
                                 "底栏随页面滚动自动收缩",
-                                detail: "向下浏览页面时自动收窄为单行紧凑形态，向上轻滑或点按即展开恢复",
+                                detail: settings.iosBottomBarStyle == .safariCompact
+                                    ? "向下浏览页面时 Safari 极简胶囊平滑收窄贴底，向上轻滑或点按即展开恢复"
+                                    : "向下浏览页面时底栏丝滑收缩为单行悬浮胶囊（iOS 26 采用系统原生液态玻璃动态收缩），向上轻滑或点按即展开恢复",
                                 isOn: $settings.safariBarScrollCollapseEnabled
                             )
+                            if settings.iosBottomBarStyle == .appleMusicCollapsible {
+                                if #unavailable(iOS 26.0) {
+                                    settingsToggleRow(
+                                        "底栏显示独立「搜索」标签",
+                                        detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
+                                        isOn: $settings.appleMusicBarShowSearchTab
+                                    )
+                                }
+                            }
                         }
+
+                        settingsToggleRow(
+                            "底栏播控实时显示同步歌词",
+                            detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
+                            isOn: $settings.appleMusicBarLiveLyricsEnabled
+                        )
                     } header: {
                         Text("底部栏与手势")
                     } footer: {
@@ -436,6 +491,11 @@ private struct GeneralSettingsPage: View {
                 #endif
 
                 Section("界面显示与列表排版") {
+                    settingsToggleRow(
+                        "隐藏首页推荐歌单与电台",
+                        detail: "默认关闭；开启后首页隐藏推荐歌单和电台横栏，仅保留核心歌曲推荐与专属卡片",
+                        isOn: $settings.hideHomePlaylistsAndRadios
+                    )
                     settingsToggleRow(
                         "音乐库显示「最近播放」歌单/专辑栏",
                         detail: "默认关闭，保持音乐库页面干爽；开启后在歌单上方展示最近听过的歌单与专辑卡片",
@@ -454,7 +514,7 @@ private struct GeneralSettingsPage: View {
                     }
                     settingsToggleRow(
                         "长歌名与歌手平滑跑马灯",
-                        detail: "播放页歌名或歌手超出宽度时停顿后同步平滑滚动，完整看清歌名；关闭后使用静止省略号",
+                        detail: "播放页与底栏歌名/歌手超出宽度时停顿后同步平滑滚动，完整看清歌名；支持长按歌名一键复制",
                         isOn: $settings.titleMarqueeEnabled
                     )
                     #if os(iOS)
@@ -471,23 +531,89 @@ private struct GeneralSettingsPage: View {
                     #endif
                     settingsToggleRow(
                         "点喜欢默认收藏到歌曲所属平台",
-                        detail: "点击红心直接收藏或取消收藏到该歌曲所属平台的「我喜欢的音乐」（网易云→网易云、QQ→QQ），长按仍可选择任意歌单",
+                        detail: "点击红心直接收藏到该歌曲所属平台（未登录平台将自动跳过并匹配到已登录平台），长按可选择任意歌单",
                         isOn: $settings.directLikeToTrackPlatform
                     )
+                    settingsToggleRow(
+                        "点喜欢同步收藏到所有已登录平台",
+                        detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）",
+                        isOn: $settings.syncLikeToAllSignedInPlatforms
+                    )
+                }
+
+                Section("播放页视觉、切歌过渡与进度条") {
+                    #if os(iOS)
+                    Picker("切歌封面过渡", selection: $settings.coverTransitionStyle) {
+                        ForEach(CoverTransitionStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
+                    if settings.coverTransitionStyle == .ripple {
+                        Text("切歌时采用 Heartbeat 同款 Metal 水波纹扩散圆环过渡，新封面随水波纹一圈圈涟漪切入（省电模式自动跳过）。")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    } else if settings.coverTransitionStyle == .ripple2 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("波纹强度：\(Int(settings.ripple2Strength))")
+                                .font(Theme.Typography.caption)
+                            Slider(value: $settings.ripple2Strength, in: 5...60, step: 1)
+                            Text("波纹密度：\(Int(settings.ripple2Density))")
+                                .font(Theme.Typography.caption)
+                            Slider(value: $settings.ripple2Density, in: 5...45, step: 1)
+                            Text("扩散时长：\(String(format: "%.1fs", settings.ripple2Duration))")
+                                .font(Theme.Typography.caption)
+                            Slider(value: $settings.ripple2Duration, in: 0.6...4.0, step: 0.1)
+                            Text("边缘柔化：\(Int(settings.ripple2Softness))")
+                                .font(Theme.Typography.caption)
+                            Slider(value: $settings.ripple2Softness, in: 20...240, step: 5)
+                            Button("恢复水波纹默认参数") {
+                                settings.ripple2Strength = 25
+                                settings.ripple2Density = 20
+                                settings.ripple2Duration = 2.0
+                                settings.ripple2Softness = 100
+                            }
+                            .font(Theme.Typography.caption)
+                        }
+                    }
+                    settingsToggleRow(
+                        "锁屏全屏封面（Heartbeat 同款 · 3:4 人脸构图）",
+                        detail: "iOS 26+ 锁屏界面铺满全屏专辑封面；任何静态封面都会自动按 3:4 人脸/主体智能构图生成高清全屏锁屏封面并预热下一首",
+                        isOn: $settings.lockScreenFullScreenArtworkEnabled
+                    )
+                    if settings.lockScreenFullScreenArtworkEnabled {
+                        settingsToggleRow(
+                            "Vision 人脸/主体智能构图",
+                            detail: "自动识别专辑封面中的人物面部或视觉主体，避免锁屏竖版裁剪切到人脸",
+                            isOn: $settings.lockScreenFaceFramingEnabled
+                        )
+                    }
+                    #endif
+                    Picker("高潮区间进度条样式", selection: $settings.chorusHighlightStyle) {
+                        ForEach(ChorusHighlightStyle.allCases) { style in
+                            Text(style.title).tag(style)
+                        }
+                    }
                 }
             }
 
             #if os(iOS)
             Section {
                 if settings.enhancedFeaturesEnabled {
-                    Picker("歌词播放页自动全屏时间", selection: $settings.lyricsAutoFullscreenSeconds) {
-                        ForEach(SettingsManager.lyricsAutoFullscreenOptions, id: \.self) { sec in
-                            Text(SettingsManager.lyricsAutoFullscreenLabel(sec)).tag(sec)
+                    settingsToggleRow(
+                        "锁定歌词页底部播控栏（上滑不隐藏）",
+                        detail: "默认关闭；开启后无论上下滑动歌词还是静置等待，底部进度条和播放控制栏都始终固定显示",
+                        isOn: $settings.lockPortraitLyricsControls
+                    )
+                    if !settings.lockPortraitLyricsControls {
+                        Picker("歌词播放页自动全屏时间", selection: $settings.lyricsAutoFullscreenSeconds) {
+                            ForEach(SettingsManager.lyricsAutoFullscreenOptions, id: \.self) { sec in
+                                Text(SettingsManager.lyricsAutoFullscreenLabel(sec)).tag(sec)
+                            }
                         }
                     }
                 }
                 settingsToggleRow("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
-                settingsToggleRow("允许与其他应用智能切换播放", detail: "兼容锁屏与灵动岛，播放其他应用声音后自动让出并恢复", isOn: $settings.mixWithOtherApps)
+                settingsToggleRow("允许与其他应用智能切换播放", detail: "兼容锁屏与灵动岛；发微信/QQ 语音时绝不抢占麦克风，发完语音自动无缝恢复音乐", isOn: $settings.mixWithOtherApps)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     settingsToggleRow("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可快速切到横屏封面流", isOn: $settings.shakeToRotate)
                 }
@@ -495,7 +621,7 @@ private struct GeneralSettingsPage: View {
                 Text("播放页与设备行为")
             } footer: {
                 if settings.enhancedFeaturesEnabled {
-                    Text("在播放页查看歌词且无操作超过设定秒数后，底部播控栏自动收起进入全屏歌词；选择「永不自动全屏」则始终保留播控栏。")
+                    Text("已内置 iOS「快捷指令 / Siri」动作（继续播放、暂停、切歌、每日推荐、播放指定歌单、高潮速听），可在系统「快捷指令」App 中自由编排口令。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

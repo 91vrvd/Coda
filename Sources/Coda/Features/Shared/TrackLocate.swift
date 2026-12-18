@@ -105,15 +105,15 @@ struct LocatePlayingTrackButton: View {
             .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
             #else
             Image(systemName: "scope")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(Theme.accent)
-                .frame(width: 42, height: 42)
-                .background(.ultraThinMaterial, in: Circle())
+                .frame(width: 46, height: 46)
+                .compatGlass(interactive: true, in: Circle())
                 .overlay(
                     Circle()
-                        .strokeBorder(.primary.opacity(0.10), lineWidth: 0.6)
+                        .strokeBorder(Theme.accent.opacity(0.28), lineWidth: 0.9)
                 )
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                .shadow(color: .black.opacity(0.20), radius: 10, y: 4)
             #endif
         }
         .buttonStyle(.plain)

@@ -28,11 +28,28 @@ extension EnvironmentValues {
 ///   single vertical scroll layout with the hero above the tracks.
 struct SongCollectionSplitPage<Sidebar: View, Content: View>: View {
     var phoneLayout = PhonePageLayout()
+    @ObservedObject private var settings = SettingsManager.shared
     private let callerFile: StaticString
     private let callerLine: UInt
     @State private var locateTarget: TrackLocateTarget?
     @ViewBuilder var sidebar: () -> Sidebar
     @ViewBuilder var content: () -> Content
+
+    private var phoneLocateBottomPadding: CGFloat {
+        #if os(iOS)
+        let isSafariCompact = settings.enhancedFeaturesEnabled && settings.iosBottomBarStyle == .safariCompact
+        if isSafariCompact {
+            return 82
+        }
+        if #available(iOS 26.0, *) {
+            // Native TabView + tabViewBottomAccessory already insets this view's bottom safe area.
+            return 16
+        }
+        return 128
+        #else
+        return 20
+        #endif
+    }
 
     init(file: StaticString = #fileID, line: UInt = #line,
          @ViewBuilder sidebar: @escaping () -> Sidebar,
@@ -87,7 +104,7 @@ struct SongCollectionSplitPage<Sidebar: View, Content: View>: View {
                             locate(target, using: scrollProxy)
                         }
                         .padding(.trailing, 16)
-                        .padding(.bottom, 128)
+                        .padding(.bottom, phoneLocateBottomPadding)
                         .transition(.scale.combined(with: .opacity))
                     }
                 }

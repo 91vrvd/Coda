@@ -5,9 +5,20 @@ import os
 import ShazamKit
 
 enum RecognitionEngineSource: String, Codable, Equatable, Sendable {
-    case netease = "网易云曲库"
+    case netease = "网易云官方声纹"
     case shazam = "Shazam 曲库"
     case lyricSearch = "歌词检索"
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        if raw == "网易云曲库" || raw == Self.netease.rawValue {
+            self = .netease
+        } else if raw == Self.lyricSearch.rawValue {
+            self = .lyricSearch
+        } else {
+            self = .shazam
+        }
+    }
 }
 
 struct RecognizedSong: Codable, Identifiable, Equatable, Sendable {
@@ -180,6 +191,9 @@ final class SongRecognitionService: ObservableObject {
     #endif
 
     private var audioEngine: AVAudioEngine?
+    #if os(iOS)
+    private var didActivateAudioSession = false
+    #endif
     #if os(macOS)
     private var systemAudioCapture: AnyObject?
     #endif
@@ -348,6 +362,7 @@ final class SongRecognitionService: ObservableObject {
                         try audioSession.setCategory(.record, mode: .default, options: [])
                     }
                     try audioSession.setActive(true)
+                    self.didActivateAudioSession = true
                 } catch {
                     self.phase = .failed("无法开启录音会话：\(error.localizedDescription)")
                     return
@@ -401,7 +416,7 @@ final class SongRecognitionService: ObservableObject {
                         status = hasAudio ? "正在聆听并提取双引擎声纹…" : "请靠近音源或调大外放音量…"
                     }
                 } else {
-                    status = "正在并行检索网易云 + Shazam 曲库…"
+                    status = "正在并行检索网易云官方声纹 + Shazam 双引擎…"
                 }
                 self.phase = .listening(elapsed: elapsed, level: level, status: status)
 
@@ -591,6 +606,7 @@ final class SongRecognitionService: ObservableObject {
         teardownAudioOnly()
         isSearchingPlatforms = false
         phase = .idle
+        NeteaseAudioFingerprintGenerator.shared.teardownIdleRuntime()
     }
 
     private func teardownAudioOnly() {
@@ -604,12 +620,17 @@ final class SongRecognitionService: ObservableObject {
         systemAudioCapture = nil
         #endif
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        if (try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])) == nil {
-            try? session.setCategory(.playback, mode: .default, options: [])
+        if didActivateAudioSession {
+            didActivateAudioSession = false
+            let session = AVAudioSession.sharedInstance()
+            // Release the recording session cleanly first so WeChat/QQ/dictation never
+            // sees a stale `.playAndRecord` or active background session.
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            if (try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])) == nil {
+                try? session.setCategory(.playback, mode: .default, options: [])
+            }
+            NowPlayingManager.shared.reassertRemoteCommands()
         }
-        try? session.setActive(true)
-        NowPlayingManager.shared.reassertRemoteCommands()
         #endif
     }
 
@@ -714,8 +735,28 @@ final class SongRecognitionService: ObservableObject {
             } else {
                 slice = mono8kPCM + [Float](repeating: 0, count: targetCount - mono8kPCM.count)
             }
+
+            // Primary NetEase path: 1:1 Heartbeat official WASM `afp.js` + `afp.wasm.js` engine
+            // querying `interface.music.163.com/api/music/audio/match` (GET `shazam_v2`).
+            var wasmError: String?
+            if NeteaseAudioFingerprintGenerator.hasBundledResources() {
+                do {
+                    let rawFP = try await NeteaseAudioFingerprintGenerator.shared.generate(from: slice)
+                    let wasmHits = try await NeteaseAudioFingerprint.recognizeHeartbeatRawFingerprint(
+                        rawFP,
+                        duration: formDur
+                    )
+                    if !wasmHits.isEmpty {
+                        return (wasmHits, nil)
+                    }
+                } catch {
+                    wasmError = error.localizedDescription
+                }
+            }
+
+            // Secondary NetEase fallback: native Swift vDSP AFP generator.
             guard let fp = NeteaseAudioFingerprint.generateFrom8k(slice, formDuration: formDur) else {
-                return ([], nil)
+                return ([], wasmError)
             }
             do {
                 return (try await NeteaseAudioFingerprint.recognizeCandidates(
@@ -724,7 +765,7 @@ final class SongRecognitionService: ObservableObject {
                     attempt: attempt
                 ), nil)
             } catch {
-                return ([], error.localizedDescription)
+                return ([], wasmError ?? error.localizedDescription)
             }
         }()
 

@@ -18,13 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "1.2.1",
-          "buildVersion": "121",
-          "marketingVersion": "1.2.1",
-          "date": "2026-12-17",
-          "localizedDescription": "# Coda 7obu 增强版 `v1.2.1`（Build 121 · 热修复）\n\n> **强烈建议所有 macOS 15 ～ macOS 27 用户升级至本版本！**\n\n## 🔧 v1.2.1 关键修复\n- **彻底解决非编译机 Mac（macOS 15 Sequoia ～ macOS 27）启动即闪退 & 打开 Folia 舞台崩溃（含 Issue #11）**：\n  - 修复 `PluginManager.bundledPluginURLs`（应用启动必经路径）与 `FoliaBundleSchemeHandler` 直接调用 SwiftPM 生成的 `Bundle.module` 导致的 `EXC_BREAKPOINT (SIGTRAP)` 致命崩溃——由于打包脚本将 `Coda_CodaCore.bundle` 放入标准的 `Contents/Resources/` 目录，离开原编译机后 `Bundle.module` 在任何其他用户的 Mac 上都会找不到资源包并立刻触发断言闪退。\n  - 新增统一安全资源定位器 `CodaResourceBundle`，优先从 `Bundle.main` 读取 `Contents/Resources/Coda_CodaCore.bundle`（iOS 读取 `.app/Coda_CodaCore.bundle`），不再触发 `Bundle.module` 致命异常；已在移走编译目录的独立离线环境下实测启动通过。\n\n## ✨ 完整包含 `v1.2.0` 全部特性\n- **macOS Universal 双架构（Apple Silicon + Intel `x86_64`）** + **AltStore / SideStore 软件源（`altstore.json`）**\n- **纯净原版模式（关于页连点 3 次版本号彩蛋）** + **设置页全面重构** + **内置爱发电赞助/专属定制页**\n- **Apple Music (iOS 26) 连续液态玻璃滚动收缩底栏** + **底部导航三选一** + **Safari 收缩重构**\n- **0ms 真无缝切歌** + **离线下载自动写入封面与 ID3/FLAC 标签** + **自定义音源一键并发测速按延迟排序**\n- **智能蓝牙分级（🚗 车载 vs 🎧 耳机）** + **Apple CarPlay 实时歌词** + **iOS 26+ 锁屏全屏动态封面 & 多区轻呼吸兜底**\n- **真实本机音频扫描（默认关闭）** + **跨平台「聚合漫游」电台** + **iOS 后台 55% CPU & Mac 流动封面卡顿根治** + **歌词页小封面直返大封面（保留大封面跳专辑）**\n\n> **合规声明**：公开版零内置 `.codaplugin`、零内置自定义音源脚本、零预设第三方仓库地址；安装后请在「设置 → 插件 / 自定义源管理」按需导入合法来源。macOS 首次打开如提示隔离，请在终端执行一次 `xattr -cr /Applications/Coda.app`。\n> AltStore 源地址：`https://github.com/91vrvd/Coda/releases/latest/download/altstore.json` · `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`\n\n---\n\n## English Summary (`v1.2.1` Hotfix)\n- **Critical Fix (macOS 15–27 Launch & Folia Stage Crash)**: Fixed the `EXC_BREAKPOINT (SIGTRAP)` startup crash reported on macOS 15.7.7 and Issue #11 (macOS 27.3) caused by `PluginManager.bundledPluginURLs` and `FoliaBundleSchemeHandler` invoking SwiftPM's `Bundle.module` directly instead of resolving `Contents/Resources/Coda_CodaCore.bundle`. Added unified `CodaResourceBundle` resolution across all resource bundle call sites and verified clean launch in an isolated environment without any build directory present.\n- Includes all `v1.2.0` features (macOS Universal `arm64 + x86_64`, AltStore/SideStore source, Pure Vanilla Mode Easter egg, Apple Music continuous Liquid Glass collapsible bottom bar, 0 ms gapless playback & download artwork tagging, Smart Bluetooth Car vs Headphones & CarPlay lyrics, iOS 26+ animated Lock Screen covers, opt-in local audio scanner, Aggregate Roaming radio, Custom Source latency probing/sorting, and background CPU/thermal fixes).\n- **Clean Distribution**: Zero bundled `.codaplugin` files, zero bundled custom audio-source scripts, and empty default plugin/source repositories.",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.2.1/Coda-1.2.1-iOS.ipa",
-          "size": 22985521,
+          "version": "1.3.0",
+          "buildVersion": "130",
+          "marketingVersion": "1.3.0",
+          "date": "2026-12-18",
+          "localizedDescription": "v1.3.0 更新亮点：\n• 切歌 Metal 水波纹过渡特效（含水波纹 2.0 四参数自定义，#10）与 Vision 锁屏全屏封面框选\n• 双引擎听歌识曲（网易云 WASM 声纹 + Apple Shazam 并行）与新一代 AI 分轨伴奏引擎（本地 4 轨 CoreML + 在线分轨 + 国内镜像加速）\n• 彻底根治 iOS 麦克风 / 微信 QQ 语音与语音输入被占用打断问题（无论是否在播音乐均不再拦截，发完自动续播）\n• 专业升降调对称保真 DSP、全歌单右下角「定位当前播放（🎯）」悬浮按钮、Siri 快捷指令与 Folia 顶栏一键切下个主题（»）\n• 全面落地社区反馈（#12–#24）：全平台同步点红心、底栏实时同步歌词、锁定竖屏歌词播控栏、高潮 4 档高亮样式、隐藏首页歌单电台、账号管理折叠、修复 Safari 极简底栏 iOS 27 错位、AM 底栏切换、iPhone 横屏歌词分栏、车载全屏适配、快捷面板闪退与 iOS 16.6 音量条",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.3.0/Coda-1.3.0-iOS.ipa",
+          "size": 23520713,
           "minOSVersion": "16.0"
         }
       ],

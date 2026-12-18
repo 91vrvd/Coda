@@ -347,7 +347,12 @@ struct ArtistDetailView: View {
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
                 isFollowed = !target
-                ToastCenter.shared.show(error.localizedDescription)
+                let raw = error.localizedDescription
+                if raw.contains("cgi_concern_user_v2") || raw.contains("10018") {
+                    ToastCenter.shared.show(String(localized: "QQ 音乐当前登录态暂不支持关注该歌手，请重新登录 QQ 音乐后再试"))
+                } else {
+                    ToastCenter.shared.show(raw)
+                }
             }
         }
     }

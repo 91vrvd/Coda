@@ -409,6 +409,7 @@ struct StudioQuickHubSheet: View {
                 NavigationStack {
                     PlayerActionBarSettingsPage(showsDoneButton: true)
                 }
+                .environmentObject(settings)
                 #if os(macOS)
                 .frame(minWidth: 560, minHeight: 560)
                 #endif

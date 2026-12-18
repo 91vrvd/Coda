@@ -349,37 +349,97 @@ final class AccountStore: ObservableObject {
     }
 
     /// Likes or unlikes `track` directly on its own source platform (`track.provider`).
-    /// Used when Settings' "点喜欢默认收藏到歌曲所属平台歌单" is enabled.
+    /// Automatically skips signed-out platforms (Issue #18), and when
+    /// `SettingsManager.shared.syncLikeToAllSignedInPlatforms` is ON, also mirrors the
+    /// favorite to other signed-in platforms in the background.
     func toggleLike(track: Track) async {
         let owner = track.provider
-        guard owner.supportsFavoriteChanges else {
+        let signedInFavoriteProviders = AggregateMode.shared.browsingProviders.filter {
+            $0.supportsFavoriteChanges && isLoggedIn(on: $0)
+        }
+        let targetProvider: MusicProvider
+        if owner.supportsFavoriteChanges && isLoggedIn(on: owner) {
+            targetProvider = owner
+        } else if let fallback = signedInFavoriteProviders.first {
+            targetProvider = fallback
+        } else if !owner.supportsFavoriteChanges {
             ToastCenter.shared.show(String(localized: "\(owner.name)暂不支持一键收藏，请长按红心选择歌单"))
             return
-        }
-        guard isLoggedIn(on: owner) else {
-            ToastCenter.shared.show(String(localized: "请先登录\(owner.name)账号后收藏到「我喜欢的音乐」"))
+        } else {
+            ToastCenter.shared.show(String(localized: "请先登录至少一个音乐平台账号后再收藏喜欢"))
             return
         }
-        let wasLiked = isLiked(track.id)
-        if owner == provider {
-            await toggleLike(trackID: track.id)
+
+        let targetTrackID: Int
+        if targetProvider == owner {
+            targetTrackID = track.id
+        } else if let matchedID = await findMatchedTrackID(for: track, on: targetProvider) {
+            targetTrackID = matchedID
         } else {
-            await AggregateMode.shared.toggleLike(trackID: track.id, on: owner)
+            ToastCenter.shared.show(String(localized: "已跳过未登录的\(owner.name)，未在\(targetProvider.name)找到同名曲目"))
+            return
         }
-        let nowLiked = isLiked(track.id)
+
+        let wasLiked = isLiked(targetTrackID)
+        if targetProvider == provider {
+            await toggleLike(trackID: targetTrackID)
+        } else {
+            await AggregateMode.shared.toggleLike(trackID: targetTrackID, on: targetProvider)
+        }
+        let nowLiked = isLiked(targetTrackID)
         if nowLiked != wasLiked {
             MergedCollectionStore.shared.notifyTrackLikeMutation(
                 track: track,
-                trackID: track.id,
-                provider: owner,
+                trackID: targetTrackID,
+                provider: targetProvider,
                 liked: nowLiked
             )
+            let skippedHint = targetProvider != owner ? "（已跳过未登录的\(owner.name)）" : ""
             ToastCenter.shared.show(
                 nowLiked
-                    ? String(localized: "已收藏到\(owner.name)「我喜欢的音乐」")
-                    : String(localized: "已从\(owner.name)「我喜欢的音乐」移除")
+                    ? String(localized: "已收藏到\(targetProvider.name)「我喜欢的音乐」\(skippedHint)")
+                    : String(localized: "已从\(targetProvider.name)「我喜欢的音乐」移除")
             )
+
+            // Optional cross-platform like sync across all OTHER signed-in platforms (default OFF; Issue #18).
+            if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.syncLikeToAllSignedInPlatforms {
+                let others = signedInFavoriteProviders.filter { $0 != targetProvider }
+                if !others.isEmpty {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        for other in others {
+                            guard let otherID = await self.findMatchedTrackID(for: track, on: other) else { continue }
+                            let currentlyLiked = self.isLiked(otherID)
+                            if currentlyLiked != nowLiked {
+                                if other == self.provider {
+                                    await self.toggleLike(trackID: otherID)
+                                } else {
+                                    await AggregateMode.shared.toggleLike(trackID: otherID, on: other)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    private func findMatchedTrackID(for track: Track, on targetProvider: MusicProvider) async -> Int? {
+        let query = "\(track.name) \(track.artistNames)".trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return nil }
+        guard let page = try? await MusicProviderContext.scope(targetProvider, {
+            try await MusicLibrary.search(query, type: .songs, limit: 8, offset: 0)
+        }) else { return nil }
+        let songs = page.songs ?? []
+        let wantTitle = AccompanimentCoordinator.normalizedMatchToken(track.name)
+        let wantArtist = AccompanimentCoordinator.normalizedMatchToken(track.artistNames)
+        if let exact = songs.first(where: {
+            AccompanimentCoordinator.normalizedMatchToken($0.name) == wantTitle
+                && (wantArtist.isEmpty || AccompanimentCoordinator.normalizedMatchToken($0.artistNames).contains(wantArtist) || wantArtist.contains(AccompanimentCoordinator.normalizedMatchToken($0.artistNames)))
+        }) {
+            return exact.id
+        }
+        return songs.first(where: { AccompanimentCoordinator.normalizedMatchToken($0.name) == wantTitle })?.id
     }
 
     func toggleLike(trackID: Int) async {

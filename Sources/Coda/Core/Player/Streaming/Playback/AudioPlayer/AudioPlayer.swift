@@ -193,12 +193,7 @@ open class AudioPlayer {
     /// An `AVAudioUnitTimePitch` that controls independent playback rate and residual pitch shift.
     private let rateNode: AVAudioUnitTimePitch = {
         let node = AVAudioUnitTimePitch()
-        // Higher overlap drastically reduces metallic phase-vocoder artifacts when lowering pitch.
-        #if os(iOS)
-        node.overlap = 24.0
-        #else
-        node.overlap = 32.0
-        #endif
+        node.configureStudioPitchQuality()
         return node
     }()
 
@@ -565,10 +560,32 @@ open class AudioPlayer {
         }
     }
 
-    /// Pauses the audio playback
-    public func pause() {
+    /// Pauses the audio playback.
+    /// Pass `immediate: true` during OS audio interruptions (e.g. WeChat/QQ voice input or phone calls)
+    /// so `AURemoteIO` hardware stops synchronously without waiting for a fade-out render callback.
+    public func pause(immediate: Bool = false) {
         var didPauseImmediately = false
         serializationQueue.sync {
+            if immediate {
+                if isPendingPause {
+                    isPendingPause = false
+                    pauseGeneration &+= 1
+                    playerContext.setInternalState(to: .paused)
+                    pauseEngine()
+                    didPauseImmediately = true
+                    return
+                }
+                guard playerContext.internalState != .paused,
+                      playerContext.internalState.contains(.running) else {
+                    pauseEngine()
+                    return
+                }
+                stateBeforePaused = playerContext.internalState
+                playerContext.setInternalState(to: .paused)
+                pauseEngine()
+                didPauseImmediately = true
+                return
+            }
             guard playerContext.internalState != .paused,
                   !isPendingPause,
                   playerContext.internalState.contains(.running) else {
@@ -839,6 +856,7 @@ open class AudioPlayer {
             head = varispeed
         }
         if let timePitch {
+            timePitch.configureStudioPitchQuality()
             timePitch.bypass = false
             engine.connect(head, to: timePitch, format: format)
             head = timePitch

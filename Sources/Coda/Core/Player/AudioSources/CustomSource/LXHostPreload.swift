@@ -335,6 +335,37 @@ globalThis.__coda_setup__ = (key, scriptInfo) => {
   globalThis.setInterval = setInterval_
   globalThis.clearInterval = clearTimer
 
+  // Lightweight MusicFree plugin compatibility shim (`module.exports = { platform, getMediaSource }`),
+  // allowing standard MusicFree custom source scripts to run alongside LX Music 2.0 scripts.
+  if (typeof globalThis.module === 'undefined') {
+    globalThis.exports = {}
+    globalThis.module = { exports: globalThis.exports }
+  }
+  if (typeof globalThis.require === 'undefined') {
+    globalThis.require = (name) => {
+      if (name === 'axios') {
+        const axiosCall = (cfg) => new Promise((resolve, reject) => {
+          const url = typeof cfg === 'string' ? cfg : cfg.url
+          const opts = typeof cfg === 'string' ? { method: 'GET' } : {
+            method: (cfg.method || 'GET').toUpperCase(),
+            headers: cfg.headers || {},
+            body: cfg.data,
+            timeout: cfg.timeout || 15000,
+          }
+          lx.request(url, opts, (err, resp, body) => {
+            if (err) return reject(err)
+            resolve({ status: resp && resp.statusCode || 200, headers: resp && resp.headers || {}, data: body })
+          })
+        })
+        axiosCall.get = (url, cfg) => axiosCall(Object.assign({}, cfg || {}, { url, method: 'GET' }))
+        axiosCall.post = (url, data, cfg) => axiosCall(Object.assign({}, cfg || {}, { url, data, method: 'POST' }))
+        axiosCall.default = axiosCall
+        return axiosCall
+      }
+      return {}
+    }
+  }
+
   Object.defineProperty(globalThis, '__coda_native__', {
     enumerable: false,
     configurable: false,

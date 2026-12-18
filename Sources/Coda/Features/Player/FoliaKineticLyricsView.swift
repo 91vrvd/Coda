@@ -357,7 +357,7 @@ struct FoliaSeamlessStageView: View {
                 // Top floating frosted pills + Bottom ultra-slim translucent playback bar.
                 VStack(spacing: 0) {
                     topControlBar(isCompact: isCompact)
-                        .padding(.top, topBarInset(safeArea: geo.safeAreaInsets.top))
+                        .padding(.top, topBarInset(safeArea: geo.safeAreaInsets.top, isLandscape: geo.size.width > geo.size.height))
                         .padding(.horizontal, isCompact ? 14 : 24)
                         .opacity(controlsShown ? 1 : 0)
                         .offset(y: controlsShown ? 0 : -14)
@@ -483,7 +483,7 @@ struct FoliaSeamlessStageView: View {
 
             Spacer(minLength: 4)
 
-            // 19-Mode Stage & 6-Mode Background Pickers
+            // 19-Mode Stage Picker + One-Tap Next Theme Button (+ Background Picker on wide/long-press)
             #if os(iOS)
             Button {
                 activeSheet = .stagePicker(focusBackground: false)
@@ -504,31 +504,74 @@ struct FoliaSeamlessStageView: View {
                 .padding(.vertical, 7)
                 .background(Color.black.opacity(0.52), in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.24), lineWidth: 0.75))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("切换 Folia 动态歌词舞台与背景")
+            .accessibilityValue("\(stageMode.badgeNumber) · \(stageMode.shortName)")
+            .accessibilityIdentifier("foliaStagePickerButton")
 
+            // One-tap Next Theme button (replaces background-only tap in portrait; long-press still switches background directly)
             Button {
-                activeSheet = .stagePicker(focusBackground: true)
-                bumpImmersiveHUD()
+                cycleNextStageMode()
             } label: {
                 HStack(spacing: 4) {
-                    Image(systemName: backgroundMode.icon)
-                        .font(.system(size: 11, weight: .semibold))
+                    Image(systemName: "chevron.forward.2")
+                        .font(.system(size: 11, weight: .bold))
                     if !isCompact {
-                        Text("背景 · \(backgroundMode.shortName)")
+                        Text("下个主题")
                             .font(.caption.weight(.semibold))
                             .lineLimit(1)
                     }
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, isCompact ? 10 : 11)
+                .padding(.horizontal, isCompact ? 11 : 11)
                 .padding(.vertical, 7)
                 .background(Color.black.opacity(0.52), in: Capsule())
                 .overlay(Capsule().stroke(.white.opacity(0.24), lineWidth: 0.75))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("切换舞台背景")
+            .contextMenu {
+                Section("快速切换舞台背景") {
+                    ForEach(FoliaBackgroundMode.allCases) { bg in
+                        Button {
+                            settings.foliaBackgroundModeRaw = bg.rawValue
+                            bumpImmersiveHUD()
+                        } label: {
+                            Label(
+                                bg.displayName,
+                                systemImage: backgroundMode == bg ? "checkmark" : bg.icon
+                            )
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel("切换下一个 Folia 主题")
+            .accessibilityIdentifier("foliaNextStageButton")
+
+            if !isCompact {
+                Button {
+                    activeSheet = .stagePicker(focusBackground: true)
+                    bumpImmersiveHUD()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: backgroundMode.icon)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("背景 · \(backgroundMode.shortName)")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.52), in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.24), lineWidth: 0.75))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("切换舞台背景")
+            }
             #else
             Menu {
                 ForEach(FoliaStageMode.allCases) { mode in
@@ -560,6 +603,27 @@ struct FoliaSeamlessStageView: View {
             .background(Color.black.opacity(0.50), in: Capsule())
             .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.75))
             .help("切换原版 Folia 19 套动态歌词舞台")
+
+            Button {
+                cycleNextStageMode()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.forward.2")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("下个主题")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.black.opacity(0.50), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .help("一键切换到下一个 Folia 舞台主题")
+            .accessibilityLabel("切换下一个 Folia 主题")
+            .accessibilityIdentifier("foliaNextStageButton")
 
             Menu {
                 ForEach(FoliaBackgroundMode.allCases) { bg in
@@ -951,11 +1015,26 @@ struct FoliaSeamlessStageView: View {
 
     // MARK: - Helpers
 
-    private func topBarInset(safeArea: CGFloat) -> CGFloat {
+    private func cycleNextStageMode() {
+        let all = FoliaStageMode.allCases
+        guard !all.isEmpty else { return }
+        let currentIndex = all.firstIndex(of: stageMode) ?? 0
+        let next = all[(currentIndex + 1) % all.count]
         #if os(iOS)
-        // Match NowPlayingView's portrait top clearance so buttons never collide with
-        // the Dynamic Island, status bar, or sheet grabber handle.
-        return UIDevice.current.userInterfaceIdiom == .pad ? 48 : 34
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        settings.foliaStageModeRaw = next.rawValue
+        bumpImmersiveHUD()
+        ToastCenter.shared.show("已切换主题：\(next.badgeNumber) · \(next.shortName)")
+    }
+
+    private func topBarInset(safeArea: CGFloat, isLandscape: Bool) -> CGFloat {
+        #if os(iOS)
+        // Clear both the Dynamic Island/status bar in portrait and the centered dismiss grabber pill in landscape.
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            return 48
+        }
+        return isLandscape ? 26 : 34
         #else
         return 18
         #endif

@@ -167,10 +167,28 @@ struct AdaptiveCapsulePlayerBar: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             Button(action: showNowPlaying) {
-                                Text(player.currentTrack?.name ?? String(localized: "未在播放"))
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
+                                    SyncedMarqueePair(
+                                        resetKey: "barTitle:\(track.id):\(track.name)",
+                                        spacing: 0,
+                                        alignment: .leading,
+                                        showsSecondary: false,
+                                        pauseDuration: 1.6,
+                                        speed: 30
+                                    ) {
+                                        Text(track.name)
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                    } secondary: {
+                                        EmptyView()
+                                    }
+                                } else {
+                                    Text(player.currentTrack?.name ?? String(localized: "未在播放"))
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                }
                             }
                             .buttonStyle(.plain)
 
@@ -180,14 +198,50 @@ struct AdaptiveCapsulePlayerBar: View {
                         }
 
                         Button(action: showNowPlaying) {
-                            Text(subtitleText)
-                                .font(.system(size: 11.5))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
+                            if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
+                                SyncedMarqueePair(
+                                    resetKey: "barSub:\(track.id):\(subtitleText)",
+                                    spacing: 0,
+                                    alignment: .leading,
+                                    showsSecondary: false,
+                                    pauseDuration: 1.6,
+                                    speed: 30
+                                ) {
+                                    Text(subtitleText)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                } secondary: {
+                                    EmptyView()
+                                }
+                            } else {
+                                Text(subtitleText)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                         .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contextMenu {
+                        if let track = player.currentTrack {
+                            Button {
+                                copyTextToPasteboard(track.name)
+                                ToastCenter.shared.show("已复制歌名：《\(track.name)》")
+                            } label: {
+                                Label("复制歌名", systemImage: "doc.on.doc")
+                            }
+                            if !track.artistNames.isEmpty {
+                                Button {
+                                    copyTextToPasteboard("\(track.name) - \(track.artistNames)")
+                                    ToastCenter.shared.show("已复制「\(track.name) - \(track.artistNames)」")
+                                } label: {
+                                    Label("复制歌名与歌手", systemImage: "music.note")
+                                }
+                            }
+                        }
+                    }
                 }
                 .padding(.bottom, 5)
 

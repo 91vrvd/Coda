@@ -1450,6 +1450,323 @@ final class CodaIOSUITests: XCTestCase {
     }
 
     @MainActor
+    func testRectifiedPersonalBuildVisualAndLayoutQA() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN",
+            "-onboarding.completed", "YES",
+            "-settings.remoteAnnouncementsEnabled", "NO",
+            "-settings.iosBottomBarStyle", "appleMusicCollapsible",
+            "-settings.safariBarScrollCollapseEnabled", "YES",
+            "-settings.coverTransitionStyle", "ripple",
+            "-settings.lockScreenFullScreenArtworkEnabled", "YES",
+            "-settings.titleMarqueeEnabled", "YES",
+            "-settings.iPhoneLastNowPlayingShowsLyrics", "NO",
+        ]
+        app.launch()
+
+        let screenshotDir = ProcessInfo.processInfo.environment["CODA_QA_SCREENSHOT_DIR"]
+        func saveShot(_ name: String) {
+            attachScreen(name)
+            guard let screenshotDir, !screenshotDir.isEmpty else { return }
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            let url = URL(fileURLWithPath: screenshotDir).appendingPathComponent("\(name).png")
+            try? data.write(to: url)
+        }
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        sleep(2)
+
+        // Open Explore (has rich scrollable shelves even when signed out!) and verify
+        // native iOS 26 Liquid Glass .tabBarMinimizeBehavior(.onScrollDown) scroll-collapse!
+        let exploreTab = app.tabBars.buttons["探索"].firstMatch
+        XCTAssertTrue(exploreTab.waitForExistence(timeout: 6))
+        exploreTab.tap()
+        sleep(3)
+        saveShot("qa_01_explore_expanded")
+
+        let scrollStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let scrollEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.20))
+        scrollStart.press(forDuration: 0.05, thenDragTo: scrollEnd, withVelocity: .fast, thenHoldForDuration: 0.05)
+        sleep(1)
+        saveShot("qa_02_explore_scrolled_collapsed")
+        // Scroll back up to top so search bar is visible
+        scrollEnd.press(forDuration: 0.05, thenDragTo: scrollStart, withVelocity: .fast, thenHoldForDuration: 0.05)
+        sleep(1)
+
+        // Search a song and tap the actual song row (y > 40% of screen, below suggestion chips!)
+        let searchField = app.searchFields.firstMatch.exists ? app.searchFields.firstMatch : app.textFields.firstMatch
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+        searchField.tap()
+        searchField.typeText("晴天\n")
+        sleep(4)
+        saveShot("qa_03_search_results")
+
+        // Tap the first song row under "单曲" (works for both 简体 周杰伦 and 繁体 周杰倫)
+        let jaySong = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '周杰' OR label CONTAINS '刘瑞琦'")).firstMatch
+        XCTAssertTrue(jaySong.waitForExistence(timeout: 8), "Expected song row in search results")
+        jaySong.tap()
+        sleep(4)
+        saveShot("qa_04_playing_mini_bar")
+
+        // Tap the visual center of the bottom mini-player bar directly (iOS 26 Liquid Glass accessory host).
+        let miniPlayer = app.buttons["iosMiniPlayerOpenButton"].firstMatch
+        XCTAssertTrue(miniPlayer.waitForExistence(timeout: 6), "Mini-player bar not found")
+        miniPlayer.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        sleep(2)
+        saveShot("qa_05_nowplaying_portrait")
+
+        // Assert Portrait bottom action bar (Car, Queue, Lyrics) is 100% INSIDE screen bounds (fixes Screenshot 2!)
+        let carBtn = app.buttons["车载驾驶模式"].firstMatch
+        let queueBtn = app.buttons["待播清单"].firstMatch
+        let lyricsBtn = app.buttons["portraitLyricsToggle"].firstMatch
+        XCTAssertTrue(carBtn.waitForExistence(timeout: 6), "Portrait bottom action bar Car button missing!")
+        let win = window.frame
+        XCTAssertGreaterThanOrEqual(carBtn.frame.minX, 0, "Car button clipped on left: \(carBtn.frame)")
+        XCTAssertLessThanOrEqual(carBtn.frame.maxX, win.maxX + 1, "Car button clipped on right: \(carBtn.frame)")
+        XCTAssertLessThanOrEqual(carBtn.frame.maxY, win.maxY + 1, "Portrait action bar pushed off bottom: \(carBtn.frame) vs \(win)")
+        if queueBtn.exists {
+            XCTAssertLessThanOrEqual(queueBtn.frame.maxY, win.maxY + 1, "Queue button pushed off bottom")
+        }
+        if lyricsBtn.exists {
+            XCTAssertLessThanOrEqual(lyricsBtn.frame.maxY, win.maxY + 1, "Lyrics button pushed off bottom")
+        }
+
+        // Capture Large Cover + mid-ripple transition frame when skipping to next track!
+        if lyricsBtn.exists && (lyricsBtn.value as? String) == "已显示" {
+            lyricsBtn.tap()
+            sleep(1)
+        }
+        saveShot("qa_05b_nowplaying_large_cover")
+        let nextBtn = app.buttons["下一首"].firstMatch
+        if nextBtn.exists {
+            nextBtn.tap()
+            usleep(650_000)
+            saveShot("qa_06_ripple_transition_mid")
+            sleep(2)
+        }
+
+        // Tap Car icon to enter DrivingModePlayerView and assert ZERO left/right clipping (fixes Screenshot 1!)
+        carBtn.tap()
+        sleep(2)
+        saveShot("qa_07_driving_mode")
+        let closeBtn = app.buttons["收起播放页"].firstMatch
+        let exitBtn = app.buttons["切回普通播放界面"].firstMatch
+        let recogBtn = app.buttons["听歌识曲"].firstMatch
+        XCTAssertTrue(closeBtn.waitForExistence(timeout: 5), "Driving mode close button missing")
+        XCTAssertTrue(exitBtn.waitForExistence(timeout: 5), "Driving mode exit button missing")
+        XCTAssertGreaterThanOrEqual(closeBtn.frame.minX, 4, "Driving mode left edge clipped: \(closeBtn.frame)")
+        XCTAssertLessThanOrEqual(exitBtn.frame.maxX, win.maxX - 4, "Driving mode right edge clipped: \(exitBtn.frame) vs \(win)")
+
+        // Tap Song Recognition inside DrivingModePlayerView to verify fused Heartbeat WASM + Shazam UI
+        XCTAssertTrue(recogBtn.waitForExistence(timeout: 4), "Song recognition button missing in DrivingMode")
+        recogBtn.tap()
+        sleep(2)
+        saveShot("qa_08_song_recognition")
+
+        // Dismiss recognition, close NowPlaying, check Settings › 播放页视觉 section
+        if app.buttons["关闭"].firstMatch.exists { app.buttons["关闭"].firstMatch.tap(); sleep(1) }
+        if closeBtn.exists { closeBtn.tap(); sleep(1) }
+
+        let libTab = app.tabBars.buttons["音乐库"].firstMatch
+        if libTab.waitForExistence(timeout: 4) {
+            libTab.tap()
+            sleep(1)
+            let settingsBtn = app.buttons["设置"].firstMatch
+            if settingsBtn.waitForExistence(timeout: 4) {
+                settingsBtn.tap()
+                sleep(1)
+                let generalCell = app.staticTexts["通用、底栏与显示"].firstMatch
+                if generalCell.waitForExistence(timeout: 4) {
+                    generalCell.tap()
+                    sleep(1)
+                    scrollStart.press(forDuration: 0.05, thenDragTo: scrollEnd, withVelocity: .default, thenHoldForDuration: 0.05)
+                    sleep(1)
+                    scrollStart.press(forDuration: 0.05, thenDragTo: scrollEnd, withVelocity: .default, thenHoldForDuration: 0.05)
+                    sleep(1)
+                    saveShot("qa_09_settings_visuals_ripple_lockscreen")
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testRound2PolishAllSevenFixesVisualQA() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .portrait
+
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN",
+            "-onboarding.completed", "YES",
+            "-settings.remoteAnnouncementsEnabled", "NO",
+            "-settings.iosBottomBarStyle", "safariCompact",
+            "-settings.safariBarScrollCollapseEnabled", "YES",
+            "-settings.foliaKineticLyricsEnabled", "NO",
+            "-settings.foliaStageModeRaw", "hanabi",
+            "-settings.titleMarqueeEnabled", "YES",
+            "-settings.iPhoneLastNowPlayingShowsLyrics", "YES",
+            "-settings.lockPortraitLyricsControls", "YES",
+        ]
+        app.launch()
+
+        let screenshotDir = ProcessInfo.processInfo.environment["CODA_QA_SCREENSHOT_DIR"]
+        func saveShot(_ name: String) {
+            attachScreen(name)
+            guard let screenshotDir, !screenshotDir.isEmpty else { return }
+            let data = XCUIScreen.main.screenshot().pngRepresentation
+            let url = URL(fileURLWithPath: screenshotDir).appendingPathComponent("\(name).png")
+            try? data.write(to: url)
+        }
+
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 15))
+        sleep(3)
+
+        // Dismiss remote announcement popup if shown on first launch
+        let gotItBtn = app.buttons["我知道了"].firstMatch
+        if gotItBtn.waitForExistence(timeout: 2) {
+            gotItBtn.tap()
+            sleep(1)
+        }
+
+        // 1. Verify Safari Compact Bottom Bar is visible on launch & swipe UP to enter Explore
+        //    (Explore has rich scrollable playlist shelves even when signed out!).
+        let safariBar = app.otherElements["safariCompactBottomBar"].firstMatch
+        XCTAssertTrue(safariBar.waitForExistence(timeout: 6), "Safari compact bottom bar missing!")
+
+        let capsuleMid = safariBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let capsuleUp = safariBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -2.8))
+        capsuleMid.press(forDuration: 0.05, thenDragTo: capsuleUp, withVelocity: .default, thenHoldForDuration: 0.05)
+        sleep(3)
+        saveShot("r2_01_safari_bar_expanded")
+
+        let scrollStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let scrollEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.20))
+        scrollStart.press(forDuration: 0.05, thenDragTo: scrollEnd, withVelocity: .fast, thenHoldForDuration: 0.05)
+        sleep(1)
+        saveShot("r2_01b_safari_bar_collapsed")
+        scrollEnd.press(forDuration: 0.05, thenDragTo: scrollStart, withVelocity: .fast, thenHoldForDuration: 0.05)
+        sleep(2)
+
+        // 2. Tap the first recommended playlist card right on Explore (e.g. top-left card in 推荐歌单),
+        //    play from IT (specifically the playlist Play All button above the bottom bar, NOT Safari bar's play button!),
+        //    scroll down, and verify the floating bottom-right crosshair (`locatePlayingTrackButton`)!
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.27, dy: 0.56)).tap()
+        sleep(4)
+        // Find the playlist Play All or Shuffle button in the upper/middle portion of the page (y < height - 150)
+        var tappedPlaylistPlay = false
+        for candidate in app.buttons.matching(identifier: "播放").allElementsBoundByIndex {
+            if candidate.isHittable && candidate.frame.maxY < window.frame.height - 150 {
+                candidate.tap()
+                tappedPlaylistPlay = true
+                break
+            }
+        }
+        if !tappedPlaylistPlay {
+            // Fallback: tap the first track row in the playlist (around y = 0.68)
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68)).tap()
+            tappedPlaylistPlay = true
+        }
+        sleep(3)
+        scrollStart.press(forDuration: 0.05, thenDragTo: scrollEnd, withVelocity: .default, thenHoldForDuration: 0.05)
+        sleep(2)
+        saveShot("r2_02_playlist_locate_button")
+        let locateBtn = app.buttons["locatePlayingTrackButton"].firstMatch
+        XCTAssertTrue(locateBtn.waitForExistence(timeout: 6), "Floating bottom-right locatePlayingTrackButton missing on playlist!")
+        XCTAssertGreaterThan(locateBtn.frame.minX, window.frame.width * 0.70, "Locate button must sit on bottom-right: \(locateBtn.frame)")
+        XCTAssertLessThan(locateBtn.frame.maxY, safariBar.frame.minY + 4, "Locate button overlaps Safari bottom bar: \(locateBtn.frame) vs \(safariBar.frame)")
+        locateBtn.tap()
+        sleep(1)
+
+        // 3. Open Now Playing via center of Safari compact capsule (retry once in case an OS alert intercepted)
+        for _ in 0..<2 {
+            if app.buttons["车载驾驶模式"].firstMatch.exists { break }
+            safariBar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            sleep(2)
+        }
+
+        // Ensure lyrics are loaded (skip if instrumental)
+        let carBtn = app.buttons["车载驾驶模式"].firstMatch
+        XCTAssertTrue(carBtn.waitForExistence(timeout: 6), "Now Playing portrait car button missing")
+
+        // 4. Enter Driving Mode and scroll ALL THE WAY DOWN to verify ZERO bottom safe-area clipping!
+        carBtn.tap()
+        sleep(2)
+        let drvStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        let drvEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        drvStart.press(forDuration: 0.05, thenDragTo: drvEnd, withVelocity: .default, thenHoldForDuration: 0.05)
+        sleep(1)
+        drvStart.press(forDuration: 0.05, thenDragTo: drvEnd, withVelocity: .default, thenHoldForDuration: 0.05)
+        sleep(1)
+        saveShot("r2_03_driving_mode_bottom_fullbleed")
+
+        // Scroll back gently to top (stop as soon as `切回普通播放界面` is visible so we don't trigger sheet pull-dismiss!)
+        let exitDrivingBtn = app.buttons["切回普通播放界面"].firstMatch
+        let drvScrollUpStart = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        let drvScrollUpEnd = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.76))
+        for _ in 0..<2 {
+            if exitDrivingBtn.exists && exitDrivingBtn.isHittable { break }
+            drvScrollUpStart.press(forDuration: 0.05, thenDragTo: drvScrollUpEnd, withVelocity: .slow, thenHoldForDuration: 0.05)
+            sleep(1)
+        }
+        XCTAssertTrue(exitDrivingBtn.waitForExistence(timeout: 5), "Exit driving mode button missing")
+        exitDrivingBtn.tap()
+        sleep(1)
+
+        // 5. Rotate to iPhone LANDSCAPE and verify default Lyrics shows full-height unclipped lyrics on the right!
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        let landscapeNP = app.otherElements["landscapeNowPlaying"].firstMatch
+        XCTAssertTrue(landscapeNP.waitForExistence(timeout: 6), "Landscape NowPlaying view missing")
+        saveShot("r2_04_landscape_default_lyrics")
+
+        // 6. Open Folia Stage in LANDSCAPE and verify:
+        //    (a) `foliaStagePickerButton` (05 · 花火) IS TAPPABLE (not eaten by dismiss indicator!)
+        //    (b) `foliaNextStageButton` advances straight to the next theme in one tap!
+        let foliaBtn = app.buttons["Folia 动态歌词"].firstMatch
+        XCTAssertTrue(foliaBtn.waitForExistence(timeout: 5), "Folia button missing in landscape action bar")
+        foliaBtn.tap()
+        sleep(3)
+        saveShot("r2_05_landscape_folia_stage")
+
+        let stagePickerBtn = app.buttons["foliaStagePickerButton"].firstMatch
+        let nextStageBtn = app.buttons["foliaNextStageButton"].firstMatch
+        XCTAssertTrue(stagePickerBtn.waitForExistence(timeout: 6), "Folia stage picker button missing in landscape")
+        XCTAssertTrue(nextStageBtn.waitForExistence(timeout: 6), "Folia next-theme button missing in landscape")
+
+        let labelBefore = (stagePickerBtn.value as? String) ?? stagePickerBtn.label
+        // Tap stagePickerBtn directly — must open the sheet (proving dismiss handle no longer swallows taps!)
+        stagePickerBtn.tap()
+        sleep(1)
+        let doneBtn = app.buttons["完成"].firstMatch
+        XCTAssertTrue(doneBtn.waitForExistence(timeout: 5), "Tapping 05 · 花火 in landscape did NOT open picker sheet — hit-test still blocked!")
+        saveShot("r2_05b_landscape_folia_picker_opened")
+        doneBtn.tap()
+        sleep(1)
+
+        // Now tap one-tap next-theme button — must cycle to next theme immediately!
+        nextStageBtn.tap()
+        sleep(2)
+        let labelAfter = (stagePickerBtn.value as? String) ?? stagePickerBtn.label
+        XCTAssertNotEqual(labelBefore, labelAfter, "One-tap next theme button did not advance theme: before=\(labelBefore) after=\(labelAfter)")
+        saveShot("r2_06_landscape_folia_next_theme")
+
+        // 7. Rotate back to PORTRAIT in Folia and capture one-tap next-theme button beside stage picker!
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        saveShot("r2_07_portrait_folia_next_btn")
+        let labelPortraitBefore = (stagePickerBtn.value as? String) ?? stagePickerBtn.label
+        nextStageBtn.tap()
+        sleep(2)
+        let labelPortraitAfter = (stagePickerBtn.value as? String) ?? stagePickerBtn.label
+        XCTAssertNotEqual(labelPortraitBefore, labelPortraitAfter, "Portrait one-tap next theme button did not advance theme: before=\(labelPortraitBefore) after=\(labelPortraitAfter)")
+    }
+
+    @MainActor
     private func attachScreen(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

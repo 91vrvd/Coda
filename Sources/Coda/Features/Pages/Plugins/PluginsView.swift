@@ -195,19 +195,17 @@ struct PluginsView: View {
                     }
                     .pageFormNavigationRow()
                     #endif
-                    if !PluginManager.bundledPluginURLs.isEmpty {
-                        Button {
-                            Task {
-                                await manager.restoreBundledPlugins()
-                                ToastCenter.shared.show(String(localized: "已恢复内置插件"))
-                            }
-                        } label: {
-                            Label("恢复内置插件", systemImage: "arrow.counterclockwise.circle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .contentShape(Rectangle())
+                    Button {
+                        Task {
+                            await manager.restoreBundledPlugins()
+                            ToastCenter.shared.show(String(localized: "已恢复内置 8 平台插件"))
                         }
-                        .buttonStyle(.plain)
+                    } label: {
+                        Label("恢复内置 8 平台插件", systemImage: "arrow.counterclockwise.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                     if flow.isWorking { ProgressView("正在读取插件…") }
                 }
                 .disabled(flow.isWorking)

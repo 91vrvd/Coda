@@ -16,7 +16,7 @@ struct RemoteAnnouncementHost: ViewModifier {
                     service.dismissCurrent(remember: item.effectiveShowOnce)
                 }
                 #if os(iOS)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
                 #endif
             }
@@ -78,28 +78,14 @@ private struct RemoteAnnouncementCardSheet: View {
                     }
 
                     VStack(spacing: 10) {
-                        if let ctaURL = announcement.resolvedCTAURL {
-                            let ctaTitle = announcement.ctaTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Button {
-                                openURL(ctaURL)
-                                onDismiss()
-                            } label: {
-                                Label(
-                                    (ctaTitle?.isEmpty == false ? ctaTitle! : "前往查看"),
-                                    systemImage: "arrow.up.right.circle.fill"
-                                )
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 12)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.accent)
+                        ForEach(announcement.resolvedActions) { action in
+                            actionButton(for: action)
                         }
 
                         Button {
                             onDismiss()
                         } label: {
-                            Text(announcement.id == "preview-sample" ? "关闭预览" : "我知道了")
+                            Text(announcement.effectiveDismissTitle)
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
@@ -120,7 +106,51 @@ private struct RemoteAnnouncementCardSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 400, idealWidth: 440, minHeight: 340, idealHeight: 420)
+        .frame(minWidth: 420, idealWidth: 460, minHeight: 380, idealHeight: 500)
         #endif
+    }
+
+    @ViewBuilder
+    private func actionButton(for action: RemoteAnnouncement.ResolvedAction) -> some View {
+        switch action.emphasis {
+        case .primary:
+            Button {
+                openURL(action.url)
+                if action.dismissOnTap { onDismiss() }
+            } label: {
+                Label(action.title, systemImage: action.icon)
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(Theme.accent)
+
+        case .secondary:
+            Button {
+                openURL(action.url)
+                if action.dismissOnTap { onDismiss() }
+            } label: {
+                Label(action.title, systemImage: action.icon)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                    .background(Theme.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+        case .subtle:
+            Button {
+                openURL(action.url)
+                if action.dismissOnTap { onDismiss() }
+            } label: {
+                Label(action.title, systemImage: action.icon)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(.bordered)
+        }
     }
 }

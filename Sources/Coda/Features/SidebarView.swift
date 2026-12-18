@@ -937,7 +937,7 @@ struct AccountSwitcherGlassPill: View {
         .accessibilityLabel("管理启用的账号")
         .accessibilityValue(Text("Coda，\(platformCount)"))
         .accessibilityIdentifier("sidebarPlatformMenu")
-        .popover(isPresented: $showPopover, arrowEdge: .bottom) { AccountSwitcherPopover() }
+        .popover(isPresented: $showPopover, arrowEdge: .top) { AccountSwitcherPopover() }
         .task(id: "\(accountManager.currentID ?? "guest")|\(currentAccount?.credentials.hashValue ?? 0)") {
             try? accountManager.rememberCurrent()
             if let current = currentAccount { await accountManager.refreshStatus(of: current) }

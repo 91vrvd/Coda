@@ -8,8 +8,8 @@ enum NowPlayingPresentationMetrics {
     static let indicatorTopSpacing: CGFloat = 8
     static let indicatorWidth: CGFloat = 60
     static let indicatorHeight: CGFloat = 5
-    static let indicatorHitWidth: CGFloat = 180
-    static let indicatorHitHeight: CGFloat = 82
+    static let indicatorHitWidth: CGFloat = 120
+    static let indicatorHitHeight: CGFloat = 26
 
     static let dismissDistance: CGFloat = 110
     static let dismissPrediction: CGFloat = 190
@@ -95,7 +95,7 @@ struct IOSNowPlayingPresentation<Content: View>: View {
                 if showsDismissIndicator {
                     indicator
                         .frame(width: isPad ? proxy.size.width : NowPlayingPresentationMetrics.indicatorHitWidth,
-                               height: isPad || proxy.size.height > proxy.size.width ? 44 : NowPlayingPresentationMetrics.indicatorHitHeight,
+                               height: isPad ? 36 : NowPlayingPresentationMetrics.indicatorHitHeight,
                                alignment: .top)
                         .contentShape(Rectangle())
                         .padding(.top, isPad ? (proxy.size.height > proxy.size.width ? min(32, max(24, proxy.size.height * 0.04)) : NowPlayingSplitGeometry.verticalInset(height: proxy.size.height)) - 1 : 0)
@@ -103,6 +103,9 @@ struct IOSNowPlayingPresentation<Content: View>: View {
                             TapGesture().onEnded { dismiss() },
                             including: handleTapDismisses ? .all : .none
                         )
+                        // On iOS 18+, the native zoom presentation handles drag-to-dismiss directly;
+                        // never let the top grabber eat touches on underlying landscape buttons (e.g. Folia top bar).
+                        .allowsHitTesting(handleTapDismisses)
                         .accessibilityLabel("下拉关闭播放页")
                         .accessibilityAction(named: Text("关闭播放页")) { dismiss() }
                 }

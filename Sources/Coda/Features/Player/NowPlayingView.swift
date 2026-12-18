@@ -94,6 +94,7 @@ struct NowPlayingView: View {
     private enum ActionBarSheet: Identifiable {
         case lastSimilar
         case audioStudio
+        case accompaniment
         case karaoke(Track)
         case sleepTimer
         case similarSongs(Track)
@@ -103,6 +104,7 @@ struct NowPlayingView: View {
             switch self {
             case .lastSimilar: return "lastSimilar"
             case .audioStudio: return "audioStudio"
+            case .accompaniment: return "accompaniment"
             case .karaoke(let t): return "karaoke-\(t.id)"
             case .sleepTimer: return "sleepTimer"
             case .similarSongs(let t): return "similar-\(t.id)"
@@ -114,7 +116,15 @@ struct NowPlayingView: View {
     @State private var manualDrivingMode = false
     @State private var dismissedDrivingSessionKey: String? = nil
     @State private var activeActionSheet: ActionBarSheet?
+    @State private var displayedArtworkImage: PlatformImage?
+    @State private var displayedArtworkSourceKey: String?
+    @State private var displayedArtworkTrackID: Int?
+    @State private var activeRippleTransition: RippleCoverTransition?
+    @State private var ripplePendingCover: RipplePendingCover?
+    @State private var aiStemsPillOffset: CGSize = .zero
+    @State private var aiStemsPillDragDelta: CGSize = .zero
     @ObservedObject private var fullScreenStage = FoliaStageFullScreenController.shared
+    @ObservedObject private var autoMixStatus = PlayerService.shared.autoMixStatus
 
     private var isDrivingModeActive: Bool {
         guard settings.enhancedFeaturesEnabled else { return false }
@@ -169,6 +179,7 @@ struct NowPlayingView: View {
 
                 if isDrivingModeActive {
                     DrivingModePlayerView(
+                        availableWidth: geo.size.width,
                         onExitDrivingMode: exitDrivingModeForCurrentSession,
                         onCloseNowPlaying: close
                     )
@@ -196,9 +207,15 @@ struct NowPlayingView: View {
                     }
                     #endif
                 }
+
+                // Draggable floating AI Stems accompaniment pill (ported from Linwf2004/Coda, gated by Settings).
+                if settings.enhancedFeaturesEnabled && settings.aiStemsEnabled && settings.aiStemsFloatingButtonEnabled
+                    && !isDrivingModeActive {
+                    aiStemsFloatingPill
+                }
             }
-            // Pin to the screen width so an intrinsically-wide child can never
-            // stretch the ZStack and push the corner overlays off-screen.
+            // Pin to screen width only (NOT height!) so full-screen backdrop extends cleanly
+            // edge-to-edge into top/bottom safe areas with zero tab bar bleed-through.
             .frame(width: geo.size.width)
             .environment(\.playlistPanelSelected, playlistTrack != nil)
             .environment(\.nowPlayingToggleDrivingMode, toggleDrivingMode)
@@ -228,6 +245,7 @@ struct NowPlayingView: View {
                     VStack(spacing: 8) {
                         DesktopPlayerHandle(close: close)
                             .padding(.top, NowPlayingSplitGeometry.verticalInset(height: geo.size.height))
+                        nowPlayingTopStatusPills
                         if let session = similarSongsService.lastSession, !isDrivingModeActive {
                             returnToLastSimilarPill(session: session)
                                 .transition(.move(edge: .top).combined(with: .opacity))
@@ -237,10 +255,15 @@ struct NowPlayingView: View {
             }
             #else
             .overlay(alignment: .top) {
-                if let session = similarSongsService.lastSession, !isDrivingModeActive, !settings.foliaKineticLyricsEnabled {
-                    returnToLastSimilarPill(session: session)
-                        .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 18 : 6)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                if !isDrivingModeActive && !settings.foliaKineticLyricsEnabled {
+                    VStack(spacing: 6) {
+                        nowPlayingTopStatusPills
+                        if let session = similarSongsService.lastSession {
+                            returnToLastSimilarPill(session: session)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
+                    }
+                    .padding(.top, UIDevice.current.userInterfaceIdiom == .pad ? 18 : 6)
                 }
             }
             #endif
@@ -253,6 +276,10 @@ struct NowPlayingView: View {
                     }
                 case .audioStudio:
                     AudioStudioSheet(initialTab: .effects)
+                        .environmentObject(player)
+                        .preferredColorScheme(.dark)
+                case .accompaniment:
+                    AudioStudioSheet(initialTab: .accompaniment)
                         .environmentObject(player)
                         .preferredColorScheme(.dark)
                 case .karaoke(let track):
@@ -285,6 +312,36 @@ struct NowPlayingView: View {
         #if os(iOS)
         .task(id: currentArtworkURL) {
             await loadArtwork()
+        }
+        // Pre-warm the Metal ripple pipeline once when enabled so the first song change is zero-hitch.
+        .task(id: settings.coverTransitionStyle) {
+            guard settings.enhancedFeaturesEnabled, settings.coverTransitionStyle != .normal else { return }
+            _ = await RippleCoverTransitionRenderer.prepared()
+        }
+        // Exact 1:1 Heartbeat ripple transition lifecycle: keep OLD cover underneath while
+        // the expanding water-ripple reveals the NEW cover; commit NEW cover at `revealDuration`
+        // (0.45s); keep the ripple overlay running for the full `rippleDuration` (2.0s), then
+        // clear and play any queued cover from rapid skips.
+        .task(id: activeRippleTransition?.id) {
+            guard let transition = activeRippleTransition else { return }
+            try? await Task.sleep(nanoseconds: UInt64(transition.tuning.revealDuration * 1_000_000_000))
+            guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
+            if player.currentTrack?.id == transition.toTrackID {
+                displayedArtworkImage = transition.toImage
+                displayedArtworkSourceKey = transition.sourceKey
+                displayedArtworkTrackID = transition.toTrackID
+            }
+            let remaining = transition.tuning.rippleDuration - transition.tuning.revealDuration
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
+            }
+            activeRippleTransition = nil
+            if let pending = ripplePendingCover {
+                ripplePendingCover = nil
+                guard player.currentTrack?.id == pending.trackID else { return }
+                await adoptRippleArtwork(pending.image, sourceKey: pending.sourceKey, trackID: pending.trackID)
+            }
         }
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
@@ -408,36 +465,40 @@ struct NowPlayingView: View {
             && settings.foliaKineticLyricsEnabled
             && player.showNowPlaying
             && FoliaBackgroundMode.resolve(settings.foliaBackgroundModeRaw) != .transparent
-        if foliaOpaqueBackground {
-            // Avoid keeping a second full-screen Metal fluid renderer & video cover mounted underneath
-            // opaque Folia WebGL shaders, cutting GPU heat and RAM usage significantly.
-            Color(red: 0.04, green: 0.045, blue: 0.07)
-                .ignoresSafeArea()
-        } else {
-            #if os(iOS)
-            let immersive = showsMotionCover(size: size)
-            #else
-            let immersive = false
-            #endif
-            NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
-                                             colors: colors, playing: player.isPlaying && !immersive)
-                .environment(\.colorScheme, backgroundColorScheme)
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if foliaOpaqueBackground {
+                // Avoid keeping a second full-screen Metal fluid renderer & video cover mounted underneath
+                // opaque Folia WebGL shaders, cutting GPU heat and RAM usage significantly.
+                Color(red: 0.04, green: 0.045, blue: 0.07)
+                    .ignoresSafeArea()
+            } else {
                 #if os(iOS)
-                .overlay {
-                    if let cover = motionCover.cover, usesPortraitLayout(size: size) {
-                        // Mounted but paused behind the lyrics, so returning to the
-                        // artwork shows a frame at once.
-                        NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying && scenePhase == .active,
-                                              onReady: { motionCover.markReady(cover) })
-                            .opacity(immersive ? 1 : 0)
-                            .animation(.easeInOut(duration: 0.45), value: immersive)
-                            .id(cover.url)
-                            .transition(.opacity)
-                    }
-                }
-                .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+                let immersive = showsMotionCover(size: size)
+                #else
+                let immersive = false
                 #endif
+                NowPlayingFluidBackground(artwork: artworkImage, artworkKey: player.currentTrack?.album.picUrl,
+                                          colors: colors, playing: player.isPlaying && !immersive)
+                    .environment(\.colorScheme, backgroundColorScheme)
+                    #if os(iOS)
+                    .overlay {
+                        if let cover = motionCover.cover, usesPortraitLayout(size: size) {
+                            // Mounted but paused behind the lyrics, so returning to the
+                            // artwork shows a frame at once.
+                            NowPlayingMotionCover(cover: cover, playing: immersive && player.isPlaying && player.showNowPlaying && scenePhase == .active,
+                                                  onReady: { motionCover.markReady(cover) })
+                                .opacity(immersive ? 1 : 0)
+                                .animation(.easeInOut(duration: 0.45), value: immersive)
+                                .id(cover.url)
+                                .transition(.opacity)
+                        }
+                    }
+                    .animation(.easeInOut(duration: 0.45), value: motionCover.cover)
+                    #endif
+            }
         }
+        .ignoresSafeArea()
     }
 
     private struct MotionCoverRequest: Equatable {
@@ -482,22 +543,82 @@ struct NowPlayingView: View {
 
     private func loadArtwork() async {
         loadedArtworkColors = .fallback
-        guard let urlString = player.currentTrack?.album.picUrl,
+        guard let track = player.currentTrack,
+              let urlString = track.album.picUrl,
               let url = currentArtworkURL else {
             loadedArtwork = CachedImageState()
+            displayedArtworkImage = nil
+            displayedArtworkSourceKey = nil
+            displayedArtworkTrackID = nil
             return
         }
+        let trackID = track.id
         loadedArtwork = CachedImageState(url: url)
         let image = await ImageCache.shared.image(for: url) { preview in
-            applyArtwork(preview, for: url, cacheKey: urlString)
+            applyArtwork(preview, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: false)
         }
-        if let image { applyArtwork(image, for: url, cacheKey: urlString) }
+        if let image {
+            applyArtwork(image, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: true)
+        }
     }
 
-    private func applyArtwork(_ image: PlatformImage, for url: URL, cacheKey: String) {
+    private func applyArtwork(
+        _ image: PlatformImage,
+        for url: URL,
+        cacheKey: String,
+        trackID: Int,
+        triggerRipple: Bool
+    ) {
         guard !Task.isCancelled, currentArtworkURL == url else { return }
         loadedArtwork.finish(image, for: url)
         loadedArtworkColors = ArtworkPalette.extract(from: image, cacheKey: cacheKey)
+        if !triggerRipple {
+            // Only populate initial placeholder if no cover is on screen yet; never clobber the
+            // outgoing cover before the full image triggers the Heartbeat ripple transition.
+            if displayedArtworkImage == nil {
+                displayedArtworkImage = image
+                displayedArtworkSourceKey = cacheKey
+                displayedArtworkTrackID = trackID
+            }
+            return
+        }
+        Task { @MainActor in
+            await adoptRippleArtwork(image, sourceKey: cacheKey, trackID: trackID)
+        }
+    }
+
+    private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+        guard settings.enhancedFeaturesEnabled,
+              settings.coverTransitionStyle != .normal,
+              !settings.lowPowerMode else {
+            displayedArtworkImage = image
+            displayedArtworkSourceKey = sourceKey
+            displayedArtworkTrackID = trackID
+            return
+        }
+        let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
+        guard !Task.isCancelled else { return }
+        guard !reducePlayerMotion,
+              let current = displayedArtworkImage,
+              current !== image,
+              displayedArtworkSourceKey != sourceKey || displayedArtworkTrackID != trackID,
+              rendererAvailable else {
+            displayedArtworkImage = image
+            displayedArtworkSourceKey = sourceKey
+            displayedArtworkTrackID = trackID
+            return
+        }
+        if activeRippleTransition != nil {
+            ripplePendingCover = RipplePendingCover(image: image, sourceKey: sourceKey, trackID: trackID)
+            return
+        }
+        activeRippleTransition = RippleCoverTransition(
+            fromImage: current,
+            toImage: image,
+            sourceKey: sourceKey,
+            toTrackID: trackID,
+            tuning: RippleCoverTransitionTuning.fromSettings(settings)
+        )
     }
     #endif
 
@@ -648,11 +769,13 @@ struct NowPlayingView: View {
             .task(id: portraitControlsActivityGeneration) {
                 let delaySeconds = settings.lyricsAutoFullscreenSeconds
                 guard delaySeconds > 0,
+                      !settings.lockPortraitLyricsControls,
                       !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
                       !playerVoiceOverEnabled, !portraitControlsInteractionActive, !portraitMoreMenuOpen else { return }
                 do { try await Task.sleep(for: .seconds(delaySeconds)) }
                 catch { return }
                 guard !Task.isCancelled, settings.lyricsAutoFullscreenSeconds > 0,
+                      !settings.lockPortraitLyricsControls,
                       usesPortraitLyricsInterface, !portraitMoreMenuOpen else { return }
                 setPortraitControlsVisible(false)
             }
@@ -871,7 +994,12 @@ struct NowPlayingView: View {
             let pausedInset = expanded && !player.isPlaying ? frame.width * (1 - 0.74) / 2 : 0
             let displayedFrame = frame.insetBy(dx: pausedInset, dy: pausedInset)
             let motionReady = motionCover.isReady(for: player.currentTrack)
-            NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: expanded, isPlaying: player.isPlaying)
+            NowPlayingPortraitArtwork(
+                image: displayedArtworkImage ?? artworkImage,
+                isArtworkPage: expanded,
+                isPlaying: player.isPlaying,
+                rippleTransition: activeRippleTransition
+            )
                 .modifier(MotionCoverBreathingModifier(active: expanded && showsBreathingFallbackMotion))
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
@@ -1013,7 +1141,8 @@ struct NowPlayingView: View {
         if visible {
             registerPortraitControlsActivity()
         } else {
-            guard player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
+            guard !settings.lockPortraitLyricsControls,
+                  player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
                   !portraitControlsCollapsed, !portraitControlsInteractionActive, !portraitMoreMenuOpen else { return }
             portraitControlsActivityGeneration &+= 1
             withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
@@ -1146,117 +1275,93 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// iPhone landscape: the left column only carries the artwork and song
-    /// actions; the right column mirrors portrait, with the playback controls
-    /// floating over the lyrics and fading out after 3s of inactivity.
+    /// iPhone landscape: dedicated two-column split layout.
+    /// Left column carries the compact artwork + song info header and all playback controls
+    /// (scrubber, transport, volume, custom utility bar) scaled cleanly to landscape height.
+    /// Right column gives the full vertical height exclusively to Lyrics / Queue / Comments
+    /// with zero playback-control overlap or cut-off lines.
     private func phoneRegularLayout(size: CGSize) -> some View {
-        // Same split rules as iPad and Mac: the halves meet at the centered
-        // handle, and the cover keeps equal margins on both sides.
-        let metadataSpacing: CGFloat = 14
-        func geometry(reserving reserved: CGFloat) -> NowPlayingSplitGeometry {
-            NowPlayingSplitGeometry(size: size, reservedLeftHeight: reserved,
-                                    handleWidth: NowPlayingPresentationMetrics.indicatorWidth,
-                                    handleToContentSpacing: 16,
-                                    preferredHorizontalInset: 20)
-        }
-        // Content height does not depend on the reserved height.
-        let contentHeight = geometry(reserving: 0).contentHeight
-        // Landscape height is scarce; size the controls by height so the
-        // lyrics keep a usable band while the controls are showing.
-        let metrics = ControlMetrics(scale: min(1, max(0.72, contentHeight * 0.62 / 280)))
-        // The song row shares its center line with the right column's bottom
-        // utility bar (device, comments, queue, lyrics), so the playlist and
-        // favorite buttons sit level with them. A taller row may reach into
-        // the bottom inset rather than shrink the cover.
-        let rowBottomInset = max(-geometry(reserving: 0).verticalInset,
-                                 (metrics.utilityHeight - iPadMetadataHeight) / 2)
-        let rowHeight = iPadMetadataHeight + metadataSpacing + rowBottomInset
-        let layout = geometry(reserving: rowHeight)
-        let leftWidth = layout.halfWidth
-        let rightWidth = layout.panelWidth
-        let coverSize = max(0, min(layout.playerWidth, contentHeight - rowHeight))
-        let content = HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                artworkView(size: coverSize, swipesTracks: true)
-                    .accessibilityIdentifier("landscapePlayerArtwork")
-                Spacer(minLength: metadataSpacing)
-                NowPlayingTrackInfoRow(onOpenDestination: openTrackDestination,
-                                       largeMetadata: true, movesMoreToDeviceRow: true,
-                                       showsMoreBesideFavorite: true,
-                                       onAddToPlaylist: togglePlaylistPanel)
-                    .frame(width: coverSize, height: iPadMetadataHeight)
-                    .offset(y: -rowBottomInset)
-            }
-            .frame(width: leftWidth, height: contentHeight)
+        let layout = NowPlayingSplitGeometry(
+            size: size,
+            reservedLeftHeight: 0,
+            handleWidth: NowPlayingPresentationMetrics.indicatorWidth,
+            handleToContentSpacing: 16,
+            preferredHorizontalInset: 20
+        )
+        let contentHeight = max(240, layout.contentHeight)
+        let leftWidth = max(260, layout.halfWidth)
+        let rightWidth = max(220, layout.panelWidth)
+        let controlWidth = max(220, min(leftWidth - layout.horizontalInset - 12, 400))
+        let compactCoverSize = min(104, max(72, (contentHeight * 0.27).rounded()))
+        let tightHeight = contentHeight < 340
+        let scrubberHeight: CGFloat = tightHeight ? 36 : 42
+        let transportHeight: CGFloat = tightHeight ? 46 : 54
+        let volumeHeight: CGFloat = tightHeight ? 24 : 28
+        let utilityHeight: CGFloat = tightHeight ? 38 : 42
+        let sectionGap: CGFloat = tightHeight ? 6 : 10
+        let trackHeight: CGFloat = tightHeight ? 5.5 : 6.5
 
-            landscapeLyricsColumn(width: rightWidth, metrics: metrics)
-                .frame(width: rightWidth, height: contentHeight)
-                .padding(.trailing, layout.horizontalInset)
+        return HStack(spacing: 0) {
+            // Left column: compact cover + metadata on top, full controls below (always accessible)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    artworkView(size: compactCoverSize, cornerRadius: 12, swipesTracks: true)
+                        .accessibilityIdentifier("landscapePlayerArtwork")
+
+                    NowPlayingTrackInfoRow(
+                        onOpenDestination: openTrackDestination,
+                        largeMetadata: true,
+                        usesPortraitHeaderSizing: true,
+                        movesMoreToDeviceRow: true,
+                        showsMoreBesideFavorite: true,
+                        metadataWidth: max(0, controlWidth - compactCoverSize - 12 - portraitMetadataActionsWidth),
+                        onAddToPlaylist: togglePlaylistPanel
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(width: controlWidth, height: compactCoverSize, alignment: .center)
+
+                Spacer(minLength: sectionGap)
+
+                VStack(spacing: 0) {
+                    NowPlayingScrubber(
+                        showsRemainingTime: true,
+                        rowHeight: scrubberHeight,
+                        trackHeight: trackHeight
+                    )
+                    Color.clear.frame(height: sectionGap)
+                    PlayerTransportControls(width: controlWidth, height: transportHeight)
+                    Color.clear.frame(height: sectionGap)
+                    volumeControl(rowHeight: volumeHeight, trackHeight: trackHeight)
+                    Color.clear.frame(height: max(4, sectionGap * 0.6))
+                    portraitUtilityBar(allowsArtwork: false)
+                        .frame(width: controlWidth, height: utilityHeight)
+                }
+                .frame(width: controlWidth)
+            }
+            .frame(width: leftWidth, height: contentHeight, alignment: .center)
+
+            // Right column: 100% full-height Lyrics / Queue / Comments / Playlist with zero control obstruction
+            ZStack(alignment: .bottomTrailing) {
+                playbackContentPanel
+                    .environment(\.nowPlayingLyricsPresented, true)
+                    .environment(\.nowPlayingLyricsInterface, nil)
+                    .environment(\.nowPlayingFlushPanelEdges, true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                if iPadPanel == .lyrics && playlistTrack == nil {
+                    splitLyricsAnnotationButtons
+                        .padding(.bottom, 2)
+                }
+            }
+            .frame(width: rightWidth, height: contentHeight, alignment: .top)
+            .padding(.trailing, layout.horizontalInset)
         }
         .frame(width: size.width, height: contentHeight, alignment: .top)
         .padding(.top, layout.top)
         .padding(.bottom, layout.verticalInset)
         .frame(width: size.width, height: size.height, alignment: .top)
-        .background {
-            // All blank page space, including the margins and safe-area
-            // edges, toggles the controls like blank lyric space. The
-            // artwork, buttons and lyric lines keep their own taps.
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { togglePortraitControlsFromTap() }
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-        }
         .accessibilityIdentifier("landscapeNowPlaying")
-        return portraitControlsAutoHide(content, showsArtwork: false)
-    }
-
-    private func landscapeLyricsColumn(width: CGFloat, metrics: ControlMetrics) -> some View {
-        // portraitControlsWidth subtracts 16pt on iPhone; add it back so the
-        // controls span the whole column.
-        let controlsWidth = width + 16
-        let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
-        return ZStack(alignment: .bottom) {
-            playbackContentPanel
-                .environment(\.nowPlayingLyricsInterface, usesPortraitLyricsInterface ? NowPlayingLyricsInterface(
-                    isVisible: !portraitControlsCollapsed,
-                    bottomOverlayHeight: portraitControlsHeight,
-                    onVisibilityChange: { setPortraitControlsVisible($0) },
-                    onInteraction: togglePortraitControlsFromTap
-                ) : nil)
-                .padding(.bottom, usesPortraitLyricsInterface ? 0 : portraitControlsHeight)
-                .environment(\.nowPlayingFlushPanelEdges, true)
-                .overlay(alignment: .bottomTrailing) {
-                    if iPadPanel == .lyrics && playlistTrack == nil {
-                        iPadLyricsAnnotationButtons
-                            .offset(y: portraitControlsCollapsed ? 64 : -portraitControlsHeight)
-                            .scaleEffect(portraitControlsCollapsed ? 0.82 : 1)
-                            .opacity(portraitControlsCollapsed ? 0 : 1)
-                            .allowsHitTesting(!portraitControlsCollapsed)
-                            .accessibilityHidden(portraitControlsCollapsed)
-                            .animation(portraitInterfaceAnimation(duration: 0.24,
-                                delay: portraitControlsCollapsed ? 0.10 : 0), value: portraitControlsCollapsed)
-                    }
-                }
-
-            // Playlist, comments and queue panels keep only the bottom bar, as in portrait.
-            Group {
-                if showsFullControls {
-                    portraitPlaybackControls(width: controlsWidth, allowsArtwork: false, metrics: metrics)
-                } else {
-                    portraitUtilityBar(allowsArtwork: false)
-                        .frame(width: portraitControlsWidth(availableWidth: controlsWidth),
-                               height: metrics.utilityHeight)
-                }
-            }
-            .background {
-                GeometryReader { controls in
-                    Color.clear.preference(key: PortraitControlsHeightKey.self, value: controls.size.height)
-                }
-            }
-            .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
-            .accessibilityHidden(showsFullControls && portraitControlsCollapsed)
-        }
     }
     #endif
 
@@ -1774,12 +1879,17 @@ struct NowPlayingView: View {
                         .font(.system(size: 48, weight: .light))
                         .foregroundStyle(.white.opacity(0.3))
                 )
-            if let artworkImage {
-                Image(platformImage: artworkImage)
+            if let shownImage = displayedArtworkImage ?? artworkImage {
+                Image(platformImage: shownImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .modifier(MotionCoverBreathingModifier(active: showsBreathingFallbackMotion))
                     .transition(.opacity)
+            }
+            if let ripple = activeRippleTransition {
+                RippleCoverTransitionView(transition: ripple)
+                    .frame(width: size, height: size)
+                    .allowsHitTesting(false)
             }
             #if os(macOS)
             if motionCoverEnabled, let cover = motionCover.cover {
@@ -1809,9 +1919,70 @@ struct NowPlayingView: View {
         }
         .modifier(PlayerArtworkFrame(size: size, style: .detail, cornerRadius: cornerRadius))
         .shadow(color: .black.opacity(0.45), radius: 36, y: 18)
-        .animation(.easeIn(duration: 0.25), value: artworkImage != nil)
-        .scaleEffect(player.isPlaying ? 1 : 0.95)
+        .animation(.easeIn(duration: 0.25), value: (displayedArtworkImage ?? artworkImage) != nil)
+        .scaleEffect(player.isPlaying ? 1 : 0.90)
         .animation(AppAnimation.bouncy, value: player.isPlaying)
+    }
+
+    @ViewBuilder
+    private var nowPlayingTopStatusPills: some View {
+        HStack(spacing: 8) {
+            if autoMixStatus.isActive {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(Theme.accent)
+                    Text("混音中 · \(autoMixStatus.incomingTitle)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .frame(maxWidth: 160, alignment: .leading)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.56), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.75))
+                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+    }
+
+    private var aiStemsFloatingPill: some View {
+        Button {
+            activeActionSheet = .accompaniment
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: StemMixerPlayer.shared.isLoaded ? "waveform.circle.fill" : "music.mic")
+                    .font(.system(size: 13, weight: .bold))
+                Text(StemMixerPlayer.shared.isLoaded ? "双轨伴奏" : "AI 伴奏")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                (StemMixerPlayer.shared.isLoaded ? Theme.accent : Color.black.opacity(0.62)),
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(.white.opacity(0.26), lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .offset(
+            x: aiStemsPillOffset.width + aiStemsPillDragDelta.width,
+            y: aiStemsPillOffset.height + aiStemsPillDragDelta.height
+        )
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in aiStemsPillDragDelta = value.translation }
+                .onEnded { value in
+                    aiStemsPillOffset.width += value.translation.width
+                    aiStemsPillOffset.height += value.translation.height
+                    aiStemsPillDragDelta = .zero
+                }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .padding(.trailing, 14)
     }
 
     // MARK: - Lyrics column
@@ -2031,37 +2202,21 @@ private struct NowPlayingTrackInfoRow: View {
         textAlignment: TextAlignment
     ) -> some View {
         let spacing = usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight
-        if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
-            SyncedMarqueePair(
-                resetKey: "\(track.provider.rawValue):\(track.id):\(track.name)",
-                spacing: spacing,
-                alignment: alignment,
-                showsSecondary: true
-            ) {
-                Text(track.name)
-                    .font(titleFont)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            } secondary: {
-                NowPlayingTrackDestinationLinks(
-                    track: track,
-                    font: subtitleFont,
-                    color: .white.opacity(0.62),
-                    onOpenDestination: onOpenDestination
-                )
-            }
-            .multilineTextAlignment(textAlignment)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("immersiveTrackMetadata")
-        } else {
-            VStack(alignment: alignment, spacing: spacing) {
-                HStack(spacing: 6) {
-                    Text(player.currentTrack?.name ?? "")
+        Group {
+            if settings.titleMarqueeEnabled && !settings.lowPowerMode, let track = player.currentTrack {
+                SyncedMarqueePair(
+                    resetKey: "\(track.provider.rawValue):\(track.id):\(track.name)",
+                    spacing: spacing,
+                    alignment: alignment,
+                    showsSecondary: true,
+                    pauseDuration: 1.6,
+                    speed: 32
+                ) {
+                    Text(track.name)
                         .font(titleFont)
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                }
-                if let track = player.currentTrack {
+                } secondary: {
                     NowPlayingTrackDestinationLinks(
                         track: track,
                         font: subtitleFont,
@@ -2069,11 +2224,55 @@ private struct NowPlayingTrackInfoRow: View {
                         onOpenDestination: onOpenDestination
                     )
                 }
+            } else {
+                VStack(alignment: alignment, spacing: spacing) {
+                    HStack(spacing: 6) {
+                        Text(player.currentTrack?.name ?? "")
+                            .font(titleFont)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    if let track = player.currentTrack {
+                        NowPlayingTrackDestinationLinks(
+                            track: track,
+                            font: subtitleFont,
+                            color: .white.opacity(0.62),
+                            onOpenDestination: onOpenDestination
+                        )
+                    }
+                }
             }
-            .multilineTextAlignment(textAlignment)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("immersiveTrackMetadata")
         }
+        .contentShape(Rectangle())
+        .contextMenu {
+            if let track = player.currentTrack {
+                Button {
+                    copyTextToPasteboard(track.name)
+                    ToastCenter.shared.show("已复制歌名：《\(track.name)》")
+                } label: {
+                    Label("复制歌名", systemImage: "doc.on.doc")
+                }
+                if !track.artistNames.isEmpty {
+                    Button {
+                        copyTextToPasteboard("\(track.name) - \(track.artistNames)")
+                        ToastCenter.shared.show("已复制「\(track.name) - \(track.artistNames)」")
+                    } label: {
+                        Label("复制歌名与歌手", systemImage: "music.note")
+                    }
+                }
+                if !track.album.name.isEmpty {
+                    Button {
+                        copyTextToPasteboard(track.album.name)
+                        ToastCenter.shared.show("已复制专辑名：《\(track.album.name)》")
+                    } label: {
+                        Label("复制专辑名", systemImage: "square.stack")
+                    }
+                }
+            }
+        }
+        .multilineTextAlignment(textAlignment)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("immersiveTrackMetadata")
     }
 
     /// 「收藏」 replaces the separate heart and add-to-playlist buttons; it
@@ -2944,23 +3143,32 @@ struct NowPlayingScrubber: View {
                 cancelledDuringGesture = false
             })
             .overlay {
-                if let chorusRange {
+                let chorusStyle = SettingsManager.shared.enhancedFeaturesEnabled ? SettingsManager.shared.chorusHighlightStyle : .hidden
+                if let chorusRange, chorusStyle != .hidden {
                     GeometryReader { barGeo in
                         let w = max(1, barGeo.size.width)
                         let startX = w * chorusRange.lowerBound
                         let spanW = max(6, w * (chorusRange.upperBound - chorusRange.lowerBound))
                         let midY = barGeo.size.height * 0.5
+                        let spanColor: Color = chorusStyle == .classicRed
+                            ? Theme.accent.opacity(0.65)
+                            : Color.white.opacity(0.36)
+                        let dotStroke: Color = chorusStyle == .classicRed
+                            ? Theme.accent
+                            : Color.white.opacity(0.8)
                         ZStack(alignment: .topLeading) {
-                            Capsule()
-                                .fill(Theme.accent.opacity(0.65))
-                                .frame(width: spanW, height: max(3, trackHeight))
-                                .position(x: startX + spanW * 0.5, y: midY)
+                            if chorusStyle != .startMarkerOnly {
+                                Capsule()
+                                    .fill(spanColor)
+                                    .frame(width: spanW, height: max(3, trackHeight))
+                                    .position(x: startX + spanW * 0.5, y: midY)
+                            }
 
                             Circle()
                                 .fill(Color.white)
                                 .frame(width: max(6.5, trackHeight + 2), height: max(6.5, trackHeight + 2))
-                                .overlay(Circle().stroke(Theme.accent, lineWidth: 1.5))
-                                .shadow(color: Theme.accent.opacity(0.85), radius: 3)
+                                .overlay(Circle().stroke(dotStroke, lineWidth: 1.5))
+                                .shadow(color: dotStroke.opacity(0.75), radius: 3)
                                 .position(x: startX, y: midY)
                         }
                     }

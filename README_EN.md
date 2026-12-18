@@ -38,7 +38,16 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.2.1` (2026-12-17 · Latest · Hotfix for macOS 15–27 Launch Crash Outside Build Machine)
+### `v1.3.0` (2026-12-19 · Latest · Metal Water-Ripple Transitions, Full-Screen Lock Screen Framing, Dual-Engine Recognition, Upgraded AI Stems & Zero-Hijack iOS Mic Fix)
+- **New · Metal Water-Ripple Track Cover Transitions (1:1 Heartbeat Port · Issue #10)**: Pick from **Normal / Ripple / Ripple 2.0** in Settings; real-time Metal shader radiates ripples across the artwork while smoothly blending the fluid backdrop, with full parameter customization (duration, amplitude, frequency, reveal & feather) in Ripple 2.0.
+- **New · Full-Screen Lock Screen Artwork Framing Pipeline (1:1 Heartbeat Port)**: Integrates Vision face/saliency smart framing (`ArtworkFraming`) and the 3:4 cinematic Lock Screen video artwork pipeline for iOS 26+.
+- **New · Dual-Engine Song Recognition (NetEase WASM AFP + Apple Shazam)**: Bundles open-source lightweight NetEase acoustic fingerprinting (`afp.js` / `afp.wasm.js`) running in parallel with ShazamKit for significantly higher hit rates across Mandarin, Pop, and Live tracks on mic & macOS system audio.
+- **Upgraded · Next-Gen Native AI Stems Engine (Linwf2004 AI Stems Architecture)**: Supports both local CoreML 4-stem separation (`htdemucs`: Vocals / Drums / Bass / Other) and free online separation with `hf-mirror.com` mirror-first downloads and fuzzy cross-provider stem cache matching (strictly opt-in).
+- **New · Siri AppIntents & Top Community Requests (Issues #16 / #18 / #19 / #20 / #22)**: Added Cross-Platform Like Sync (auto-skipping unsigned platforms, #18), live synced lyrics inside Apple Music & Safari bottom bars (#22), **Lock Portrait Lyrics Controls** toggle (#20), 4 Chorus Scrubber Highlight styles + Hide Home Playlists/Radios toggle (#16), collapsible **Account Management** in Settings (#19), Siri voice playback controls, and a 1-tap **Next Theme (`»`)** button in the Folia stage header.
+- **Critical Fix · Eliminated iOS Microphone / WeChat / QQ Voice & Dictation Hijacking**: Completely redesigned iOS `AVAudioSession` lifecycle via `AudioSessionActivationPolicy` — never activates on cold launch, deactivates cleanly when entering background idle, never steals `.playback` back on `.categoryChange`/`.override` route changes, synchronously stops `AURemoteIO` hardware (`0 ms`) on interruption, yields strictly to active voice/HFP mic routes, and cleanly releases mic sessions when Song Recognition or Karaoke stops. WeChat/QQ voice messages and system dictation now work reliably whether music is playing or paused, and music resumes smoothly afterward.
+- **Critical Fixes · Symmetric Pro Pitch DSP, Floating Locate-Track Button & Issues #12–#24**: Upgraded `AVAudioUnitTimePitch` with studio peak-locking & transient preservation verified by real-signal FFT tests; restored the floating bottom-right **Locate Playing Track (`🎯`)** button across all playlists & local audio lists; rebuilt the **Safari Compact Capsule Bar** to eliminate iOS 27 scroll glass drift (#14 / #15); fixed Apple Music tab switching, duplicate Search tab & expand/collapse animations (#17 / #21); redesigned iPhone landscape lyrics into a full-height 2-column split and fixed landscape Folia top-bar hit-testing; fixed Driving Mode full-bleed safe-area clipping, Quick Hub crash on Action Bar settings (#23), blank Mac Home on launch (#24), iPad Home platform switcher truncation (#12), iOS 16.6.1 volume slider (#13), and favorite-artist errors (#17).
+
+### `v1.2.1` (2026-12-17 · Hotfix for macOS 15–27 Launch Crash Outside Build Machine)
 - **Critical Fix · Eliminated Immediate Launch & Folia Stage Crash on macOS 15 Sequoia through macOS 27**:
   - Fixed the fatal `EXC_BREAKPOINT (SIGTRAP)` crash in `PluginManager.bundledPluginURLs` and `FoliaBundleSchemeHandler` caused by calling SwiftPM's auto-generated `Bundle.module` directly (which only looks at `.app` root or the build machine's `.build` directory rather than `Contents/Resources/Coda_CodaCore.bundle`, crashing immediately on every other user's Mac across macOS 15.x and 26/27).
   - Introduced a unified, crash-safe `CodaResourceBundle` locator across all resource bundle call sites that resolves `Contents/Resources/Coda_CodaCore.bundle` (macOS) and `.app/Coda_CodaCore.bundle` (iOS) safely without touching `Bundle.module` inside packaged `.app` bundles.
@@ -69,7 +78,7 @@
 
 ## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **22 major feature areas / 40+ upgrades & real-device fixes** (latest release **`v1.2.1`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **25 major feature areas / 55+ upgrades & real-device fixes** (latest release **`v1.3.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -93,6 +102,9 @@
 20. **🧭 Apple Music (iOS 26) Continuous Liquid Glass Bottom Bar & Pure Vanilla Mode (New in v1.2.0)**: Choose **Standard / Apple Music / Safari Capsule** in iPhone Settings with single-container spring geometry morphing and zero bounce glitches; flip **Pure Vanilla Mode** to hide all enhanced modules for maximum battery life and triple-tap the Version row in **About** anytime to restore.
 21. **🚗 Smart Bluetooth Classification (`Car vs Headphones`), iOS 26+ Full-Screen Animated Lock Screen & 0 ms Gapless (New in v1.2.0)**: Auto-classifies cars vs headphones with per-device overrides & session dismissal locks; adds live CarPlay Now Playing lyrics; supports iOS 26+ full-screen animated Lock Screen covers, multi-region (`cn→hk→us`) motion covers with breathing fallback, true 0 ms gapless playback, and automatic ID3/FLAC artwork embedding on downloads.
 22. **📂 Device Local Audio Scanner, Cross-Platform Aggregate Roaming & Custom Source Latency Sorting (New in v1.2.0)**: Opt-in local audio scanner (`MP3/FLAC/M4A/WAV` + `.lrc`, default OFF), cross-platform **Aggregate Roaming** radio, and one-tap concurrent latency probing with fastest-first automatic custom source sorting.
+23. **🌊 Metal Water-Ripple Track Transitions & Vision Full-Screen Lock Screen Framing (New in v1.3.0)**: 1:1 Heartbeat Metal water-ripple / Ripple 2.0 (4 custom tuning parameters) and Vision smart face/saliency 3:4 Lock Screen full-screen framing, plus Folia 1-tap **Next Theme (`»`)** and full-height iPhone landscape split lyrics.
+24. **🎙️ Dual-Engine Song Recognition (NetEase WASM AFP + Shazam) & Upgraded AI Stems Engine (Upgraded in v1.3.0)**: Parallel open-source NetEase WASM acoustic fingerprinting + Apple ShazamKit for stronger Mandarin & Live recognition, plus Linwf2004 AI Stems architecture (local CoreML 4-stem + free online separation + `hf-mirror.com` mirror-first downloads + fuzzy cache matching).
+25. **🛡️ Zero-Hijack iOS Mic/Voice Coexistence, Symmetric Pitch DSP & Community Customizations (Upgraded in v1.3.0)**: Eliminated iOS WeChat/QQ voice & dictation blocking whether playing or paused; upgraded studio-grade symmetric pitch-shifting DSP; added Cross-Platform Like Sync, live bottom-bar lyrics, Lock Portrait Lyrics Controls, 4 Chorus Highlight styles, Hide Home Playlists/Radios, collapsible Account Management, Siri AppIntents, and restored the floating bottom-right **Locate Playing Track (`🎯`)** button across all playlists.
 
 ---
 
@@ -254,7 +266,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 5. Version Iteration History
 
-See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, and `v1.2.1`:
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, `v1.2.1`, and `v1.3.0`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
 
@@ -285,6 +297,8 @@ Standing on the shoulders of awesome open-source work (see [ThirdPartyNotices/RE
 | :--- | :--- | :--- |
 | **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** | **Direct upstream project** (native SwiftUI architecture, Cover Flow, plugin runtime, aggregate library) | AGPL-3.0 |
 | **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | Embedded offline **19-mode kinetic lyric visualizer & 6 background renderers** (v0.8.4, see [Folia.md](ThirdPartyNotices/Folia.md)) & plugin capability schema | AGPL-3.0 |
+| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal water-ripple cover transitions, Vision full-screen Lock Screen framing & open-source NetEase WASM AFP recognition reference (see [Heartbeat.md](ThirdPartyNotices/Heartbeat.md)) | MIT / AGPL-3.0 |
+| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | Local CoreML & online dual-path AI stem separation engine & mirror-first downloader (see [CodaAIStems.md](ThirdPartyNotices/CodaAIStems.md)) | AGPL-3.0 |
 | [missuo/kumone](https://github.com/missuo/kumone) | Upstream ancestor project | LGPL-3.0 |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | Dual-deck playback engine, AutoMix, verbatim lyrics & scroll transitions | GPL-3.0-only |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | Beat-tracking Core ML model for AutoMix (converted via MeloX) | CC BY 4.0 |

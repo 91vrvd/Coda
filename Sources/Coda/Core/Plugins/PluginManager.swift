@@ -178,8 +178,6 @@ final class PluginManager: ObservableObject {
 
     private static let bundledInstallOrder: [String] = []
 
-    /// Public compliant edition: ships with zero pre-installed plugin indexes.
-    /// Users add third-party plugin indexes themselves in Settings → Plugins.
     private static let defaultPluginIndexes: [(name: String, url: String)] = []
 
     private struct Registry: Codable {

@@ -634,13 +634,22 @@ struct AudioStudioSheet: View {
                     }
 
                     HStack(spacing: 8) {
-                        quickPill("原调 0") {
+                        quickPill("原调 0", highlighted: studio.tuning.semitones == 0 && abs(studio.tuning.cents) < 0.5) {
                             studio.tuning.semitones = 0
                             studio.tuning.cents = 0
                         }
-                        quickPill("降 2 键") { studio.tuning.semitones = -2 }
-                        quickPill("升 2 键") { studio.tuning.semitones = 2 }
-                        quickPill("432 Hz (-32¢)") { studio.tuning.cents = -32 }
+                        quickPill("降 2 键", highlighted: studio.tuning.semitones == -2 && abs(studio.tuning.cents) < 0.5) {
+                            studio.tuning.cents = 0
+                            studio.tuning.semitones = -2
+                        }
+                        quickPill("升 2 键", highlighted: studio.tuning.semitones == 2 && abs(studio.tuning.cents) < 0.5) {
+                            studio.tuning.cents = 0
+                            studio.tuning.semitones = 2
+                        }
+                        quickPill("432 Hz (-32¢)", highlighted: studio.tuning.semitones == 0 && abs(studio.tuning.cents + 32) < 0.5) {
+                            studio.tuning.semitones = 0
+                            studio.tuning.cents = -32
+                        }
                     }
                 }
             }
@@ -943,7 +952,21 @@ struct AudioStudioSheet: View {
 
                         switch accompaniment.separationPhase {
                         case .idle:
-                            if let model = stemModels.activeInstalledModel {
+                            let method = SeparationSettings.method
+                            if method != .local {
+                                HStack {
+                                    Label("当前通道：\(method.label)", systemImage: "cloud.fill")
+                                        .font(Theme.Typography.caption)
+                                        .foregroundStyle(.blue)
+                                    Spacer()
+                                    Button("开始 AI 分轨") {
+                                        accompaniment.startLocalAISeparation(for: track)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(Theme.accent)
+                                    .controlSize(.small)
+                                }
+                            } else if let model = stemModels.activeInstalledModel {
                                 HStack {
                                     Label("已就绪：\(model.name)", systemImage: "checkmark.seal.fill")
                                         .font(Theme.Typography.caption)
@@ -958,7 +981,7 @@ struct AudioStudioSheet: View {
                                 }
                             } else {
                                 HStack {
-                                    Text("尚未启用或下载本地 AI 模型，点击「模型管理」按需下载或导入 CoreML 模型。")
+                                    Text("尚未启用或下载本地 AI 模型，点击「模型管理」按需下载（支持 6 连接镜像加速）或切换云端分轨通道。")
                                         .font(Theme.Typography.caption)
                                         .foregroundStyle(.secondary)
                                     Spacer()

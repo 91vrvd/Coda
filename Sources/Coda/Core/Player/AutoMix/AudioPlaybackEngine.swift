@@ -120,9 +120,9 @@ final class AudioPlaybackEngine {
         if controller.hasPreparedTransition { startClock() }
     }
 
-    func pause() {
+    func pause(immediate: Bool = false) {
         wantsPlayback = false
-        controller.pauseAll()
+        controller.pauseAll(immediate: immediate)
         stopClock()
     }
 

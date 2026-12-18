@@ -6,7 +6,7 @@ import SwiftUI
 struct PlayerActionBarSettingsPage: View {
     var showsDoneButton = false
     @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var settings = SettingsManager.shared
 
     private var enabledItems: [PlayerActionBarItem] {
         settings.playerActionBarItems

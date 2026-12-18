@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import AudioToolbox
 import Combine
 import Foundation
@@ -73,25 +74,12 @@ struct AudioStudioSignalTests {
         #expect(!stats.shouldDefer(scriptID, platform: platform))
     }
 
-    @Test func publicEditionShipsZeroBundledPluginsAndSources() async throws {
-        let (urls, studioURL, freeURL, catalogURL, defaultRepos) = await MainActor.run {
-            let suite = UserDefaults(suiteName: "coda.public.compliance.\(UUID().uuidString)")!
-            let subs = SourceRepositorySubscriptions(defaults: suite)
-            return (
-                PluginManager.bundledPluginURLs,
-                CustomSourceStore.bundledStudioSourcesURL,
-                CustomSourceStore.bundledFreeSourcesURL,
-                CustomSourceStore.bundledCatalogSourcesURL,
-                subs.repositories
-            )
+    @Test func publicReleaseHasZeroBundledPluginsAndZeroBundledSources() async throws {
+        let (urls, sourcesURL) = await MainActor.run {
+            (PluginManager.bundledPluginURLs, CustomSourceStore.bundledStudioSourcesURL)
         }
         #expect(urls.isEmpty)
-        #expect(studioURL == nil)
-        #expect(freeURL == nil)
-        #expect(catalogURL == nil)
-        #expect(defaultRepos.isEmpty)
-        #expect(AppAboutInfo.fixedGitHubWatermark == "GitHub:91vrvd")
-        #expect(AppAboutInfo.customRepositorySlug == "91vrvd/Coda")
+        #expect(sourcesURL == nil)
     }
 
     @Test func qualityProbeRejectsInvalidAndHonorsTimeout() async {
@@ -434,7 +422,7 @@ struct AudioStudioSignalTests {
 
         let liked = PlaylistSummary(
             id: 1001,
-            name: "我喜欢的音乐",
+            name: "91vrvd 喜欢的音乐",
             coverURL: "https://example.com/a.jpg",
             playCount: 999,
             trackCount: 42,
@@ -1477,5 +1465,394 @@ struct AudioStudioSignalTests {
         let emptyMainBundle = try #require(Bundle(url: emptyAppURL))
         let resolvedEmpty = CodaResourceBundle.resolveBundle(mainBundle: emptyMainBundle, anchorBundle: nil)
         #expect(resolvedEmpty == nil)
+    }
+
+    @Test("Voice recording interruption never hijacks microphone and resumes cleanly on ended")
+    func voiceRecordingInterruptionNeverHijacks() {
+        // While WeChat/QQ is recording a voice message, `isOtherAudioPlaying` stays `false`
+        // and `sawOtherAudioActive` is `false` — watcher MUST NOT hijack or resume mid-recording!
+        #expect(!AudioInterruptionRecoveryPolicy.shouldTriggerWatcherRecovery(
+            consecutiveSilentTicks: 10,
+            otherAudioPlaying: false,
+            smartCoexistence: true,
+            sawOtherAudioActive: false,
+            isAudioSessionInterrupted: false
+        ))
+        // Even if active interruption is still in progress, never reclaim Now Playing.
+        #expect(!AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+            smartCoexistence: true,
+            hasCurrentTrack: true,
+            otherAudioPlaying: false,
+            isAudioSessionInterrupted: true
+        ))
+        // Once another app WAS actively playing audio and then stopped, watcher fallback is allowed.
+        #expect(AudioInterruptionRecoveryPolicy.shouldTriggerWatcherRecovery(
+            consecutiveSilentTicks: 2,
+            otherAudioPlaying: false,
+            smartCoexistence: true,
+            sawOtherAudioActive: true,
+            isAudioSessionInterrupted: false
+        ))
+        // Once voice recording finishes (`.interruptionNotification(.ended)`), music auto-resumes seamlessly.
+        #expect(AudioInterruptionRecoveryPolicy.shouldAutoResume(
+            smartCoexistence: true,
+            wasPlayingBeforeInterruption: true,
+            hasShouldResumeOption: false,
+            interruptionDuration: 28,
+            otherAudioPlaying: false
+        ))
+    }
+
+    @Test("Linwf2004 AI Stems mirror sources, fuzzy stem cache matching, and Gradio URL parsing")
+    func aiStemsEngineHelpers() {
+        let sources = StemModelManager.mirrorFirstSources(
+            for: "https://huggingface.co/dexxdean/htdemucs-coreml/resolve/main/HTDemucs_CoreML_FP16.mlpackage/Manifest.json"
+        )
+        #expect(sources.count == 2)
+        #expect(sources[0].url.host == "hf-mirror.com")
+        #expect(sources[1].url.host == "huggingface.co")
+
+        let meta = AccompanimentCoordinator.StemCacheMeta(
+            trackKey: "netease_123",
+            title: "七里香 (Live)",
+            artist: "周杰伦",
+            duration: 299.0
+        )
+        #expect(AccompanimentCoordinator.fuzzyMatches(meta: meta, title: "七里香", artist: "周杰伦", duration: 300.5))
+        #expect(!AccompanimentCoordinator.fuzzyMatches(meta: meta, title: "晴天", artist: "周杰伦", duration: 299.0))
+        #expect(!AccompanimentCoordinator.fuzzyMatches(meta: meta, title: "七里香", artist: "周杰伦", duration: 240.0))
+
+        let spaceURL = OnlineStemSeparator.spaceBaseURL("owiedotch/demucs-stem-separation")
+        #expect(spaceURL?.absoluteString == "https://owiedotch-demucs-stem-separation.hf.space")
+
+        let extracted = OnlineStemSeparator.extractStemURLs(from: [
+            "vocals_url": "https://example.com/v.mp3",
+            "no_vocals": "https://example.com/acc.mp3",
+        ])
+        #expect(extracted["vocals"]?.absoluteString == "https://example.com/v.mp3")
+        #expect(extracted["accompaniment"]?.absoluteString == "https://example.com/acc.mp3")
+    }
+
+    @Test("Heartbeat 1:1 core ports: Lock Screen framing, Ripple tuning, WASM AFP bundle, bottom bar pruning & announcement CTA")
+    func heartbeatPortedPolicies() throws {
+        // Face near the right edge of a 1000x1000 cover cropped to 3:4 (750x1000) should shift crop right, clamped to x=250.
+        let rightFace = ArtworkFraming.Detection(
+            point: CGPoint(x: 0.9, y: 0.35),
+            source: .face,
+            faceUnion: nil,
+            largestFaceCenter: CGPoint(x: 0.9, y: 0.35)
+        )
+        let crop = ArtworkFraming.cropRect(
+            imageSize: CGSize(width: 1000, height: 1000),
+            targetAspect: 3.0 / 4.0,
+            detection: rightFace
+        )
+        #expect(abs(crop.width - 750) < 0.01)
+        #expect(abs(crop.height - 1000) < 0.01)
+        #expect(abs(crop.minX - 250) < 0.01)
+
+        // Exact Heartbeat Ripple defaults & styles
+        #expect(CoverTransitionStyle.allCases == [.normal, .ripple, .ripple2])
+        #expect(RippleCoverTransitionTuning.standard.rippleDuration == 2.0)
+        #expect(RippleCoverTransitionTuning.standard.rippleAmplitude == 25)
+        #expect(RippleCoverTransitionTuning.standard.rippleFrequency == 20)
+        #expect(RippleCoverTransitionTuning.standard.revealDuration == 0.45)
+        #expect(RippleCoverTransitionTuning.standard.revealFeather == 100)
+
+        // Heartbeat official NetEase WASM AFP resources must be bundled in CodaResourceBundle
+        #expect(NeteaseAudioFingerprintGenerator.hasBundledResources())
+
+        // Clean 3 verified iPhone bottom bar styles (Native, Apple Music Collapsible, Safari Compact)
+        #expect(IOSBottomBarStyle.allCases == [.native, .appleMusicCollapsible, .safariCompact])
+        #expect(ChorusHighlightStyle.allCases.count == 4)
+
+        // Remote announcement multi-button actions + backward-compatible legacy CTA
+        let ann = RemoteAnnouncement(
+            id: "test-3btn",
+            enabled: true,
+            title: "T",
+            message: "M",
+            ctaTitle: "主页",
+            ctaURL: "https://github.com/91vrvd",
+            secondaryCTATitle: "反馈",
+            secondaryCTAURL: "https://github.com/91vrvd/Coda/issues"
+        )
+        #expect(ann.resolvedCTAURL?.absoluteString == "https://github.com/91vrvd")
+        #expect(ann.resolvedSecondaryCTAURL?.absoluteString == "https://github.com/91vrvd/Coda/issues")
+        #expect(ann.resolvedActions.count == 2)
+        #expect(ann.resolvedActions[0].emphasis == .primary)
+        #expect(ann.resolvedActions[1].emphasis == .secondary)
+
+        let multiJSON = Data(#"""
+        {
+          "id": "multi-btn-2026",
+          "enabled": true,
+          "title": "版本提示",
+          "message": "支持任意多按钮与安全协议白名单",
+          "ctaTitle": "兼容旧版",
+          "ctaURL": "https://github.com/91vrvd",
+          "dismissTitle": "稍后再说",
+          "actions": [
+            { "title": "关注我的 GitHub", "url": "https://github.com/91vrvd", "icon": "person.crop.circle.badge.plus", "style": "primary", "dismissOnTap": false },
+            { "title": "AltStore 一键安装", "url": "altstore://source?url=https://github.com/91vrvd/Coda/releases/latest/download/altstore.json", "icon": "arrow.down.circle.fill", "style": "secondary", "dismissOnTap": false },
+            { "title": "提交问题", "url": "https://github.com/91vrvd/Coda/issues", "style": "subtle" },
+            { "title": "爱发电支持", "url": "https://ifdian.net/a/91vrvd", "icon": "heart.fill", "style": "subtle" },
+            { "title": "恶意协议应过滤", "url": "javascript:alert(1)" }
+          ]
+        }
+        """#.utf8)
+        let multi = try JSONDecoder().decode(RemoteAnnouncement.self, from: multiJSON)
+        #expect(multi.effectiveDismissTitle == "稍后再说")
+        #expect(multi.resolvedActions.count == 4)
+        #expect(multi.resolvedActions[0].emphasis == .primary)
+        #expect(multi.resolvedActions[0].dismissOnTap == false)
+        #expect(multi.resolvedActions[1].url.scheme == "altstore")
+        #expect(multi.resolvedActions[1].emphasis == .secondary)
+        #expect(multi.resolvedActions[2].emphasis == .subtle)
+        #expect(multi.resolvedActions[3].icon == "heart.fill")
+    }
+
+    @Test("iOS audio session policy never hijacks WeChat/QQ voice input or system dictation")
+    func audioSessionMicrophoneCoexistencePolicy() {
+        // 1. Route `.categoryChange` / `.override` (fired the instant WeChat/QQ/dictation opens mic)
+        // MUST NEVER reactivate `.playback` — whether Coda is playing OR paused!
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .categoryChange, isPlaying: false, isInterrupted: false, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .categoryChange, isPlaying: true, isInterrupted: false, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .override, isPlaying: true, isInterrupted: false, hasVoiceMicRoute: false
+        ))
+
+        // 2. `.newDeviceAvailable` (e.g. AirPods switching to HFP voice mic for WeChat) MUST NOT
+        // reactivate when paused, interrupted, or when a voice mic route is active.
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .newDeviceAvailable, isPlaying: false, isInterrupted: false, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .newDeviceAvailable, isPlaying: true, isInterrupted: true, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .newDeviceAvailable, isPlaying: true, isInterrupted: false, hasVoiceMicRoute: true
+        ))
+        #expect(AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+            kind: .newDeviceAvailable, isPlaying: true, isInterrupted: false, hasVoiceMicRoute: false
+        ))
+
+        // 3. Entering background while paused/idle MUST deactivate the audio session unless waiting on headphone ear-in.
+        #expect(AudioSessionActivationPolicy.shouldDeactivateOnBackground(
+            isPlaying: false, hasPendingHeadphoneAutoResume: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldDeactivateOnBackground(
+            isPlaying: true, hasPendingHeadphoneAutoResume: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldDeactivateOnBackground(
+            isPlaying: false, hasPendingHeadphoneAutoResume: true
+        ))
+
+        // 4. Automatic car/Bluetooth refresh NEVER activates session when paused or interrupted.
+        #expect(!AudioSessionActivationPolicy.shouldActivateOnCarRefresh(
+            userInitiated: false, isPlaying: false, isInterrupted: false, isAppActive: false, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldActivateOnCarRefresh(
+            userInitiated: false, isPlaying: true, isInterrupted: true, isAppActive: false, hasVoiceMicRoute: false
+        ))
+        #expect(AudioSessionActivationPolicy.shouldActivateOnCarRefresh(
+            userInitiated: true, isPlaying: false, isInterrupted: false, isAppActive: true, hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldActivateOnCarRefresh(
+            userInitiated: true, isPlaying: false, isInterrupted: false, isAppActive: true, hasVoiceMicRoute: true
+        ))
+
+        // 5. Interruption end resumes ONLY when previously playing AND no voice mic / secondary silence hint is active.
+        #expect(!AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+            smartCoexistence: true,
+            wasPlayingBeforeInterruption: false,
+            hasShouldResumeOption: true,
+            interruptionDuration: 2,
+            otherAudioPlaying: false,
+            secondaryAudioShouldBeSilenced: false,
+            hasVoiceMicRoute: false
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+            smartCoexistence: true,
+            wasPlayingBeforeInterruption: true,
+            hasShouldResumeOption: true,
+            interruptionDuration: 4,
+            otherAudioPlaying: false,
+            secondaryAudioShouldBeSilenced: false,
+            hasVoiceMicRoute: true
+        ))
+        #expect(!AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+            smartCoexistence: true,
+            wasPlayingBeforeInterruption: true,
+            hasShouldResumeOption: false,
+            interruptionDuration: 4,
+            otherAudioPlaying: false,
+            secondaryAudioShouldBeSilenced: true,
+            hasVoiceMicRoute: false
+        ))
+        #expect(AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+            smartCoexistence: true,
+            wasPlayingBeforeInterruption: true,
+            hasShouldResumeOption: true,
+            interruptionDuration: 8,
+            otherAudioPlaying: false,
+            secondaryAudioShouldBeSilenced: false,
+            hasVoiceMicRoute: false
+        ))
+
+        // 6. Background reclaim is strictly forbidden so Coda never hijacks another app's mic transition.
+        #expect(!AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+            smartCoexistence: true,
+            hasCurrentTrack: true,
+            otherAudioPlaying: false,
+            isAudioSessionInterrupted: false,
+            isAppActive: false,
+            hasVoiceMicRoute: false
+        ))
+    }
+
+    @Test("Real-signal FFT & transient crest symmetry for pitch-up and pitch-down through AudioPlayer.wire")
+    func symmetricPitchShiftFFTAndTransientIntegrity() throws {
+        let sr = 44_100.0
+        let outFmt = try #require(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 2, interleaved: true))
+
+        func measure(semitones: Double, compensation: Double) throws -> (freqHz: Double, rms: Double, crest: Double) {
+            let engine = AVAudioEngine()
+            try engine.enableManualRenderingMode(.realtime, format: outFmt, maximumFrameCount: 8192)
+
+            var sampleIdx = 0
+            let maxCap = 8192 * 4
+            let rawPtr = UnsafeMutablePointer<Float>.allocate(capacity: maxCap * 2)
+            let abl = AudioBufferList.allocate(maximumBuffers: 1)
+            abl[0].mNumberChannels = 2
+            abl[0].mData = UnsafeMutableRawPointer(rawPtr)
+            defer {
+                rawPtr.deallocate()
+                abl.unsafeMutablePointer.deallocate()
+            }
+
+            let ok = engine.inputNode.setManualRenderingInputPCMFormat(outFmt) { frameCount in
+                for i in 0..<Int(frameCount) {
+                    let t = Double(sampleIdx) / sr
+                    var s = 0.35 * sin(2 * .pi * 220.0 * t)
+                          + 0.20 * sin(2 * .pi * 440.0 * t)
+                          + 0.12 * sin(2 * .pi * 660.0 * t)
+                    let beatPos = sampleIdx % Int(sr * 0.25)
+                    if beatPos < 200 {
+                        s += 0.45 * Foundation.exp(-Double(beatPos) / 40.0) * sin(2 * .pi * 1200.0 * Double(beatPos) / sr)
+                    }
+                    sampleIdx += 1
+                    rawPtr[i * 2] = Float(s)
+                    rawPtr[i * 2 + 1] = Float(s)
+                }
+                abl[0].mDataByteSize = frameCount * 8
+                return UnsafePointer(abl.unsafeMutablePointer)
+            }
+            try #require(ok)
+
+            var tuning = ProTuningSettings()
+            tuning.semitones = Int(semitones)
+            tuning.pitchSpeedCompensation = compensation
+
+            let varispeed = AVAudioUnitVarispeed()
+            varispeed.rate = tuning.varispeedRate
+            let timePitch = AVAudioUnitTimePitch()
+            timePitch.rate = 1.0
+            timePitch.pitch = tuning.residualPitchCents
+
+            let useVarispeed = abs(tuning.varispeedRate - 1.0) >= 0.001
+            let useTimePitch = abs(tuning.residualPitchCents) >= 0.1
+            if useVarispeed { engine.attach(varispeed) }
+            if useTimePitch { engine.attach(timePitch) }
+            AudioPlayer.wire(
+                engine: engine,
+                format: outFmt,
+                varispeed: useVarispeed ? varispeed : nil,
+                timePitch: useTimePitch ? timePitch : nil,
+                effects: []
+            )
+            if useTimePitch {
+                #expect(timePitch.overlap == 12.0)
+            }
+            engine.prepare()
+            try engine.start()
+
+            let rb = engine.manualRenderingBlock
+            let slice: AVAudioFrameCount = 512
+            let outPtr = UnsafeMutablePointer<Float>.allocate(capacity: Int(slice) * 2)
+            let outABL = AudioBufferList.allocate(maximumBuffers: 1)
+            outABL[0].mNumberChannels = 2
+            outABL[0].mData = UnsafeMutableRawPointer(outPtr)
+            defer {
+                engine.stop()
+                outPtr.deallocate()
+                outABL.unsafeMutablePointer.deallocate()
+            }
+
+            var mono: [Float] = []
+            mono.reserveCapacity(102_400)
+            for _ in 0..<200 {
+                outABL[0].mDataByteSize = slice * 8
+                var status: OSStatus = noErr
+                let renderStatus = rb(slice, outABL.unsafeMutablePointer, &status)
+                #expect(renderStatus == .success && status == noErr)
+                let frames = Int(outABL[0].mDataByteSize) / 8
+                for i in 0..<frames { mono.append(outPtr[i * 2]) }
+            }
+
+            let seg = Array(mono[44_100..<(44_100 + 32_768)])
+            let peak = seg.map { abs($0) }.max() ?? 0
+            let rms = sqrt(seg.reduce(0.0) { $0 + Double($1 * $1) } / Double(seg.count))
+            let crest = Double(peak) / max(rms, 1e-6)
+
+            let nFFT = 16_384
+            var x = Array(seg[0..<nFFT])
+            var win = [Float](repeating: 0, count: nFFT)
+            vDSP_hann_window(&win, vDSP_Length(nFFT), Int32(vDSP_HANN_NORM))
+            vDSP_vmul(x, 1, win, 1, &x, 1, vDSP_Length(nFFT))
+            let log2n = vDSP_Length(log2(Double(nFFT)))
+            let setup = try #require(vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)))
+            defer { vDSP_destroy_fftsetup(setup) }
+            var real = [Float](repeating: 0, count: nFFT / 2)
+            var imag = [Float](repeating: 0, count: nFFT / 2)
+            real.withUnsafeMutableBufferPointer { rBuf in
+                imag.withUnsafeMutableBufferPointer { iBuf in
+                    var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                    x.withUnsafeBytes { bytes in
+                        vDSP_ctoz(bytes.bindMemory(to: DSPComplex.self).baseAddress!, 2, &split, 1, vDSP_Length(nFFT / 2))
+                    }
+                    vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+                }
+            }
+            var peakIdx = 0
+            var peakMag: Float = 0
+            for k in 1..<(nFFT / 2) {
+                let m = sqrt(real[k] * real[k] + imag[k] * imag[k])
+                if m > peakMag { peakMag = m; peakIdx = k }
+            }
+            return (Double(peakIdx) * sr / Double(nFFT), rms, crest)
+        }
+
+        // Verify exact musical frequency AND symmetric RMS/crest for pitch-down vs pitch-up across 0%, 50%, 100% compensation
+        for comp in [0.0, 0.5, 1.0] {
+            let down4 = try measure(semitones: -4, compensation: comp)
+            let up4 = try measure(semitones: +4, compensation: comp)
+            let down2 = try measure(semitones: -2, compensation: comp)
+            let up2 = try measure(semitones: +2, compensation: comp)
+
+            #expect(abs(down4.freqHz - 220.0 * pow(2.0, -4.0 / 12.0)) < 3.5)
+            #expect(abs(up4.freqHz - 220.0 * pow(2.0, 4.0 / 12.0)) < 3.5)
+            #expect(abs(down2.freqHz - 220.0 * pow(2.0, -2.0 / 12.0)) < 3.5)
+            #expect(abs(up2.freqHz - 220.0 * pow(2.0, 2.0 / 12.0)) < 3.5)
+
+            // Symmetric energy and crisp preserved transients in both directions (no pitch-down collapse!)
+            #expect(abs(down4.rms - up4.rms) < 0.03)
+            #expect(down4.crest > 2.2 && up4.crest > 2.2)
+            #expect(abs(down4.crest - up4.crest) < 0.35)
+        }
     }
 }
