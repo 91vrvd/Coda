@@ -286,9 +286,12 @@ final class KaraokeLineView: NSView {
     private func startDisplayLink() {
         guard displayLink == nil else { return }
         let link = displayLink(target: linkTarget, selector: #selector(MacKaraokeLineLinkTarget.step(_:)))
-        // The link alone sets the cadence: a second timer check here dropped
-        // every callback that arrived a fraction early, halving the rate.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        // Follow ProMotion up to 120Hz when cool & on normal power; scale down gracefully in eco/warm states.
+        let cadence = DisplayRefreshPolicy.currentCadence(
+            for: .interactive,
+            windowScreenMaxFPS: window?.screen?.maximumFramesPerSecond
+        )
+        link.preferredFrameRateRange = cadence.frameRateRange
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
@@ -430,9 +433,12 @@ final class KaraokeLineView: UIView {
               UIApplication.shared.applicationState != .background else { return }
         linkTarget.view = self
         let link = CADisplayLink(target: linkTarget, selector: #selector(KaraokeLineLinkTarget.step(_:)))
-        // The link alone sets the cadence: a second timer check here dropped
-        // every callback that arrived a fraction early, halving the rate.
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        // Follow ProMotion up to 120Hz when cool & on normal power; scale down gracefully in eco/warm states.
+        let cadence = DisplayRefreshPolicy.currentCadence(
+            for: .interactive,
+            windowScreenMaxFPS: window?.screen.maximumFramesPerSecond
+        )
+        link.preferredFrameRateRange = cadence.frameRateRange
         link.add(to: .main, forMode: .common)
         displayLink = link
     }

@@ -5,6 +5,30 @@
 
 ---
 
+## v1.4.0（2026-12-19 · 聚合漫游 2.0 多通道口味引擎 + Safari 底栏实时歌词修复 + 全端 120Hz ProMotion 高刷与低功耗流畅度深度重构）
+
+面向个性化漫游推歌准确度、底栏实时歌词一致性与全端 120Hz 丝滑流畅体验的架构级升级（零删减任何既有功能）：
+
+### 重磅升级与修复
+- **聚合漫游 2.0（参考移植 [mytv-android/myMusic](https://github.com/mytv-android/myMusic) 多通道推歌引擎）**：
+  - 支持各平台多频道自由组合勾选（网易云心动模式 / 私人漫游 / 每日推荐 / 相似口味；汽水默认 / 熟悉 / 新鲜 / 场景音乐；QQ 等私人漫游 / 日推 / 推荐 / 相似口味），每通道独立支持 **普通（1×）/ 较多（2×）/ 更多（3×）** 频次权重，且去重跳过不浪费当轮配额。
+  - 引入本地跨平台 **`UserTasteProfile` 个人口味向量**：融合全平台红心喜欢歌单、完播时长（≥65% / ≥90s 加分）、18s 内秒切负反馈、4 小时防腻冷却与连续歌手防扎堆；网易云心动模式注入真实喜欢歌单与种子曲，汽水音乐真实回传 `played_media` 完播记录。
+  - 全频道并发流式首播（单通道 12s 独立超时）、支持不打断当前曲/已听/手动插播的无缝尾部「换一批」替换，以及保留 Live / Remix / Acoustic 版本的保守 `sameRecording` 跨平台去重。
+- **修复 Safari 极简胶囊底栏开启「底栏播控实时显示同步歌词」不显示**：
+  - 抽离独立叶子组件 `BottomBarLiveTrackLabels` 与精简设置切片 `BottomBarPreferences` 并复用于 Safari / Apple Music / 原生三大底栏：Safari 极简胶囊底栏在**展开态与滚动收缩态**均能实时高亮显示当前同步歌词，切词仅更新字幕叶子节点不重绘整条底栏；底栏后台歌词时钟同步精细化至 `180ms`。
+
+### 全端 120Hz ProMotion 高刷与低功耗流畅度重构
+- **自适应 120Hz 动态帧率策略（`DisplayRefreshPolicy`）**：
+  - 解除逐字歌词（`KaraokeLyricLine`）、水波纹切歌过渡（`RippleCoverTransition`）、标题/歌词跑马灯（`MarqueeText`）与液态玻璃底栏 60Hz 封顶，在 ProMotion 屏幕正常电量/温控下全开 **120Hz**；开启省电模式或机身偏热时自动平滑降档至 **30Hz** 控温省电。
+  - 播放页流体背景（`NowPlayingFluidBackground`）切歌过渡自动升至 **60Hz**，稳态回落 **40Hz**（120÷3 整除无抖动），省电/偏热时降为 **24Hz**。
+- **彻底根治 iOS 根视图 5 单例重绘风暴**：
+  - 移除 `IOSMainWindow` 根节点对 `SettingsManager`、`AccountStore`、`ToastCenter`、`IOSUpdater`、`NowPlayingArtworkStore` 的全量 `@StateObject` 订阅与全树 Toast 弹簧动画，拆分为精准子状态切片与独立浮层（macOS `MainWindowAmbientLayer` 同步隔离）。
+- **首页与 120Hz 滚动全链路减负**：
+  - 首页高潮速听 1Hz 倒计时拆为独立叶子芯片 `ChorusQuickToggleChip`，移除紧凑精选方卡无效离屏高斯模糊与多层实时阴影。
+  - 滚动 KVO 增加未开启收缩底栏 O(1) 快退与顶部渐隐 `0.5pt` 去抖；`ImageCache` 对列表缩略图在后台执行 `preparingForDisplay()` 预解码消除首帧微卡；`CachedAsyncImage` 加载完成后卸载底部隐藏占位层；`ScrollFrameMeter` 改为低频抽样大幅降低日常滑动主线程负载。
+
+---
+
 ## v1.3.0（2026-12-19 · Metal 水波纹切歌 + 锁屏全屏封面 + 双引擎识曲 + AI 分轨升级 + 彻底根治微信/QQ 语音占用与 15 项社区 Issue）
 
 面向全端视觉动效、音频底层、AI 分轨与社区高频反馈的年度重磅升级：

@@ -583,6 +583,12 @@ enum FrameMeter {
 private final class ScrollFrameMeter: NSObject {
     static let shared = ScrollFrameMeter()
     private var link: CADisplayLink?
+    /// Duty-cycle scroll FPS telemetry: sample at most one 1.5s burst every 30s
+    /// so everyday 120Hz scrolling avoids permanent main-thread CADisplayLink + lock overhead.
+    private var lastBurstStartedAt: CFTimeInterval = -1000
+    private var activeBurstStartedAt: CFTimeInterval = 0
+    private let burstDuration: CFTimeInterval = 1.5
+    private let burstCooldown: CFTimeInterval = 30.0
     #if os(iOS)
     private var observer: CFRunLoopObserver?
     #else
@@ -626,12 +632,16 @@ private final class ScrollFrameMeter: NSObject {
 
     private func begin() {
         guard link == nil else { return }
+        let now = CACurrentMediaTime()
+        guard now - lastBurstStartedAt >= burstCooldown else { return }
         #if os(iOS)
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         #else
         guard let screen = NSScreen.main else { return }
         let link = screen.displayLink(target: self, selector: #selector(step(_:)))
         #endif
+        lastBurstStartedAt = now
+        activeBurstStartedAt = now
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -645,6 +655,9 @@ private final class ScrollFrameMeter: NSObject {
 
     @objc private func step(_ link: CADisplayLink) {
         FrameMeter.record("滚动", link: link)
+        if CACurrentMediaTime() - activeBurstStartedAt >= burstDuration {
+            end()
+        }
     }
 }
 

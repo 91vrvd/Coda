@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 
-/// Per-platform roaming channel choice for Cross-Platform Aggregate Roaming ("聚合漫游").
+/// Legacy single-mode enum kept for backward compatibility with older tests & saved preferences.
 enum PlatformRoamingMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case auto = "auto"
     case personalFM = "personalFM"
@@ -29,46 +29,80 @@ enum PlatformRoamingMode: String, CaseIterable, Identifiable, Codable, Sendable 
     }
 }
 
-/// Cross-Platform Aggregate Roaming Radio ("聚合漫游"):
-/// Combines personalized recommendation & roaming feeds across all user-selected signed-in
-/// platforms (NetEase, QQ, KuGou, Qishui, etc.), deduplicates identical songs across platforms,
-/// interleaves platforms evenly, and plays them as an endless radio queue.
+/// Cross-Platform Aggregate Roaming Radio ("聚合漫游 2.0"):
+/// - Inspired by `mytv-android/myMusic` (`AggregateFeedMixer`):
+///   1. Multi-lane selection per signed-in platform (e.g. NetEase Heartbeat + Personal FM + Daily + Similar;
+///      Qishui Personalized Preferences + Dynamic Scenes with real `played_media` taste history;
+///      QQ Personal FM + Daily + Recommended + Similar; etc.).
+///   2. Per-lane frequency weights (`1 = 普通`, `2 = 较多`, `3 = 更多`) with weighted round-robin interleaving.
+///   3. Conservative `sameRecording` cross-platform deduplication preserving Live / Acoustic / Remix variants.
+///   4. Cross-platform `UserTasteProfile` built from Liked Songs + ListeningLog completions + early skips +
+///      novelty cooldown + dislikes, softly re-ranking each lane without destroying server personalization.
+///   5. Concurrent per-lane streaming fetch with independent 12s timeout (first ready lane starts immediately!),
+///      non-disruptive live tail replacement on mid-session config edits or 「换一批」, and automatic endless extension.
 @MainActor
 final class AggregateRoamingService: ObservableObject {
     static let shared = AggregateRoamingService()
 
+    private static let laneTimeoutNanoseconds: UInt64 = 12_000_000_000
+    private static let autoExtendRemainingThreshold = 4
+    private static let weightEditDebounceNanoseconds: UInt64 = 450_000_000
+
     @Published private(set) var isLoading = false
+    @Published private(set) var isAppending = false
     @Published private(set) var isActiveSession = false
     @Published private(set) var lastError: String?
+    @Published private(set) var laneErrors: [String: String] = [:]
     @Published private(set) var activeProviders: [MusicProvider] = []
     @Published private(set) var totalTracksQueued = 0
+    @Published private(set) var directory: [MusicProvider: [AggregateListeningMode]] = [:]
+    @Published private(set) var isLoadingDirectory = false
+    @Published private(set) var favoriteArtistCount = 0
 
-    private var seenTrackSignatures: Set<String> = []
+    /// Active roaming session bookkeeping (mirrors myMusic `AggregateActiveFeed`).
+    private var sessionID: UUID?
+    private var sessionTrackIDs: Set<Int> = []
+    private var playedTrackIDs: Set<Int> = []
+    private var sessionKnownTracks: [Track] = []
+    private var qishuiFeedStates: [String: QishuiFeedState] = [:]
+    private var recentQishuiPlayed: [QishuiPlayedMedia] = []
+    private var dislikedTrackIDs: Set<Int> = []
+    private var dislikedArtists: Set<String> = []
+    private var lastAutoExtendTrackID: Int?
+    private var activeTask: Task<Void, Never>?
+    private var weightDebounceTask: Task<Void, Never>?
+    private var qishuiScenesLoadedForUserID: String?
 
-    private init() {}
+    private init() {
+        rebuildDirectorySync()
+    }
 
-    /// Pure cross-platform round-robin interleaver & deduplicator (unit-tested).
+    // MARK: - Backward-Compatible Helper
+
     nonisolated static func interleaveAndDeduplicate(
         buckets: [[Track]],
         excludingIDs: Set<Int> = [],
         excludingSignatures: Set<String> = [],
         limit: Int = 60
     ) -> [Track] {
-        guard !buckets.isEmpty, limit > 0 else { return [] }
-        var seenIDs = excludingIDs
-        var seenSigs = excludingSignatures
-        var result: [Track] = []
-        let maxCount = buckets.map(\.count).max() ?? 0
-        for row in 0..<maxCount {
-            for bucket in buckets where row < bucket.count {
-                let track = bucket[row]
-                let sig = normalizedSignature(for: track)
-                guard seenIDs.insert(track.id).inserted, seenSigs.insert(sig).inserted else { continue }
-                result.append(track)
-                if result.count >= limit { return result }
+        let interleaved = AggregateFeedMixer.interleave(
+            batches: buckets,
+            known: [],
+            excludingIDs: excludingIDs,
+            weights: [],
+            limit: limit * 2
+        )
+        guard !excludingSignatures.isEmpty else { return Array(interleaved.prefix(limit)) }
+        var seen = excludingSignatures
+        var out: [Track] = []
+        for track in interleaved {
+            let sig = normalizedSignature(for: track)
+            if seen.insert(sig).inserted {
+                out.append(track)
+                if out.count >= limit { break }
             }
         }
-        return result
+        return out
     }
 
     nonisolated static func normalizedSignature(for track: Track) -> String {
@@ -77,34 +111,295 @@ final class AggregateRoamingService: ObservableObject {
         return "\(name)|\(artist)"
     }
 
-    /// Returns the platforms currently configured to participate in Aggregate Roaming.
-    var selectedProviders: [MusicProvider] {
-        let available = AggregateMode.shared.browsingProviders
-        let configured = SettingsManager.shared.aggregateRoamingProviders
-        guard !configured.isEmpty else { return available }
-        let wanted = Set(configured)
-        let filtered = available.filter { wanted.contains($0.rawValue) }
-        return filtered.isEmpty ? available : filtered
+    // MARK: - Directory & Multi-Lane Selection
+
+    /// Synchronous baseline directory (including cached Qishui scenes), always ready without waiting on network.
+    func rebuildDirectorySync() {
+        let providers = orderedAvailableProviders
+        var next: [MusicProvider: [AggregateListeningMode]] = [:]
+        for provider in providers {
+            next[provider] = buildModes(for: provider, qishuiScenes: cachedQishuiScenes())
+        }
+        directory = next
     }
 
+    /// Refreshes dynamic listening modes (such as Qishui scene music channels) asynchronously.
+    func refreshDirectoryIfNeeded(force: Bool = false) async {
+        rebuildDirectorySync()
+        let providers = orderedAvailableProviders
+        guard providers.contains(.qishui) else { return }
+        let userID = AggregateMode.shared.userID(of: .qishui) ?? "guest"
+        guard force || qishuiScenesLoadedForUserID != userID else { return }
+        guard let qishuiFeed = MusicProvider.qishui.platform as? any PlatformQishuiFeed else { return }
+
+        isLoadingDirectory = true
+        defer { isLoadingDirectory = false }
+
+        if let scenes = try? await MusicProviderContext.scope(.qishui, {
+            try await qishuiFeed.listeningScenes()
+        }), !scenes.isEmpty {
+            qishuiScenesLoadedForUserID = userID
+            QishuiSceneCache.save(scenes, userID: userID)
+            var updated = directory
+            updated[.qishui] = buildModes(for: .qishui, qishuiScenes: scenes)
+            directory = updated
+        }
+    }
+
+    private func cachedQishuiScenes() -> [QishuiListeningScene] {
+        let userID = AggregateMode.shared.userID(of: .qishui) ?? "guest"
+        return QishuiSceneCache.load(userID: userID)
+    }
+
+    private func buildModes(
+        for provider: MusicProvider,
+        qishuiScenes: [QishuiListeningScene]
+    ) -> [AggregateListeningMode] {
+        var modes: [AggregateListeningMode] = []
+        switch provider {
+        case .netease:
+            if provider.supports(.intelligenceList) {
+                modes.append(AggregateListeningMode(
+                    id: "heartbeat",
+                    provider: provider,
+                    name: "心动模式",
+                    subtitle: "基于你红心歌单精准延伸同口味曲目",
+                    group: "个性推荐"
+                ))
+            }
+            if provider.supports(.personalFM) {
+                modes.append(AggregateListeningMode(
+                    id: "fm:default",
+                    provider: provider,
+                    name: "私人漫游",
+                    subtitle: "网易云个性化私人 FM 推荐流",
+                    group: "个性推荐"
+                ))
+            }
+            if provider.supports(.dailySongs) {
+                modes.append(AggregateListeningMode(
+                    id: "daily",
+                    provider: provider,
+                    name: "每日推荐",
+                    subtitle: "根据近期听歌记录生成的今日专属推荐",
+                    group: "个性推荐"
+                ))
+            }
+            if provider.supports(.personalizedSuggestions) {
+                modes.append(AggregateListeningMode(
+                    id: "similar",
+                    provider: provider,
+                    name: "相似口味拓展",
+                    subtitle: "从你的红心与完播常听歌曲向外精准发散",
+                    group: "口味拓展"
+                ))
+            }
+
+        case .qishui:
+            for pref in QishuiListeningScene.preferences {
+                let subtitle: String
+                switch pref.mode {
+                case "familiar": subtitle = "偏向你常听与收藏过的熟悉风格（回传真实播放记录）"
+                case "fresh": subtitle = "基于你的听歌偏好挖掘全新宝藏曲目"
+                default: subtitle = "实时回传最近播放记录，按你的真实口味推歌"
+                }
+                modes.append(AggregateListeningMode(
+                    id: "qishui:\(pref.mode)",
+                    provider: provider,
+                    name: pref.title,
+                    subtitle: subtitle,
+                    group: "个性推荐",
+                    qishuiScene: pref
+                ))
+            }
+            var seenSceneIDs = Set<String>()
+            for scene in qishuiScenes where scene.sceneID != nil {
+                let key = "qishui:scene:\(scene.sceneID!)"
+                guard seenSceneIDs.insert(key).inserted else { continue }
+                modes.append(AggregateListeningMode(
+                    id: key,
+                    provider: provider,
+                    name: scene.title,
+                    subtitle: "汽水场景音乐频道",
+                    group: "场景音乐",
+                    qishuiScene: scene
+                ))
+            }
+
+        default:
+            if provider.supports(.personalFM) {
+                modes.append(AggregateListeningMode(
+                    id: "fm:default",
+                    provider: provider,
+                    name: provider == .qq ? "随心听 / 个性电台" : "私人 FM",
+                    subtitle: "平台个性化电台推荐流",
+                    group: "个性推荐"
+                ))
+            }
+            if provider.supports(.dailySongs) {
+                modes.append(AggregateListeningMode(
+                    id: "daily",
+                    provider: provider,
+                    name: "每日推荐",
+                    subtitle: "按账号听歌偏好生成的每日推荐",
+                    group: "个性推荐"
+                ))
+            }
+            modes.append(AggregateListeningMode(
+                id: "recommended",
+                provider: provider,
+                name: "猜你喜欢",
+                subtitle: "融合首页个性化推荐曲目",
+                group: "个性推荐"
+            ))
+            if provider.supports(.personalizedSuggestions) {
+                modes.append(AggregateListeningMode(
+                    id: "similar",
+                    provider: provider,
+                    name: "相似口味拓展",
+                    subtitle: "基于常听与红心种子曲目发散相似好歌",
+                    group: "口味拓展"
+                ))
+            }
+        }
+        return modes
+    }
+
+    var orderedAvailableProviders: [MusicProvider] {
+        let available = AggregateMode.shared.browsingProviders
+        let availableSet = Set(available)
+        var ordered = AggregateFeedMixer.preferredProviderOrder.filter(availableSet.contains)
+        for p in available where !ordered.contains(p) { ordered.append(p) }
+        return ordered
+    }
+
+    /// Effective multi-lane selection map (`provider.rawValue -> [modeID]`), migrating legacy settings if needed.
+    var effectiveSelection: [String: [String]] {
+        if directory.isEmpty { rebuildDirectorySync() }
+        let settings = SettingsManager.shared
+        let stored = settings.aggregateRoamingSelections
+        if !stored.isEmpty {
+            return AggregateFeedMixer.cleanSelection(stored, providerOrder: orderedAvailableProviders)
+        }
+        if !settings.aggregateRoamingProviders.isEmpty || !settings.aggregateRoamingModes.isEmpty {
+            let providers = settings.aggregateRoamingProviders.isEmpty
+                ? orderedAvailableProviders.map(\.rawValue)
+                : settings.aggregateRoamingProviders
+            return AggregateFeedMixer.fromLegacySingleModes(
+                providers: providers,
+                legacyModes: settings.aggregateRoamingModes,
+                directory: directory
+            )
+        }
+        return AggregateFeedMixer.defaultSelection(directory: directory)
+    }
+
+    var activeLanes: [AggregateRoamingLane] {
+        AggregateFeedMixer.lanes(
+            selection: effectiveSelection,
+            directory: directory,
+            providerOrder: orderedAvailableProviders
+        )
+    }
+
+    var effectiveWeights: [String: Int] {
+        AggregateFeedMixer.cleanWeights(SettingsManager.shared.aggregateRoamingWeights, lanes: activeLanes)
+    }
+
+    var selectedProviders: [MusicProvider] {
+        let sel = effectiveSelection
+        return orderedAvailableProviders.filter { !(sel[$0.rawValue]?.isEmpty ?? true) }
+    }
+
+    var failedPlatformErrors: [String: String] {
+        AggregateFeedMixer.failedSourceErrors(selection: effectiveSelection, laneErrors: laneErrors)
+    }
+
+    func selectedModeIDs(for provider: MusicProvider) -> [String] {
+        effectiveSelection[provider.rawValue] ?? []
+    }
+
+    func isLaneSelected(provider: MusicProvider, modeID: String) -> Bool {
+        selectedModeIDs(for: provider).contains(modeID)
+    }
+
+    func weight(for lane: AggregateRoamingLane) -> Int {
+        AggregateLaneWeight.clamped(effectiveWeights[lane.key] ?? 1)
+    }
+
+    func toggleLane(provider: MusicProvider, modeID: String) {
+        var next = effectiveSelection
+        var current = next[provider.rawValue] ?? []
+        if let idx = current.firstIndex(of: modeID) {
+            current.remove(at: idx)
+        } else {
+            current.append(modeID)
+        }
+        if current.isEmpty {
+            next.removeValue(forKey: provider.rawValue)
+        } else {
+            next[provider.rawValue] = current
+        }
+        commitSelection(next)
+    }
+
+    func disableProvider(_ provider: MusicProvider) {
+        var next = effectiveSelection
+        next.removeValue(forKey: provider.rawValue)
+        commitSelection(next)
+    }
+
+    func setWeight(_ weight: Int, for lane: AggregateRoamingLane) {
+        let clamped = AggregateLaneWeight.clamped(weight)
+        var map = effectiveWeights
+        guard map[lane.key] != clamped else { return }
+        map[lane.key] = clamped
+        SettingsManager.shared.aggregateRoamingWeights = map
+
+        guard isActiveSession else { return }
+        weightDebounceTask?.cancel()
+        weightDebounceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.weightEditDebounceNanoseconds)
+            guard !Task.isCancelled, let self, self.isActiveSession else { return }
+            await self.refreshTail(in: PlayerService.shared, silent: false)
+        }
+    }
+
+    private func commitSelection(_ selection: [String: [String]]) {
+        weightDebounceTask?.cancel()
+        let cleaned = AggregateFeedMixer.cleanSelection(selection, providerOrder: orderedAvailableProviders)
+        let lanes = AggregateFeedMixer.lanes(selection: cleaned, directory: directory, providerOrder: orderedAvailableProviders)
+        let cleanedWeights = AggregateFeedMixer.cleanWeights(SettingsManager.shared.aggregateRoamingWeights, lanes: lanes)
+        SettingsManager.shared.aggregateRoamingSelections = cleaned
+        SettingsManager.shared.aggregateRoamingWeights = cleanedWeights
+        laneErrors = [:]
+        lastError = nil
+
+        if cleaned.isEmpty {
+            stopSession(keepQueue: true)
+            return
+        }
+        if isActiveSession {
+            Task { await refreshTail(in: PlayerService.shared, silent: false) }
+        }
+    }
+
+    // Legacy single-mode convenience bridges (kept for Settings compatibility)
     func isProviderSelected(_ provider: MusicProvider) -> Bool {
-        let configured = SettingsManager.shared.aggregateRoamingProviders
-        if configured.isEmpty { return true }
-        return configured.contains(provider.rawValue)
+        !selectedModeIDs(for: provider).isEmpty
     }
 
     func setProvider(_ provider: MusicProvider, selected: Bool) {
-        let available = AggregateMode.shared.browsingProviders.map(\.rawValue)
-        var current = SettingsManager.shared.aggregateRoamingProviders
-        if current.isEmpty { current = available }
-        if selected {
-            if !current.contains(provider.rawValue) { current.append(provider.rawValue) }
-        } else {
-            current.removeAll { $0 == provider.rawValue }
+        if !selected {
+            disableProvider(provider)
+        } else if selectedModeIDs(for: provider).isEmpty {
+            if directory.isEmpty { rebuildDirectorySync() }
+            if let def = AggregateFeedMixer.defaultSelection(directory: [provider: directory[provider] ?? []])[provider.rawValue] {
+                var next = effectiveSelection
+                next[provider.rawValue] = def
+                commitSelection(next)
+            }
         }
-        // Never allow an empty selection; keep at least one platform.
-        if current.isEmpty { current = [provider.rawValue] }
-        SettingsManager.shared.aggregateRoamingProviders = current
     }
 
     func roamingMode(for provider: MusicProvider) -> PlatformRoamingMode {
@@ -116,162 +411,686 @@ final class AggregateRoamingService: ObservableObject {
         var map = SettingsManager.shared.aggregateRoamingModes
         map[provider.rawValue] = mode.rawValue
         SettingsManager.shared.aggregateRoamingModes = map
+        let migrated = AggregateFeedMixer.fromLegacySingleModes(
+            providers: [provider.rawValue],
+            legacyModes: [provider.rawValue: mode.rawValue],
+            directory: directory
+        )
+        if let lanes = migrated[provider.rawValue] {
+            var next = effectiveSelection
+            next[provider.rawValue] = lanes
+            commitSelection(next)
+        }
     }
 
+    /// Rich human-readable summary of active platforms, modes & weights (inspired by myMusic `AggregateListenCard`).
     var activeSourcesSummary: String {
-        let names = selectedProviders.map(\.name)
-        if names.isEmpty { return "请先登录任意音乐平台" }
-        return names.joined(separator: " + ")
+        let lanes = activeLanes
+        if lanes.isEmpty {
+            return orderedAvailableProviders.isEmpty ? "请先登录任意音乐平台" : "未启用推荐来源，点击右侧配置"
+        }
+        let weights = effectiveWeights
+        let grouped = Dictionary(grouping: lanes, by: \.provider)
+        return orderedAvailableProviders.compactMap { provider -> String? in
+            guard let group = grouped[provider], !group.isEmpty else { return nil }
+            let modes = directory[provider] ?? []
+            let firstName = modes.first(where: { $0.id == group[0].modeID })?.name ?? group[0].modeID
+            let extraCount = group.count > 1 ? " +\(group.count - 1)" : ""
+            let w = AggregateLaneWeight.clamped(weights[group[0].key] ?? 1)
+            let weightSuffix = (group.count == 1 && w > 1) ? "（\(AggregateLaneWeight(rawValue: w)?.label ?? "")）" : ""
+            return "\(provider.shortName) · \(firstName)\(extraCount)\(weightSuffix)"
+        }.joined(separator: " / ")
     }
 
-    /// Starts a fresh Cross-Platform Aggregate Roaming session and plays immediately.
+    // MARK: - Playback Lifecycle & Streaming Startup
+
+    /// Starts a fresh Cross-Platform Aggregate Roaming session.
+    /// Fetches all enabled lanes concurrently; the first ready lane begins playback immediately,
+    /// while remaining lanes merge seamlessly into the upcoming queue in weighted round-robin order.
     func startRoaming(in player: PlayerService? = nil) async {
         let player = player ?? PlayerService.shared
         guard !isLoading else { return }
-        let providers = selectedProviders
-        guard !providers.isEmpty else {
-            lastError = "请先登录至少一个音乐平台后再开启聚合漫游"
-            ToastCenter.shared.show("请先登录至少一个音乐平台")
+        await refreshDirectoryIfNeeded(force: false)
+
+        let lanes = activeLanes
+        guard !lanes.isEmpty else {
+            lastError = orderedAvailableProviders.isEmpty
+                ? "请先登录至少一个音乐平台后再开启聚合漫游"
+                : "请先在配置中启用至少一个推荐来源"
+            ToastCenter.shared.show(lastError!)
             return
         }
 
+        activeTask?.cancel()
+        weightDebounceTask?.cancel()
         isLoading = true
+        isAppending = false
         lastError = nil
-        defer { isLoading = false }
+        laneErrors = [:]
 
-        let tracks = await fetchBatch(from: providers, excludingIDs: [], excludingSignatures: [])
-        guard !tracks.isEmpty else {
-            lastError = "暂时没有拉取到漫游推荐歌曲，请稍后重试"
-            ToastCenter.shared.show("暂时没有获取到聚合漫游歌曲，请稍后重试")
-            return
-        }
+        let taste = await buildCurrentTasteProfile()
+        let weights = effectiveWeights
+        let newSessionID = UUID()
+        sessionID = newSessionID
+        sessionTrackIDs = []
+        playedTrackIDs = []
+        sessionKnownTracks = []
+        lastAutoExtendTrackID = nil
+        qishuiFeedStates = [:]
 
-        seenTrackSignatures = Set(tracks.map(Self.normalizedSignature(for:)))
-        activeProviders = providers
-        totalTracksQueued = tracks.count
-        isActiveSession = true
-        player.play(tracks: tracks, source: .daily)
-        let summary = providers.map(\.name).joined(separator: " · ")
-        ToastCenter.shared.show("已开启聚合漫游（\(summary)，共 \(tracks.count) 首）")
-        RunLog.info(.playback, "启动跨平台聚合漫游：\(summary)，载入 \(tracks.count) 首")
-    }
-
-    /// Appends another batch of deduplicated cross-platform roaming songs into the active queue.
-    func appendMore(to player: PlayerService? = nil) async {
-        let player = player ?? PlayerService.shared
-        guard !isLoading else { return }
-        let providers = selectedProviders
-        guard !providers.isEmpty else { return }
-        isLoading = true
-        defer { isLoading = false }
-
-        let existingIDs = Set(player.queue.map(\.id))
-        let fresh = await fetchBatch(from: providers, excludingIDs: existingIDs, excludingSignatures: seenTrackSignatures)
-        guard !fresh.isEmpty else {
-            ToastCenter.shared.show("已加载全部可用漫游曲目")
-            return
-        }
-        for track in fresh {
-            seenTrackSignatures.insert(Self.normalizedSignature(for: track))
-            player.addToPlayNext(track)
-        }
-        totalTracksQueued += fresh.count
-        ToastCenter.shared.show("已为聚合漫游续播 \(fresh.count) 首新歌")
-    }
-
-    private func fetchBatch(
-        from providers: [MusicProvider],
-        excludingIDs: Set<Int>,
-        excludingSignatures: Set<String>
-    ) async -> [Track] {
-        struct ProviderBatch {
-            let provider: MusicProvider
-            let tracks: [Track]
-        }
-
-        var buckets: [[Track]] = []
-        for provider in providers {
-            let mode = roamingMode(for: provider)
-            let fetched = await fetchTracks(for: provider, mode: mode)
-            if !fetched.isEmpty {
-                buckets.append(fetched.shuffled())
+        let tasteBoost = SettingsManager.shared.aggregateRoamingTasteBoostEnabled
+        let results = await fetchLanesConcurrently(
+            lanes: lanes,
+            taste: taste,
+            tasteBoost: tasteBoost,
+            excludingTracks: [],
+            earlyStart: { [weak self] firstBatch in
+                guard let self, self.sessionID == newSessionID, !firstBatch.isEmpty else { return }
+                let seedTracks = Array(firstBatch.prefix(6))
+                self.sessionTrackIDs.formUnion(seedTracks.map(\.id))
+                self.sessionKnownTracks.append(contentsOf: seedTracks)
+                self.activeProviders = Array(Set(lanes.map(\.provider)))
+                self.totalTracksQueued = seedTracks.count
+                self.isActiveSession = true
+                player.play(
+                    tracks: seedTracks,
+                    source: .daily,
+                    context: .fm,
+                    isRecommendation: true
+                )
             }
-        }
-        return Self.interleaveAndDeduplicate(
-            buckets: buckets,
-            excludingIDs: excludingIDs,
-            excludingSignatures: excludingSignatures,
-            limit: 60
         )
+
+        defer { isLoading = false }
+        guard sessionID == newSessionID else { return }
+
+        var errors: [String: String] = [:]
+        var orderedBatches: [[Track]] = []
+        for lane in lanes {
+            if let r = results[lane.key] {
+                if let err = r.error, !err.isEmpty { errors[lane.key] = err }
+                orderedBatches.append(r.tracks)
+            } else {
+                orderedBatches.append([])
+            }
+        }
+        laneErrors = errors
+
+        let weightList = AggregateFeedMixer.weightList(lanes: lanes, weights: weights)
+
+        if !isActiveSession {
+            // Early-start did not fire (all fast lanes empty or failed).
+            let merged = AggregateFeedMixer.interleave(
+                batches: orderedBatches,
+                known: [],
+                excludingIDs: taste.blockedTrackIDs,
+                weights: weightList,
+                limit: 60
+            )
+            guard !merged.isEmpty else {
+                lastError = "暂时没有拉取到个性漫游曲目，请检查账号登录或重试"
+                ToastCenter.shared.show("暂时没有获取到聚合漫游歌曲，请稍后重试")
+                sessionID = nil
+                return
+            }
+            sessionTrackIDs = Set(merged.map(\.id))
+            sessionKnownTracks = merged
+            activeProviders = Array(Set(lanes.map(\.provider)))
+            totalTracksQueued = merged.count
+            isActiveSession = true
+            player.play(tracks: merged, source: .daily, context: .fm, isRecommendation: true)
+        } else {
+            // Merge all remaining tracks from every lane into the tail after the currently playing song.
+            let currentID = player.currentTrack?.id
+            if let currentID { playedTrackIDs.insert(currentID) }
+            let removals = AggregateFeedMixer.tailRemovalIndices(
+                queue: player.queue,
+                currentIndex: player.currentIndex,
+                replace: true,
+                shuffled: player.shuffleEnabled,
+                playedTrackIDs: playedTrackIDs,
+                sessionTrackIDs: sessionTrackIDs
+            )
+            let removeIDs = Set(removals.map { player.queue[$0].id })
+            let keptQueue = player.queue.enumerated().filter { !removals.contains($0.offset) }.map(\.element)
+            let fresh = AggregateFeedMixer.interleave(
+                batches: orderedBatches,
+                known: keptQueue,
+                excludingIDs: taste.blockedTrackIDs.union(Set(keptQueue.map(\.id))),
+                weights: weightList,
+                limit: 60
+            )
+            if !fresh.isEmpty {
+                sessionTrackIDs.subtract(removeIDs)
+                sessionTrackIDs.formUnion(fresh.map(\.id))
+                sessionKnownTracks = keptQueue + fresh
+                player.applyAggregateRoamingTail(removingIDs: removeIDs, appending: fresh)
+                totalTracksQueued = sessionTrackIDs.count
+            }
+        }
+
+        let summary = activeSourcesSummary
+        let tasteHint = tasteBoost && taste.favoriteArtistCount > 0 ? " · 已融合 \(taste.favoriteArtistCount) 位偏好歌手口味" : ""
+        ToastCenter.shared.show("已开启精准聚合漫游（\(totalTracksQueued) 首\(tasteHint)）")
+        RunLog.info(.playback, "启动精准聚合漫游：\(summary)，载入 \(totalTracksQueued) 首，口味歌手 \(taste.favoriteArtistCount) 位")
     }
 
-    private func fetchTracks(for provider: MusicProvider, mode: PlatformRoamingMode) async -> [Track] {
-        // First pull any already-warm home snapshot songs for instant zero-latency inclusion.
-        let home = AggregateHomeModel.shared.home(of: provider)
-        var collected: [Track] = []
+    /// Replaces only unplayed future roaming tracks with a fresh personalized batch (「换一批」 or live config edit).
+    /// NEVER interrupts the currently playing song or manually queued tracks.
+    func refreshTail(in player: PlayerService? = nil, silent: Bool = false) async {
+        let player = player ?? PlayerService.shared
+        guard isActiveSession, let activeSessionID = sessionID else {
+            await startRoaming(in: player)
+            return
+        }
+        guard !isLoading, !isAppending else { return }
+        let lanes = activeLanes
+        guard !lanes.isEmpty else { return }
 
-        await MusicProviderContext.scope(provider) {
-            switch mode {
-            case .personalFM:
-                if provider.supports(.personalFM), let fm = try? await MusicLibrary.personalFM(), !fm.isEmpty {
-                    collected.append(contentsOf: fm)
-                }
-                if collected.count < 12, provider.supports(.dailySongs),
-                   let daily = try? await MusicLibrary.dailyRecommendSongs() {
-                    collected.append(contentsOf: daily.prefix(15))
-                }
-            case .daily:
-                if provider.supports(.dailySongs), let daily = try? await MusicLibrary.dailyRecommendSongs() {
-                    collected.append(contentsOf: daily)
-                }
-            case .discovery:
-                if let home {
-                    for slot in home.songSlots {
-                        if case .songs(let tracks) = home.discovery.contents[slot] {
-                            collected.append(contentsOf: tracks.prefix(20))
-                        }
-                    }
-                }
-                if collected.isEmpty, let feed = try? await MusicLibrary.homeDiscovery(refresh: false) {
-                    for (_, value) in feed {
-                        if case .songs(let tracks) = value {
-                            collected.append(contentsOf: tracks.prefix(20))
-                        }
-                    }
-                }
-            case .auto:
-                if provider.supports(.personalFM), let fm = try? await MusicLibrary.personalFM(), !fm.isEmpty {
-                    collected.append(contentsOf: fm)
-                }
-                if provider.supports(.dailySongs) {
-                    if let home, !home.daily.isEmpty {
-                        collected.append(contentsOf: home.daily.prefix(15))
-                    } else if let daily = try? await MusicLibrary.dailyRecommendSongs() {
-                        collected.append(contentsOf: daily.prefix(15))
-                    }
-                }
-                if let home {
-                    for slot in home.songSlots {
-                        if case .songs(let tracks) = home.discovery.contents[slot] {
-                            collected.append(contentsOf: tracks.prefix(15))
-                        }
-                    }
-                }
-                if collected.isEmpty, let top = try? await MusicLibrary.homeTopSongs(areaID: 0) {
-                    collected.append(contentsOf: top.prefix(18))
+        isAppending = true
+        defer { isAppending = false }
+
+        let taste = await buildCurrentTasteProfile()
+        let tasteBoost = SettingsManager.shared.aggregateRoamingTasteBoostEnabled
+        let weights = effectiveWeights
+
+        let results = await fetchLanesConcurrently(
+            lanes: lanes,
+            taste: taste,
+            tasteBoost: tasteBoost,
+            excludingTracks: sessionKnownTracks,
+            earlyStart: nil
+        )
+        guard sessionID == activeSessionID, isActiveSession else { return }
+
+        var errors: [String: String] = [:]
+        var orderedBatches: [[Track]] = []
+        for lane in lanes {
+            if let r = results[lane.key] {
+                if let err = r.error, !err.isEmpty { errors[lane.key] = err }
+                orderedBatches.append(r.tracks)
+            } else {
+                orderedBatches.append([])
+            }
+        }
+        laneErrors = errors
+
+        if let currentID = player.currentTrack?.id { playedTrackIDs.insert(currentID) }
+        let removals = AggregateFeedMixer.tailRemovalIndices(
+            queue: player.queue,
+            currentIndex: player.currentIndex,
+            replace: true,
+            shuffled: player.shuffleEnabled,
+            playedTrackIDs: playedTrackIDs,
+            sessionTrackIDs: sessionTrackIDs
+        )
+        let removeIDs = Set(removals.map { player.queue[$0].id })
+        let keptTracks = player.queue.enumerated().filter { !removals.contains($0.offset) }.map(\.element)
+        let fresh = AggregateFeedMixer.interleave(
+            batches: orderedBatches,
+            known: keptTracks + sessionKnownTracks.suffix(40),
+            excludingIDs: taste.blockedTrackIDs.union(Set(keptTracks.map(\.id))).union(playedTrackIDs),
+            weights: AggregateFeedMixer.weightList(lanes: lanes, weights: weights),
+            limit: 50
+        )
+
+        guard !fresh.isEmpty else {
+            if !silent { ToastCenter.shared.show("新来源暂未返回更多新歌，保留当前队列") }
+            return
+        }
+
+        sessionTrackIDs.subtract(removeIDs)
+        sessionTrackIDs.formUnion(fresh.map(\.id))
+        sessionKnownTracks.append(contentsOf: fresh)
+        if sessionKnownTracks.count > 240 {
+            sessionKnownTracks.removeFirst(sessionKnownTracks.count - 240)
+        }
+        activeProviders = Array(Set(lanes.map(\.provider)))
+        player.applyAggregateRoamingTail(removingIDs: removeIDs, appending: fresh)
+        totalTracksQueued = sessionTrackIDs.count
+        if !silent {
+            ToastCenter.shared.show("已更新后续 \(fresh.count) 首精准漫游推荐")
+        }
+    }
+
+    /// Appends another batch of deduplicated personalized roaming tracks to the queue tail.
+    func appendMore(to player: PlayerService? = nil, silent: Bool = false) async {
+        let player = player ?? PlayerService.shared
+        guard !isLoading, !isAppending else { return }
+        let lanes = activeLanes
+        guard !lanes.isEmpty else { return }
+
+        isAppending = true
+        defer { isAppending = false }
+
+        let taste = await buildCurrentTasteProfile()
+        let tasteBoost = SettingsManager.shared.aggregateRoamingTasteBoostEnabled
+        let weights = effectiveWeights
+        let activeSessionID = sessionID
+
+        let results = await fetchLanesConcurrently(
+            lanes: lanes,
+            taste: taste,
+            tasteBoost: tasteBoost,
+            excludingTracks: player.queue + sessionKnownTracks,
+            earlyStart: nil
+        )
+        guard sessionID == activeSessionID else { return }
+
+        var errors: [String: String] = [:]
+        var orderedBatches: [[Track]] = []
+        for lane in lanes {
+            if let r = results[lane.key] {
+                if let err = r.error, !err.isEmpty { errors[lane.key] = err }
+                orderedBatches.append(r.tracks)
+            } else {
+                orderedBatches.append([])
+            }
+        }
+        laneErrors = errors
+
+        let existingIDs = Set(player.queue.map(\.id)).union(playedTrackIDs).union(taste.blockedTrackIDs)
+        let fresh = AggregateFeedMixer.interleave(
+            batches: orderedBatches,
+            known: player.queue + sessionKnownTracks.suffix(60),
+            excludingIDs: existingIDs,
+            weights: AggregateFeedMixer.weightList(lanes: lanes, weights: weights),
+            limit: 40
+        )
+
+        guard !fresh.isEmpty else {
+            if !silent { ToastCenter.shared.show("已加载全部可用漫游曲目") }
+            return
+        }
+
+        sessionTrackIDs.formUnion(fresh.map(\.id))
+        sessionKnownTracks.append(contentsOf: fresh)
+        if sessionKnownTracks.count > 240 {
+            sessionKnownTracks.removeFirst(sessionKnownTracks.count - 240)
+        }
+        player.applyAggregateRoamingTail(removingIDs: [], appending: fresh)
+        totalTracksQueued = sessionTrackIDs.count
+        if !silent {
+            ToastCenter.shared.show("已为聚合漫游续播 \(fresh.count) 首新歌")
+        }
+    }
+
+    func stopSession(keepQueue: Bool = true) {
+        activeTask?.cancel()
+        weightDebounceTask?.cancel()
+        sessionID = nil
+        isActiveSession = false
+        isLoading = false
+        isAppending = false
+        if !keepQueue {
+            sessionTrackIDs = []
+            playedTrackIDs = []
+            sessionKnownTracks = []
+        }
+    }
+
+    // MARK: - Runtime Feedback & Automatic Endless Extension
+
+    /// Called by `PlayerService` whenever a track finishes or is skipped.
+    /// Captures real `QishuiPlayedMedia` durations and triggers automatic endless queue extension.
+    func recordTrackTransition(
+        finishedTrack: Track?,
+        listenedSeconds: TimeInterval,
+        userSkipped: Bool,
+        in player: PlayerService
+    ) {
+        if let finishedTrack {
+            // Always capture real Qishui playback duration so Qishui's `played_media` taste vector stays warm.
+            if let media = QishuiPlayedMedia(track: finishedTrack, position: listenedSeconds) {
+                recentQishuiPlayed.removeAll { $0.id == media.id }
+                recentQishuiPlayed.insert(media, at: 0)
+                if recentQishuiPlayed.count > 25 { recentQishuiPlayed.removeLast() }
+            }
+            if sessionTrackIDs.contains(finishedTrack.id) {
+                playedTrackIDs.insert(finishedTrack.id)
+                let dur = finishedTrack.duration
+                if userSkipped && dur >= 45 && listenedSeconds < 12 {
+                    // Quick skip in roaming penalizes the song from reappearing in this session.
+                    dislikedTrackIDs.insert(finishedTrack.id)
                 }
             }
         }
 
-        // Fall back to cached daily/discovery if network partially missed.
-        if collected.isEmpty, let home {
-            collected.append(contentsOf: home.daily.prefix(15))
+        guard isActiveSession else { return }
+
+        // If user switched to a completely unrelated playlist/album outside our roaming session, stand down cleanly.
+        if let current = player.currentTrack,
+           !sessionTrackIDs.contains(current.id),
+           player.queue.allSatisfy({ !sessionTrackIDs.contains($0.id) }) {
+            stopSession(keepQueue: true)
+            return
+        }
+
+        if let current = player.currentTrack, sessionTrackIDs.contains(current.id) {
+            playedTrackIDs.insert(current.id)
+        }
+
+        // Auto-extend seamlessly when <= 4 tracks remain in the active roaming queue.
+        let remaining = max(0, player.queue.count - 1 - player.currentIndex)
+        guard remaining <= Self.autoExtendRemainingThreshold,
+              !isLoading, !isAppending,
+              let currentID = player.currentTrack?.id,
+              lastAutoExtendTrackID != currentID else { return }
+        lastAutoExtendTrackID = currentID
+        Task { @MainActor [weak self] in
+            await self?.appendMore(to: player, silent: true)
+        }
+    }
+
+    /// Marks a song as disliked during roaming: reports back to origin platform (when supported)
+    /// and down-ranks that track & artist locally for subsequent batches.
+    func dislikeTrack(_ track: Track) {
+        dislikedTrackIDs.insert(track.id)
+        for token in AggregateTrackMatcher.normalizedArtistSet(from: track) {
+            dislikedArtists.insert(token)
+        }
+        if track.provider.supports(.fmFeedback) {
+            Task {
+                await MusicProviderContext.scope(track.provider) {
+                    try? await MusicLibrary.fmTrash(id: track.id)
+                }
+            }
+        }
+    }
+
+    // MARK: - Cross-Platform Taste Profile Construction
+
+    private func buildCurrentTasteProfile() async -> UserTasteProfile {
+        await LocalPlaybackHistory.shared.load()
+        await ListeningLog.shared.load()
+
+        // 1. Cross-platform Liked Songs from MergedCollectionStore & AccountStore.
+        var likedTracks: [Track] = MergedCollectionStore.shared.tracks
+        if likedTracks.isEmpty {
+            likedTracks = LocalPlaybackHistory.shared.tracks.filter { AggregateMode.shared.isLiked($0.id) }
+        }
+
+        // 2. Real ListeningLog events (completion ratio + repeat plays + early skips).
+        let logTracks = ListeningLog.shared.tracks
+        let samples: [UserTasteProfile.ListeningSample] = ListeningLog.shared.events.suffix(600).compactMap { event in
+            guard let track = logTracks[event.trackID] else { return nil }
+            return UserTasteProfile.ListeningSample(
+                track: track,
+                listenedSeconds: event.seconds,
+                duration: event.duration,
+                playedAt: event.startedAt
+            )
+        }
+
+        // Also seed `recentQishuiPlayed` from recent ListeningLog entries if still empty!
+        if recentQishuiPlayed.isEmpty {
+            for sample in samples.reversed() where sample.track.provider == .qishui {
+                if let media = QishuiPlayedMedia(track: sample.track, position: sample.listenedSeconds) {
+                    if !recentQishuiPlayed.contains(where: { $0.id == media.id }) {
+                        recentQishuiPlayed.append(media)
+                    }
+                    if recentQishuiPlayed.count >= 20 { break }
+                }
+            }
+        }
+
+        let recentTracks = LocalPlaybackHistory.shared.tracks
+        let profile = UserTasteProfile.build(
+            likedTracks: likedTracks,
+            listeningSamples: samples,
+            recentTracks: recentTracks,
+            dislikedTrackIDs: dislikedTrackIDs,
+            dislikedArtists: dislikedArtists
+        )
+        favoriteArtistCount = profile.favoriteArtistCount
+        return profile
+    }
+
+    // MARK: - Concurrent Per-Lane Fetching with 12s Independent Timeout
+
+    private struct LaneFetchResult: Sendable {
+        let lane: AggregateRoamingLane
+        let tracks: [Track]
+        let error: String?
+    }
+
+    private func fetchLanesConcurrently(
+        lanes: [AggregateRoamingLane],
+        taste: UserTasteProfile,
+        tasteBoost: Bool,
+        excludingTracks: [Track],
+        earlyStart: (@MainActor ([Track]) -> Void)?
+    ) async -> [String: LaneFetchResult] {
+        var results: [String: LaneFetchResult] = [:]
+        var didEarlyStart = false
+
+        await withTaskGroup(of: LaneFetchResult.self) { group in
+            for lane in lanes {
+                group.addTask { [weak self] in
+                    guard let self else {
+                        return LaneFetchResult(lane: lane, tracks: [], error: nil)
+                    }
+                    return await self.fetchSingleLaneWithTimeout(
+                        lane: lane,
+                        taste: taste,
+                        tasteBoost: tasteBoost,
+                        excludingTracks: excludingTracks
+                    )
+                }
+            }
+
+            for await result in group {
+                results[result.lane.key] = result
+                if !didEarlyStart, let earlyStart, !result.tracks.isEmpty {
+                    didEarlyStart = true
+                    earlyStart(result.tracks)
+                }
+            }
+        }
+        return results
+    }
+
+    private func fetchSingleLaneWithTimeout(
+        lane: AggregateRoamingLane,
+        taste: UserTasteProfile,
+        tasteBoost: Bool,
+        excludingTracks: [Track]
+    ) async -> LaneFetchResult {
+        enum RaceOutcome: Sendable {
+            case fetched([Track], String?)
+            case timedOut
+        }
+
+        let outcome: RaceOutcome = await withTaskGroup(of: RaceOutcome.self) { group in
+            group.addTask { @MainActor in
+                do {
+                    let raw = try await self.fetchLaneTracks(lane: lane, taste: taste, excludingTracks: excludingTracks)
+                    let ranked = taste.rankLaneBatch(raw, tasteBoostEnabled: tasteBoost)
+                    if ranked.isEmpty {
+                        return .fetched([], "暂时没有推荐歌曲")
+                    }
+                    return .fetched(ranked, nil)
+                } catch is CancellationError {
+                    return .fetched([], nil)
+                } catch {
+                    return .fetched([], error.localizedDescription)
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: Self.laneTimeoutNanoseconds)
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            return first
+        }
+
+        switch outcome {
+        case .fetched(let tracks, let err):
+            return LaneFetchResult(lane: lane, tracks: tracks, error: err)
+        case .timedOut:
+            return LaneFetchResult(lane: lane, tracks: [], error: "请求超时")
+        }
+    }
+
+    private func fetchLaneTracks(
+        lane: AggregateRoamingLane,
+        taste: UserTasteProfile,
+        excludingTracks: [Track]
+    ) async throws -> [Track] {
+        let provider = lane.provider
+        let modeID = lane.modeID
+        let home = AggregateHomeModel.shared.home(of: provider)
+
+        // 1. Qishui personalized feed carrying real `played_media` playback durations!
+        if provider == .qishui, modeID.hasPrefix("qishui:") {
+            guard let qishuiFeed = MusicProvider.qishui.platform as? any PlatformQishuiFeed else {
+                throw MusicProviderError.unsupported
+            }
+            let modeEntry = directory[.qishui]?.first(where: { $0.id == modeID })
+            let scene: QishuiListeningScene
+            if let explicit = modeEntry?.qishuiScene {
+                scene = explicit
+            } else {
+                let rawMode = String(modeID.dropFirst("qishui:".count))
+                scene = QishuiListeningScene.preferences.first(where: { $0.mode == rawMode })
+                    ?? .defaultRecommendation
+            }
+            let existingState = qishuiFeedStates[modeID]
+                ?? QishuiFeedState(kind: .scene(scene), startedAt: Int64(Date().timeIntervalSince1970))
+            let excludedIDs = Set(excludingTracks.compactMap { track -> String? in
+                guard let song = track.platformSong, song.source == .qishui else { return nil }
+                return song.qishui?.trackID ?? song.platformHandle
+            })
+            let page = try await MusicProviderContext.scope(.qishui) {
+                try await qishuiFeed.continueQishuiFeed(
+                    existingState,
+                    excluding: excludedIDs,
+                    played: recentQishuiPlayed
+                )
+            }
+            qishuiFeedStates[modeID] = page.state
+            return try PlatformCatalogStore.shared.tracks(page.songs)
+        }
+
+        // 2. NetEase Heartbeat mode (`intelligenceList`) seeded from the user's real Liked Song + Liked Playlist!
+        if modeID == "heartbeat", provider.supports(.intelligenceList) {
+            let likedPlaylists = AggregateMode.shared.playlists(of: provider)
+            let likedPlaylistID = likedPlaylists.first(where: \.isLikedSongsList)?.id
+                ?? (provider == AccountStore.shared.provider ? AccountStore.shared.likedSongsPlaylist?.id : nil)
+            let likedIDs = AggregateMode.shared.likedIDs(of: provider)
+            if let playlistID = likedPlaylistID, let seedID = pickSeedSongID(for: provider, likedIDs: likedIDs, taste: taste) {
+                let tracks = try await MusicProviderContext.scope(provider) {
+                    try await MusicLibrary.intelligenceList(songID: seedID, playlistID: playlistID)
+                }
+                if !tracks.isEmpty { return tracks }
+            }
+            // Fall back to personal FM if Heartbeat couldn't resolve a liked playlist yet.
+            if provider.supports(.personalFM) {
+                return try await MusicProviderContext.scope(provider) {
+                    try await MusicLibrary.personalFM()
+                }
+            }
+            return []
+        }
+
+        // 3. Similar-taste expansion lane seeded from the user's real favorite / high-completion songs on this platform!
+        if modeID == "similar", provider.supports(.personalizedSuggestions) {
+            let seeds = pickMultipleSeedSongIDs(for: provider, taste: taste, limit: 3)
+            var gathered: [Track] = []
+            for seedID in seeds {
+                if let batch = try? await MusicProviderContext.scope(provider, {
+                    try await MusicLibrary.similarSongs(id: seedID, limit: 15)
+                }), !batch.isEmpty {
+                    gathered.append(contentsOf: batch)
+                }
+            }
+            if !gathered.isEmpty { return gathered }
+        }
+
+        // 4. Personal FM / SuixinTing
+        if modeID == "fm:default", provider.supports(.personalFM) {
+            let fm = try await MusicProviderContext.scope(provider) {
+                try await MusicLibrary.personalFM()
+            }
+            if !fm.isEmpty { return fm }
+        }
+
+        // 5. Daily personalized songs
+        if modeID == "daily", provider.supports(.dailySongs) {
+            if let home, !home.daily.isEmpty {
+                return home.daily
+            }
+            let daily = try await MusicProviderContext.scope(provider) {
+                try await MusicLibrary.dailyRecommendSongs()
+            }
+            if !daily.isEmpty { return daily }
+        }
+
+        // 6. Recommended / Guess You Like / Home personalized song shelves
+        var fallback: [Track] = []
+        if provider.supports(.recommendedSongs),
+           let recs = try? await MusicProviderContext.scope(provider, {
+               try await MusicLibrary.capability((any PlatformRecommendedSongs).self).recommendedSongs()
+           }), !recs.isEmpty {
+            fallback.append(contentsOf: recs)
+        }
+        if let home {
             for slot in home.songSlots {
                 if case .songs(let tracks) = home.discovery.contents[slot] {
-                    collected.append(contentsOf: tracks.prefix(15))
+                    fallback.append(contentsOf: tracks.prefix(20))
                 }
             }
         }
-        return collected
+        if fallback.isEmpty,
+           let feed = try? await MusicProviderContext.scope(provider, {
+               try await MusicLibrary.homeDiscovery(refresh: false)
+           }) {
+            for (_, value) in feed {
+                if case .songs(let tracks) = value {
+                    fallback.append(contentsOf: tracks.prefix(20))
+                }
+            }
+        }
+        return fallback
+    }
+
+    private func pickSeedSongID(for provider: MusicProvider, likedIDs: Set<Int>, taste: UserTasteProfile) -> Int? {
+        // Prefer a liked song the user hasn't heard in the last 4 hours for fresher Heartbeat seeds.
+        let freshLiked = likedIDs.filter { !taste.recentlyPlayedTrackIDs.contains($0) && !taste.blockedTrackIDs.contains($0) }
+        if let pick = freshLiked.randomElement() { return pick }
+        return likedIDs.randomElement()
+    }
+
+    private func pickMultipleSeedSongIDs(for provider: MusicProvider, taste: UserTasteProfile, limit: Int) -> [Int] {
+        var candidates: [Int] = []
+        var seen = Set<Int>()
+
+        // High-completion tracks from ListeningLog on this provider first.
+        let logTracks = ListeningLog.shared.tracks
+        let completedOnProvider = ListeningLog.shared.events.reversed()
+            .filter { $0.countsAsPlay }
+            .compactMap { logTracks[$0.trackID] }
+            .filter { $0.provider == provider && !taste.blockedTrackIDs.contains($0.id) }
+        for track in completedOnProvider.prefix(12) where seen.insert(track.id).inserted {
+            candidates.append(track.id)
+        }
+
+        // Add liked IDs from this provider.
+        let liked = AggregateMode.shared.likedIDs(of: provider)
+            .filter { !taste.blockedTrackIDs.contains($0) }
+        for id in Array(liked).shuffled().prefix(8) where seen.insert(id).inserted {
+            candidates.append(id)
+        }
+
+        // Fall back to recent playback history on this provider.
+        for track in LocalPlaybackHistory.shared.tracks where track.provider == provider {
+            if seen.insert(track.id).inserted {
+                candidates.append(track.id)
+            }
+            if candidates.count >= limit * 3 { break }
+        }
+
+        return Array(candidates.shuffled().prefix(limit))
     }
 }

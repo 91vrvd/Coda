@@ -22,9 +22,8 @@ struct AppleMusicCollapsibleTabBar: View {
     var transitionNamespace: Namespace.ID
 
     @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var scrollController = SafariBarScrollController.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var prefs = BottomBarPreferences.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -65,31 +64,20 @@ struct AppleMusicCollapsibleTabBar: View {
     }
 
     private var isCollapsed: Bool {
-        settings.safariBarScrollCollapseEnabled && scrollController.isCollapsed
+        prefs.safariBarScrollCollapseEnabled && scrollController.isCollapsed
     }
 
     private var visibleLeadingKinds: [LeadingKind] {
-        settings.appleMusicBarShowSearchTab ? [.home, .explore, .search] : [.home, .explore]
+        prefs.appleMusicBarShowSearchTab ? [.home, .explore, .search] : [.home, .explore]
     }
 
     private var leadingSelection: LeadingKind? {
         switch selectedTab {
         case .home: return .home
         case .search:
-            return (settings.appleMusicBarShowSearchTab && activeLeadingKind == .search) ? .search : .explore
+            return (prefs.appleMusicBarShowSearchTab && activeLeadingKind == .search) ? .search : .explore
         case .library: return nil
         }
-    }
-
-    private var activeLiveLyricText: String? {
-        guard settings.appleMusicBarLiveLyricsEnabled,
-              player.hasCurrentTrack,
-              let lyrics = player.lyrics,
-              !lyrics.lines.isEmpty,
-              let idx = lyricsCursor.activeIndex,
-              lyrics.lines.indices.contains(idx) else { return nil }
-        let line = lyrics.lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.isEmpty ? nil : line
     }
 
     private var collapsedLeadingIcon: String {
@@ -283,42 +271,22 @@ struct AppleMusicCollapsibleTabBar: View {
         return HStack(spacing: isCollapsed ? 8 : 10) {
             coverThumb(size: thumbSize, cornerRadius: thumbRadius)
 
-            let titleText = player.currentTrack?.name ?? "未在播放"
-            let subtitleText = activeLiveLyricText ?? player.currentTrack?.artistNames ?? "点击挑选歌曲开始播放"
-            if settings.titleMarqueeEnabled && !settings.lowPowerMode && player.hasCurrentTrack && scenePhase == .active {
-                SyncedMarqueePair(
-                    resetKey: "amBar:\(player.currentTrack?.id ?? 0):\(titleText):\(subtitleText)",
-                    spacing: 1.5,
-                    alignment: .leading,
-                    showsSecondary: true,
-                    pauseDuration: 1.6,
-                    speed: 30
-                ) {
-                    Text(titleText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                } secondary: {
-                    Text(subtitleText)
-                        .font(.caption)
-                        .foregroundStyle(activeLiveLyricText != nil ? Theme.accent : .secondary)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(titleText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(subtitleText)
-                        .font(.caption)
-                        .foregroundStyle(activeLiveLyricText != nil ? Theme.accent : .secondary)
-                        .lineLimit(1)
-                        .animation(.easeInOut(duration: 0.18), value: activeLiveLyricText)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            BottomBarLiveTrackLabels(
+                title: player.currentTrack?.name ?? "未在播放",
+                fallbackSubtitle: player.currentTrack?.artistNames ?? "点击挑选歌曲开始播放",
+                showsSubtitleWhenNoLyric: true,
+                liveLyricsEnabled: prefs.enhancedFeaturesEnabled && prefs.appleMusicBarLiveLyricsEnabled && player.hasCurrentTrack,
+                marqueeEnabled: prefs.titleMarqueeEnabled && !prefs.lowPowerMode && player.hasCurrentTrack && !player.showNowPlaying && scenePhase == .active,
+                marqueePrefix: "amBar",
+                trackID: player.currentTrack?.id ?? 0,
+                lyrics: player.lyrics,
+                spacing: 1.5,
+                titleFont: .subheadline.weight(.semibold),
+                subtitleFont: .caption,
+                titleColor: .primary,
+                fallbackSubtitleColor: .secondary,
+                lyricColor: Theme.accent
+            )
 
             HStack(spacing: isCollapsed ? 0 : 2) {
                 // Previous track button collapses smoothly in width & opacity when tucked between orbs

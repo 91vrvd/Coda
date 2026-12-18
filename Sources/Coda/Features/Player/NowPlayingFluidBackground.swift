@@ -582,6 +582,8 @@ final class FluidBackgroundNativeView: PlatformView {
         }
     }
     private var lastTime: CFTimeInterval?
+    private var appliedFluidCadence: DisplayRefreshPolicy.Cadence?
+    private var fluidMinStepInterval: TimeInterval = 1.0 / 34
     private var running = false
     private var needsFrame = false
     private var reducedMotion = false
@@ -652,6 +654,7 @@ final class FluidBackgroundNativeView: PlatformView {
         link?.invalidate()
         link = nil
         lastTime = nil
+        appliedFluidCadence = nil
     }
 
     @objc private func resumeRendering() {
@@ -755,25 +758,50 @@ final class FluidBackgroundNativeView: PlatformView {
             link?.invalidate()
             link = nil
             lastTime = nil
+            appliedFluidCadence = nil
             return
         }
-        guard link == nil else { return }
+        let targetCadence = desiredFluidCadence
+        if let existing = link {
+            if appliedFluidCadence != targetCadence {
+                applyFluidCadence(targetCadence, to: existing)
+            }
+            return
+        }
         #if os(macOS)
         let display = displayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
-        display.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
         #else
         let display = CADisplayLink(target: target, selector: #selector(FluidBackgroundLinkTarget.step(_:)))
-        display.preferredFramesPerSecond = 30
         #endif
+        applyFluidCadence(targetCadence, to: display)
         display.add(to: .main, forMode: .common)
         link = display
+    }
+
+    private var desiredFluidCadence: DisplayRefreshPolicy.Cadence {
+        let isTransitioning = previous != nil || abs(dark - targetDark) > 0.01 || needsFrame
+        let workload: DisplayRefreshPolicy.Workload = isTransitioning
+            ? .fluidBackdropTransition
+            : .fluidBackdropIdle
+        #if os(macOS)
+        let screenMax = window?.screen?.maximumFramesPerSecond
+        #else
+        let screenMax = window?.screen.maximumFramesPerSecond
+        #endif
+        return DisplayRefreshPolicy.currentCadence(for: workload, windowScreenMaxFPS: screenMax)
+    }
+
+    private func applyFluidCadence(_ cadence: DisplayRefreshPolicy.Cadence, to display: CADisplayLink) {
+        display.preferredFrameRateRange = cadence.frameRateRange
+        appliedFluidCadence = cadence
+        fluidMinStepInterval = cadence.minStepInterval
     }
 
     fileprivate func step(_ display: CADisplayLink) {
         FrameMeter.record("动态背景", link: display)
         let now = CACurrentMediaTime()
         guard let lastTime else { self.lastTime = now; return }
-        guard now - lastTime >= 1.0 / 32 else { return }
+        guard now - lastTime >= fluidMinStepInterval else { return }
         let delta = min(now - lastTime, 0.1)
         self.lastTime = now
         dark += (targetDark - dark) * Float(1 - exp(-delta / 0.25))

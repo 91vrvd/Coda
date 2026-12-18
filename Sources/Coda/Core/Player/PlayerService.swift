@@ -1290,6 +1290,31 @@ final class PlayerService: ObservableObject {
     }
     #endif
 
+    /// Non-disruptively updates the unplayed future tail of the queue for Aggregate Roaming 2.0
+    /// (live lane/weight changes, 「换一批」, and endless auto-extend) without interrupting the
+    /// currently playing song or touching manually queued `playNextList` tracks.
+    func applyAggregateRoamingTail(removingIDs: Set<Int>, appending fresh: [Track]) {
+        if !removingIDs.isEmpty {
+            let currentID = currentTrack?.id
+            queue.removeAll { removingIDs.contains($0.id) && $0.id != currentID }
+            if shuffleEnabled {
+                shuffledQueue.removeAll { removingIDs.contains($0.id) && $0.id != currentID }
+            }
+            if let currentID, let newIdx = activeQueue.firstIndex(where: { $0.id == currentID }) {
+                currentIndex = newIdx
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        fresh.forEach { PlatformCatalogStore.shared.restore($0) }
+        let existing = Set(queue.map(\.id))
+        let unique = fresh.filter { !existing.contains($0.id) }
+        guard !unique.isEmpty else { return }
+        queue.append(contentsOf: unique)
+        if shuffleEnabled {
+            shuffledQueue.append(contentsOf: unique)
+        }
+    }
+
     /// Batch-append multiple tracks to the Up Next queue without interrupting current playback.
     @discardableResult
     func addTracksToPlayNext(_ tracks: [Track]) -> Int {
@@ -1963,7 +1988,12 @@ final class PlayerService: ObservableObject {
             return .seconds(1)
         }
         #endif
-        if !showsLyrics { return .milliseconds(250) }
+        if !showsLyrics {
+            if settings.enhancedFeaturesEnabled && settings.appleMusicBarLiveLyricsEnabled && !settings.lowPowerMode {
+                return .milliseconds(180)
+            }
+            return .milliseconds(250)
+        }
         if settings.lowPowerMode || !settings.enhancedFeaturesEnabled { return .milliseconds(160) }
         // Folia runs its own 10 Hz bridge anchor + JS performance.now() extrapolation.
         if showNowPlaying && settings.foliaKineticLyricsEnabled { return .milliseconds(100) }
@@ -2265,13 +2295,23 @@ final class PlayerService: ObservableObject {
     private var isManualGaplessPromote = false
 
     private func advanceToNext(userInitiated: Bool) {
+        let outgoingTrack = currentTrack
+        let outgoingSeconds = engine.currentPlaybackTime ?? progress
         if pendingQishuiScene != nil { cancelQishuiFeedLoad() }
         if userInitiated, isPlaying, SettingsManager.shared.gaplessPlaybackEnabled,
            let target = autoMixTarget() {
             isManualGaplessPromote = true
             let promoted = autoMix.promotePreparedIfReady(for: target.id, wantsPlayback: true)
             isManualGaplessPromote = false
-            if promoted { return }
+            if promoted {
+                AggregateRoamingService.shared.recordTrackTransition(
+                    finishedTrack: outgoingTrack,
+                    listenedSeconds: outgoingSeconds,
+                    userSkipped: true,
+                    in: self
+                )
+                return
+            }
         }
         let step = PlaybackAdvancePlan.next(
             queueCount: activeQueue.count, currentIndex: currentIndex,
@@ -2305,6 +2345,12 @@ final class PlayerService: ObservableObject {
         case .waitForQishui, .idle:
             break
         }
+        AggregateRoamingService.shared.recordTrackTransition(
+            finishedTrack: outgoingTrack,
+            listenedSeconds: outgoingSeconds,
+            userSkipped: userInitiated,
+            in: self
+        )
     }
 
     private func loadMoreQishui(_ state: QishuiFeedState, userInitiated: Bool) {

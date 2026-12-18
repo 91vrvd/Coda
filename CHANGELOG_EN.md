@@ -5,6 +5,30 @@
 
 ---
 
+## v1.4.0 (2026-12-19 · Aggregate Roaming 2.0 Taste Engine, Safari Capsule Live Lyrics Fix & Full-App 120Hz ProMotion + Low-Power Smoothness Overhaul)
+
+An architecture-level release focusing on personalized cross-platform roaming accuracy, consistent live bottom-bar lyrics, and effortless 120Hz ProMotion fluidity without removing any existing feature:
+
+### Major Upgrades & Fixes
+- **Aggregate Roaming 2.0 (Multi-Lane Taste Engine inspired by [mytv-android/myMusic](https://github.com/mytv-android/myMusic))**:
+  - Combine multiple channels per signed-in platform (NetEase Heartbeat / Personal FM / Daily / Similar Taste; Qishui Default / Familiar / Fresh / Listening Scenes; QQ & more) with independent **Normal (1×) / More (2×) / Most (3×)** weights where deduplicated skips never waste a lane's quota.
+  - Added cross-platform **`UserTasteProfile`** blending Liked Songs, completion depth (`≥65%` / `≥90s`), early-skip negative signals (`<18s`), 4-hour recency cooldowns, and anti-clumping artist spread — paired with real NetEase Heartbeat (`intelligenceList`) seeding and real Qishui `played_media` playback feedback.
+  - Concurrent streaming startup (independent 12s per-lane timeouts), non-disruptive tail-only queue replacement on live config edits or **Refresh Batch**, and conservative `sameRecording` deduplication that keeps Live / Remix / Acoustic variants distinct.
+- **Fixed Safari Compact Capsule Bottom Bar Live Synced Lyrics**:
+  - Extracted an isolated leaf observer (`BottomBarLiveTrackLabels`) and lean `BottomBarPreferences` shared across Safari, Apple Music, and Standard bottom bars: Safari Compact Capsule now displays live synced lyrics cleanly in **both expanded and scroll-collapsed states**, and lyric advances only re-render the tiny subtitle leaf without re-diffing the outer glass bar (`180ms` bar clock cadence).
+
+### Full-App 120Hz ProMotion & Low-Power Smoothness Overhaul
+- **Adaptive 120Hz Refresh Policy (`DisplayRefreshPolicy`)**:
+  - Lifts hardcoded 60Hz caps on Karaoke word-by-word lyrics (`KaraokeLyricLine`), Metal water-ripple transitions (`RippleCoverTransition`), Marquee text (`MarqueeText`), and Liquid Glass tab bars up to **120Hz** on ProMotion displays, stepping down gracefully to **30Hz** in Low Power Mode or warm thermal states.
+  - `NowPlayingFluidBackground` dynamically steps up to **60Hz** during track/darkness crossfades and settles to **40Hz** (`120 / 3`, judder-free & power-efficient) at rest (**24Hz** in Low Power / warm states).
+- **Eliminated `IOSMainWindow` 5-Singleton Root Re-Render Storms**:
+  - Removed root `@StateObject` subscriptions on `SettingsManager`, `AccountStore`, `ToastCenter`, `IOSUpdater`, and `NowPlayingArtworkStore` plus the root-wide toast `.animation` modifier, replacing them with narrow deduplicated slices and isolated overlays (with matching macOS `MainWindowAmbientLayer` isolation).
+- **Home & 120Hz Scroll Hot-Path Optimizations**:
+  - Isolated the 1Hz Chorus preview countdown into `ChorusQuickToggleChip`; removed wasted offscreen Gaussian blur and stacked shadows from compact featured square cards.
+  - Added O(1) fast-path & `0.5pt` top-blur deduplication to 120Hz scroll KVO; enabled background `preparingForDisplay()` thumbnail pre-decoding in `ImageCache`; removed permanent hidden placeholder overdraw in `CachedAsyncImage`; duty-cycled `ScrollFrameMeter` to short 1.5s bursts every 30s.
+
+---
+
 ## v1.3.0 (2026-12-19 · Metal Water-Ripple Transitions, Full-Screen Lock Screen Framing, Dual-Engine Recognition, Upgraded AI Stems & Zero-Hijack iOS Mic Fix)
 
 A comprehensive cross-platform release spanning visual shaders, acoustic fingerprinting, AI stem separation, core iOS audio-session engineering, and 15 community Issues:

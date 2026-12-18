@@ -238,7 +238,13 @@ private enum MarqueeCoreAnimationBuilder {
     static let scrollKey = "coda.marquee.scroll"
     static let maskKey = "coda.marquee.mask"
 
-    static func apply(spec: MarqueeAnimationSpec, to stripLayer: CALayer, maskLayer: CAGradientLayer) {
+    @MainActor
+    static func apply(
+        spec: MarqueeAnimationSpec,
+        to stripLayer: CALayer,
+        maskLayer: CAGradientLayer,
+        windowScreenMaxFPS: Int? = nil
+    ) {
         guard spec.totalDuration > 0, spec.rowScrollDuration > 0, spec.containerWidth > 1 else {
             stripLayer.removeAnimation(forKey: scrollKey)
             maskLayer.removeAnimation(forKey: maskKey)
@@ -247,6 +253,10 @@ private enum MarqueeCoreAnimationBuilder {
 
         let now = CACurrentMediaTime()
         let elapsed = max(0, (now - spec.cycleStartTime).truncatingRemainder(dividingBy: spec.totalDuration))
+        let frameRateRange = DisplayRefreshPolicy.currentCadence(
+            for: .marquee,
+            windowScreenMaxFPS: windowScreenMaxFPS
+        ).frameRateRange
 
         let pauseEnd = min(0.99, max(0.0, spec.pauseDuration / spec.totalDuration))
         let scrollEnd = min(1.0, max(pauseEnd + 0.001, (spec.pauseDuration + spec.rowScrollDuration) / spec.totalDuration))
@@ -272,6 +282,7 @@ private enum MarqueeCoreAnimationBuilder {
         scroll.duration = spec.totalDuration
         scroll.repeatCount = .infinity
         scroll.isRemovedOnCompletion = false
+        scroll.preferredFrameRateRange = frameRateRange
         scroll.beginTime = stripLayer.convertTime(now, from: nil) - elapsed
         stripLayer.add(scroll, forKey: scrollKey)
 
@@ -320,6 +331,7 @@ private enum MarqueeCoreAnimationBuilder {
         maskAnim.duration = spec.totalDuration
         maskAnim.repeatCount = .infinity
         maskAnim.isRemovedOnCompletion = false
+        maskAnim.preferredFrameRateRange = frameRateRange
         maskAnim.beginTime = maskLayer.convertTime(now, from: nil) - elapsed
         maskLayer.add(maskAnim, forKey: maskKey)
     }
@@ -443,7 +455,12 @@ private struct MarqueeStripHost<Content: View>: UIViewRepresentable {
             let missingAnimation = stripView.layer.animation(forKey: MarqueeCoreAnimationBuilder.scrollKey) == nil
                 || maskLayer.animation(forKey: MarqueeCoreAnimationBuilder.maskKey) == nil
             guard force || missingAnimation else { return }
-            MarqueeCoreAnimationBuilder.apply(spec: spec, to: stripView.layer, maskLayer: maskLayer)
+            MarqueeCoreAnimationBuilder.apply(
+                spec: spec,
+                to: stripView.layer,
+                maskLayer: maskLayer,
+                windowScreenMaxFPS: window?.screen.maximumFramesPerSecond
+            )
         }
     }
 }
@@ -541,7 +558,12 @@ private struct MarqueeStripHost<Content: View>: NSViewRepresentable {
             let missingAnimation = stripLayer.animation(forKey: MarqueeCoreAnimationBuilder.scrollKey) == nil
                 || maskLayer.animation(forKey: MarqueeCoreAnimationBuilder.maskKey) == nil
             guard force || missingAnimation else { return }
-            MarqueeCoreAnimationBuilder.apply(spec: spec, to: stripLayer, maskLayer: maskLayer)
+            MarqueeCoreAnimationBuilder.apply(
+                spec: spec,
+                to: stripLayer,
+                maskLayer: maskLayer,
+                windowScreenMaxFPS: window?.screen?.maximumFramesPerSecond
+            )
         }
     }
 }

@@ -1214,7 +1214,8 @@ struct AudioStudioSignalTests {
             excludingIDs: [8002],
             limit: 4
         )
-        #expect(merged.map(\.id) == [6001, 8001, 6002, 7002])
+        // Deduplicating b1 (7001) must not waste bucket B's round-1 quota, so b2 (7002) advances fairly.
+        #expect(merged.map(\.id) == [6001, 7002, 8001, 6002])
     }
 
     @Test("Gapless/AutoMix mutual exclusion, Pure Vanilla dry DSP bypass, and ByteRangePlanner merging")
@@ -1854,5 +1855,188 @@ struct AudioStudioSignalTests {
             #expect(down4.crest > 2.2 && up4.crest > 2.2)
             #expect(abs(down4.crest - up4.crest) < 0.35)
         }
+    }
+
+    @Test("AggregateFeedMixer 2.0 weighted interleave, conservative sameRecording dedup, tail patching & error roll-up")
+    func aggregateFeedMixerWeightedDeduplicationAndTailPatching() throws {
+        func makeTrack(id: Int, name: String, artist: String, durationSec: Int = 210, source: MusicProvider = .netease) throws -> Track {
+            var raw: [String: Any] = [
+                "id": id,
+                "name": name,
+                "ar": [["id": id * 10, "name": artist]],
+                "al": ["id": id * 100, "name": "Album"],
+                "dt": durationSec * 1000,
+            ]
+            if source != .netease {
+                raw["platformSong"] = [
+                    "source": source.rawValue,
+                    "id": id,
+                    "name": name,
+                    "artists": artist,
+                    "album": "Album",
+                    "duration": Double(durationSec),
+                    "fee": 0,
+                ]
+            }
+            let data = try JSONSerialization.data(withJSONObject: raw)
+            return try JSONDecoder().decode(Track.self, from: data)
+        }
+
+        // 1. Conservative sameRecording dedup: studio duplicate collapses, Live/Remix/duration-mismatch stay distinct.
+        let studioNE = try makeTrack(id: 1, name: "晴天", artist: "周杰伦", durationSec: 269, source: .netease)
+        let studioQQ = try makeTrack(id: 2, name: "晴 天 (Remastered)", artist: "周杰伦", durationSec: 271, source: .qq)
+        let liveQQ = try makeTrack(id: 3, name: "晴天 (Live)", artist: "周杰伦", durationSec: 270, source: .qq)
+        let diffDurQQ = try makeTrack(id: 4, name: "晴天", artist: "周杰伦", durationSec: 295, source: .qq)
+        #expect(AggregateTrackMatcher.sameRecording(studioNE, studioQQ))
+        #expect(!AggregateTrackMatcher.sameRecording(studioNE, liveQQ))
+        #expect(!AggregateTrackMatcher.sameRecording(studioNE, diffDurQQ))
+
+        // 2. Weighted round-robin: lane 0 weight 2, lane 1 weight 1; deduped track MUST NOT waste lane 1's quota!
+        let n1 = try makeTrack(id: 101, name: "晴天", artist: "周杰伦", durationSec: 269, source: .netease)
+        let n2 = try makeTrack(id: 102, name: "七里香", artist: "周杰伦", durationSec: 299, source: .netease)
+        let n3 = try makeTrack(id: 103, name: "夜曲", artist: "周杰伦", durationSec: 226, source: .netease)
+        let qDup = try makeTrack(id: 201, name: "晴天", artist: "周杰伦", durationSec: 270, source: .qq)
+        let qFresh = try makeTrack(id: 202, name: "稻香", artist: "周杰伦", durationSec: 223, source: .qq)
+
+        let mixed = AggregateFeedMixer.interleave(batches: [[n1, n2, n3], [qDup, qFresh]], weights: [2, 1])
+        #expect(mixed.map(\.id) == [101, 102, 202, 103])
+
+        // 3. Tail-only replacement preserves current track, played history, and manually queued songs.
+        let manual = try makeTrack(id: 999, name: "手动插播", artist: "王菲", durationSec: 210, source: .netease)
+        let queue = [n1, n2, manual, qFresh, n3]
+        let removals = AggregateFeedMixer.tailRemovalIndices(
+            queue: queue,
+            currentIndex: 1,
+            replace: true,
+            shuffled: false,
+            playedTrackIDs: [101, 102],
+            sessionTrackIDs: [101, 102, 202, 103]
+        )
+        #expect(removals == [3, 4])
+        #expect(AggregateFeedMixer.tailRemovalIndices(
+            queue: queue, currentIndex: 1, replace: true, shuffled: true,
+            playedTrackIDs: [101], sessionTrackIDs: [101, 102, 202, 103]
+        ).isEmpty)
+
+        // 4. Platform error only surfaces when ALL lanes on that platform fail.
+        let neHeart = AggregateRoamingLane.laneKey(provider: "netease", modeID: "heartbeat")
+        let neDaily = AggregateRoamingLane.laneKey(provider: "netease", modeID: "daily")
+        let qqDaily = AggregateRoamingLane.laneKey(provider: "qq", modeID: "daily")
+        let errors = AggregateFeedMixer.failedSourceErrors(
+            selection: ["netease": ["heartbeat", "daily"], "qq": ["daily"]],
+            laneErrors: [neHeart: "超时", qqDaily: "未登录"]
+        )
+        #expect(errors["netease"] == nil)
+        #expect(errors["qq"] == "未登录")
+        let allNeteaseFailed = AggregateFeedMixer.failedSourceErrors(
+            selection: ["netease": ["heartbeat", "daily"]],
+            laneErrors: [neHeart: "心动失败", neDaily: "日推失败"]
+        )
+        #expect(allNeteaseFailed["netease"] == "心动失败")
+    }
+
+    @Test("UserTasteProfile boosts liked & completed artists, penalizes skips/recents, and spreads consecutive artists")
+    func userTasteProfileRankingAndArtistSpread() throws {
+        func makeTrack(id: Int, name: String, artist: String, durationSec: Int = 220) throws -> Track {
+            let raw: [String: Any] = [
+                "id": id,
+                "name": name,
+                "ar": [["id": id * 10, "name": artist]],
+                "al": ["id": id * 100, "name": "Album"],
+                "dt": durationSec * 1000,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: raw)
+            return try JSONDecoder().decode(Track.self, from: data)
+        }
+
+        let now = Date()
+        let likedJay = try makeTrack(id: 10, name: "晴天", artist: "周杰伦")
+        let completedFaye = try makeTrack(id: 11, name: "红豆", artist: "王菲", durationSec: 250)
+        let skippedArtist = try makeTrack(id: 12, name: "路人歌", artist: "冷门甲", durationSec: 200)
+        let recentSong = try makeTrack(id: 13, name: "刚刚听过", artist: "周杰伦", durationSec: 210)
+        let blockedSong = try makeTrack(id: 14, name: "拉黑曲", artist: "周杰伦", durationSec: 210)
+
+        let profile = UserTasteProfile.build(
+            likedTracks: [likedJay],
+            listeningSamples: [
+                .init(track: completedFaye, listenedSeconds: 220, duration: 250, playedAt: now.addingTimeInterval(-86400)),
+                .init(track: skippedArtist, listenedSeconds: 5, duration: 200, playedAt: now.addingTimeInterval(-86400)),
+                .init(track: recentSong, listenedSeconds: 180, duration: 210, playedAt: now.addingTimeInterval(-600)),
+            ],
+            recentTracks: [],
+            dislikedTrackIDs: [14],
+            now: now
+        )
+
+        #expect(profile.favoriteArtistCount >= 2)
+
+        let candSkipped = try makeTrack(id: 301, name: "冷门新歌", artist: "冷门甲")
+        let candFaye = try makeTrack(id: 302, name: "传奇", artist: "王菲")
+        let candJay1 = try makeTrack(id: 303, name: "稻香", artist: "周杰伦")
+        let candJay2 = try makeTrack(id: 304, name: "花海", artist: "周杰伦")
+        let ranked = profile.rankLaneBatch([candSkipped, recentSong, blockedSong, candJay1, candJay2, candFaye])
+
+        // Blocked track must be excluded completely.
+        #expect(!ranked.contains(where: { $0.id == 14 }))
+        // Recently played song (10 min ago) must be cooled down behind fresh liked/completed artists.
+        let recentIdx = try #require(ranked.firstIndex(where: { $0.id == 13 }))
+        let fayeIdx = try #require(ranked.firstIndex(where: { $0.id == 302 }))
+        let jayIdx = try #require(ranked.firstIndex(where: { $0.id == 303 }))
+        #expect(fayeIdx < recentIdx && jayIdx < recentIdx)
+        // Spread consecutive artists so two Jay tracks don't clump at positions 0 and 1 when Faye is right there.
+        #expect(ranked.first?.artistNames != ranked.dropFirst().first?.artistNames)
+    }
+
+    @Test("BottomBarLiveTrackLabels live lyric resolver and DisplayRefreshPolicy 120Hz ProMotion / Low-Power cadence")
+    func bottomBarLiveLyricResolutionAndProMotionPolicy() {
+        let lyrics = ParsedLyrics(
+            lines: [
+                LyricLine(id: 0, time: 0, text: "   "),
+                LyricLine(id: 1, time: 12, text: "故事的小黄花"),
+            ]
+        )
+        #expect(BottomBarLiveTrackLabels.resolvedLiveLyric(enabled: true, lyrics: lyrics, activeIndex: 1) == "故事的小黄花")
+        #expect(BottomBarLiveTrackLabels.resolvedLiveLyric(enabled: true, lyrics: lyrics, activeIndex: 0) == nil)
+        #expect(BottomBarLiveTrackLabels.resolvedLiveLyric(enabled: false, lyrics: lyrics, activeIndex: 1) == nil)
+        #expect(BottomBarLiveTrackLabels.resolvedLiveLyric(enabled: true, lyrics: lyrics, activeIndex: 99) == nil)
+
+        // 120Hz ProMotion on cool normal power
+        let interactive120 = DisplayRefreshPolicy.cadence(
+            for: .interactive, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .nominal
+        )
+        #expect(interactive120.preferredFPS == 120 && interactive120.minimumFPS == 80)
+
+        let marquee120 = DisplayRefreshPolicy.cadence(
+            for: .marquee, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .fair
+        )
+        #expect(marquee120.preferredFPS == 120 && marquee120.minimumFPS == 60)
+
+        let fluidTransition120 = DisplayRefreshPolicy.cadence(
+            for: .fluidBackdropTransition, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .nominal
+        )
+        #expect(fluidTransition120.preferredFPS == 60)
+
+        // 40Hz is an exact integer divisor of 120Hz (120 / 3 = 40), smooth without judder & low power.
+        let fluidIdle120 = DisplayRefreshPolicy.cadence(
+            for: .fluidBackdropIdle, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .nominal
+        )
+        #expect(fluidIdle120.preferredFPS == 40)
+
+        // Standard 60Hz display
+        let interactive60 = DisplayRefreshPolicy.cadence(
+            for: .interactive, displayMaxFPS: 60, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .nominal
+        )
+        #expect(interactive60.preferredFPS == 60 && interactive60.maximumFPS == 60)
+
+        // Low Power Mode & Serious thermal state gracefully throttle down to stay cool
+        let ecoInteractive = DisplayRefreshPolicy.cadence(
+            for: .interactive, displayMaxFPS: 120, appLowPowerMode: true, systemLowPowerMode: false, thermalState: .nominal
+        )
+        #expect(ecoInteractive.preferredFPS == 30)
+
+        let warmFluidIdle = DisplayRefreshPolicy.cadence(
+            for: .fluidBackdropIdle, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .serious
+        )
+        #expect(warmFluidIdle.preferredFPS == 24)
     }
 }

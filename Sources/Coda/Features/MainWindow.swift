@@ -19,6 +19,7 @@ private final class MainWindowSettingsState: ObservableObject {
     @Published private(set) var wideCoverFlowEnabled: Bool
     @Published private(set) var showDesktopLyrics: Bool
     @Published private(set) var showMainWindowAmbientBackground: Bool
+    @Published private(set) var mainWindowAmbientBackgroundIntensity: Double
     @Published private(set) var appearance: AppAppearance
 
     private init() {
@@ -26,10 +27,12 @@ private final class MainWindowSettingsState: ObservableObject {
         wideCoverFlowEnabled = settings.wideCoverFlowEnabled
         showDesktopLyrics = settings.showDesktopLyrics
         showMainWindowAmbientBackground = settings.showMainWindowAmbientBackground
+        mainWindowAmbientBackgroundIntensity = settings.mainWindowAmbientBackgroundIntensity
         appearance = settings.appearance
         settings.$wideCoverFlowEnabled.removeDuplicates().assign(to: &$wideCoverFlowEnabled)
         settings.$showDesktopLyrics.removeDuplicates().assign(to: &$showDesktopLyrics)
         settings.$showMainWindowAmbientBackground.removeDuplicates().assign(to: &$showMainWindowAmbientBackground)
+        settings.$mainWindowAmbientBackgroundIntensity.removeDuplicates().assign(to: &$mainWindowAmbientBackgroundIntensity)
         settings.$appearance.removeDuplicates().assign(to: &$appearance)
     }
 }
@@ -52,13 +55,13 @@ private struct TabPageSwitch: ViewModifier {
 
 private struct MainWindowAmbientLayer: View {
     @ObservedObject var artworkStore: NowPlayingArtworkStore
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var windowSettings = MainWindowSettingsState.shared
 
     var body: some View {
-        if settings.showMainWindowAmbientBackground {
+        if windowSettings.showMainWindowAmbientBackground {
             MainWindowAmbientBackground(
                 colors: artworkStore.colors,
-                intensity: settings.mainWindowAmbientBackgroundIntensity
+                intensity: windowSettings.mainWindowAmbientBackgroundIntensity
             )
             .ignoresSafeArea()
         }

@@ -256,7 +256,7 @@ final class RippleCoverTransitionNativeView: MTKView, MTKViewDelegate {
     init(transition: RippleCoverTransition) {
         super.init(frame: .zero, device: MTLCreateSystemDefaultDevice())
         colorPixelFormat = .bgra8Unorm
-        preferredFramesPerSecond = 60
+        preferredFramesPerSecond = DisplayRefreshPolicy.currentCadence(for: .interactive).preferredFPS
         enableSetNeedsDisplay = false
         isPaused = true
         isUserInteractionEnabled = false
@@ -295,6 +295,10 @@ final class RippleCoverTransitionNativeView: MTKView, MTKViewDelegate {
             self.toTexture = toTexture
             self.elapsed = 0
             self.lastDrawTime = nil
+            self.preferredFramesPerSecond = DisplayRefreshPolicy.currentCadence(
+                for: .interactive,
+                windowScreenMaxFPS: self.window?.screen.maximumFramesPerSecond
+            ).preferredFPS
             self.isPaused = false
         }
     }

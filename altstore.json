@@ -18,6 +18,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.4.0",
+          "buildVersion": "140",
+          "marketingVersion": "1.4.0",
+          "date": "2026-12-19",
+          "localizedDescription": "v1.4.0 更新亮点：\n• 聚合漫游 2.0（参考移植 myMusic 多通道口味引擎）：支持各平台多频道自由勾选、1–3 档频次权重、并发流式首播、无缝尾部「换一批」与本地跨平台个人口味向量（红心喜欢 + 完播/快切反馈 + 4h 防腻冷却 + 网易云心动/汽水完播回传）\n• 修复 Safari 极简胶囊底栏实时同步歌词（展开态与滚动收缩态均可流畅显示），抽离独立叶子视图消除切词整栏重绘\n• 全端 120Hz ProMotion 高刷适配 + 低功耗流畅度深度重构（零删功能）：逐字歌词/水波纹/跑马灯/液态玻璃全开 120Hz（省电/发热自动降档），根治 iOS 根视图重绘风暴与首页/滚动热路径卡顿，封面缩略图后台预解码更跟手更省电",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.4.0/Coda-1.4.0-iOS.ipa",
+          "size": 23679216,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.3.0",
           "buildVersion": "130",
           "marketingVersion": "1.3.0",

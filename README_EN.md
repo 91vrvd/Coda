@@ -38,7 +38,18 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.3.0` (2026-12-19 · Latest · Metal Water-Ripple Transitions, Full-Screen Lock Screen Framing, Dual-Engine Recognition, Upgraded AI Stems & Zero-Hijack iOS Mic Fix)
+### `v1.4.0` (2026-12-19 · Latest · Aggregate Roaming 2.0 Taste Engine, Safari Capsule Live Lyrics Fix & Full-App 120Hz ProMotion + Low-Power Smoothness Overhaul)
+- **Upgraded · Aggregate Roaming 2.0 (Multi-Lane Taste Engine inspired by [mytv-android/myMusic](https://github.com/mytv-android/myMusic))**:
+  - Pick **multiple channels per platform** (NetEase Heartbeat / Personal FM / Daily / Similar Taste; Qishui Default / Familiar / Fresh / Listening Scenes; QQ & more) with independent per-lane frequency weights (**Normal 1× / More 2× / Most 3×**) where deduplicated skips never waste a lane's quota.
+  - Added a local cross-platform **`UserTasteProfile`** combining Liked Songs, completion signals (`≥65%` or `≥90s`), early-skip penalties (`<18s`), 4-hour recency cooldowns, and anti-clumping artist spread — alongside real NetEase Heartbeat (`intelligenceList`) seeding and real Qishui `played_media` duration feedback.
+  - Concurrent streaming startup (independent 12s per-lane timeout), non-disruptive tail-only replacement on live edits / **Refresh Batch** (never interrupts current playback, history, or manually queued songs), and conservative `sameRecording` deduplication that preserves Live / Remix / Acoustic variants.
+- **Fixed · Live Synced Lyrics in Safari Compact Capsule Bottom Bar**: Extracted an isolated leaf observer (`BottomBarLiveTrackLabels`) and lean `BottomBarPreferences` shared across Safari, Apple Music, and Standard bottom bars — live synced lyrics now display reliably in **both expanded and scroll-collapsed Safari capsule states**, and lyric advances only re-render the subtitle text without re-diffing the entire glass bar (`180ms` bar clock cadence).
+- **Major Overhaul · Full-App 120Hz ProMotion & Low-Power Smoothness Architecture (Zero Features Removed)**:
+  - Introduced adaptive `DisplayRefreshPolicy`: lifts 60Hz caps on Karaoke word-by-word lyrics, Metal water-ripple transitions, Marquee text, and Liquid Glass tab bars up to **120Hz** on ProMotion displays while automatically throttling down (`30Hz / 24Hz`) in Low Power Mode or warm thermal states; fluid artwork backdrops run at **60Hz** during track crossfades and settle smoothly to **40Hz** (`120 / 3`, judder-free & power-efficient) at rest.
+  - **Eliminated `IOSMainWindow` 5-Singleton Root Re-Render Storms** (replaced broad root subscriptions & root-wide toast animation with minimal deduplicated slices; mirrored ambient layer isolation on macOS) so toasts, artwork color loads, and unrelated setting edits no longer re-diff the entire navigation hierarchy.
+  - **Scroll & Home Smoothness Cleanup**: Isolated the 1Hz Chorus preview countdown chip, eliminated wasted offscreen blur layers on compact featured cards, added O(1) fast-path & `0.5pt` top-blur deduplication on 120Hz scroll KVO, enabled off-main-thread `preparingForDisplay()` thumbnail pre-decoding, removed permanent hidden placeholder overdraw, and duty-cycled `ScrollFrameMeter` sampling.
+
+### `v1.3.0` (2026-12-19 · Metal Water-Ripple Transitions, Full-Screen Lock Screen Framing, Dual-Engine Recognition, Upgraded AI Stems & Zero-Hijack iOS Mic Fix)
 - **New · Metal Water-Ripple Track Cover Transitions (1:1 Heartbeat Port · Issue #10)**: Pick from **Normal / Ripple / Ripple 2.0** in Settings; real-time Metal shader radiates ripples across the artwork while smoothly blending the fluid backdrop, with full parameter customization (duration, amplitude, frequency, reveal & feather) in Ripple 2.0.
 - **New · Full-Screen Lock Screen Artwork Framing Pipeline (1:1 Heartbeat Port)**: Integrates Vision face/saliency smart framing (`ArtworkFraming`) and the 3:4 cinematic Lock Screen video artwork pipeline for iOS 26+.
 - **New · Dual-Engine Song Recognition (NetEase WASM AFP + Apple Shazam)**: Bundles open-source lightweight NetEase acoustic fingerprinting (`afp.js` / `afp.wasm.js`) running in parallel with ShazamKit for significantly higher hit rates across Mandarin, Pop, and Live tracks on mic & macOS system audio.
@@ -78,7 +89,7 @@
 
 ## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **25 major feature areas / 55+ upgrades & real-device fixes** (latest release **`v1.3.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **27 major feature areas / 60+ upgrades & real-device fixes** (latest release **`v1.4.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -105,6 +116,8 @@
 23. **🌊 Metal Water-Ripple Track Transitions & Vision Full-Screen Lock Screen Framing (New in v1.3.0)**: 1:1 Heartbeat Metal water-ripple / Ripple 2.0 (4 custom tuning parameters) and Vision smart face/saliency 3:4 Lock Screen full-screen framing, plus Folia 1-tap **Next Theme (`»`)** and full-height iPhone landscape split lyrics.
 24. **🎙️ Dual-Engine Song Recognition (NetEase WASM AFP + Shazam) & Upgraded AI Stems Engine (Upgraded in v1.3.0)**: Parallel open-source NetEase WASM acoustic fingerprinting + Apple ShazamKit for stronger Mandarin & Live recognition, plus Linwf2004 AI Stems architecture (local CoreML 4-stem + free online separation + `hf-mirror.com` mirror-first downloads + fuzzy cache matching).
 25. **🛡️ Zero-Hijack iOS Mic/Voice Coexistence, Symmetric Pitch DSP & Community Customizations (Upgraded in v1.3.0)**: Eliminated iOS WeChat/QQ voice & dictation blocking whether playing or paused; upgraded studio-grade symmetric pitch-shifting DSP; added Cross-Platform Like Sync, live bottom-bar lyrics, Lock Portrait Lyrics Controls, 4 Chorus Highlight styles, Hide Home Playlists/Radios, collapsible Account Management, Siri AppIntents, and restored the floating bottom-right **Locate Playing Track (`🎯`)** button across all playlists.
+26. **🧭 Aggregate Roaming 2.0 Multi-Lane Taste Engine (Upgraded in v1.4.0)**: Inspired by `mytv-android/myMusic` with per-platform multi-channel mixes, 1×–3× frequency weights, concurrent streaming startup, non-disruptive tail-only refresh, real NetEase Heartbeat / Qishui `played_media` feedback, and cross-platform `UserTasteProfile` ranking.
+27. **⚡️ Full-App 120Hz ProMotion & Low-Power Smoothness Architecture (Upgraded in v1.4.0)**: Adaptive 120Hz ProMotion frame-rate policy with automatic eco/thermal downscaling across lyrics, ripples, marquees & fluid backdrops; eliminated iOS root re-render storms, off-main-thread thumbnail pre-decoding, scroll KVO optimizations, and live synced lyrics in both expanded & collapsed Safari capsule bar states.
 
 ---
 
@@ -266,7 +279,7 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 
 ## 5. Version Iteration History
 
-See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, `v1.2.1`, and `v1.3.0`:
+See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, `v1.2.1`, `v1.3.0`, and `v1.4.0`:
 - English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
 - 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
 

@@ -734,6 +734,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
     private var applying = false
     private var restoreScheduled = false
     private var settleWork: DispatchWorkItem?
+    private var lastEmittedTopScroll: CGFloat = -1
     var onTopScrollChange: ((CGFloat) -> Void)?
 
     var currentTopScrollDistance: CGFloat {
@@ -779,7 +780,13 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
             scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
                 guard let self else { return }
                 let scrolled = max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top)
-                self.onTopScrollChange?(scrolled)
+                // Top-edge blur saturates well before 120pt; clamping + 0.5pt dedup cuts ~90% of
+                // redundant UIKit alpha writes during 120Hz scrolling down long lists.
+                let clampedTop = min(scrolled, 120)
+                if abs(clampedTop - self.lastEmittedTopScroll) >= 0.5 {
+                    self.lastEmittedTopScroll = clampedTop
+                    self.onTopScrollChange?(clampedTop)
+                }
                 guard !self.applying, !self.followLeadingInset(of: scroll) else { return }
                 if self.restoring { self.scheduleRestore() }
                 else if !self.suspended && !self.startsAtTop { self.offset = self.recorded(scroll) }
@@ -803,7 +810,9 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
                 if self.restoring { self.scheduleRestore() }
             }
         ]
-        onTopScrollChange?(max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top))
+        let initialTop = min(max(0, scroll.contentOffset.y + scroll.adjustedContentInset.top), 120)
+        lastEmittedTopScroll = initialTop
+        onTopScrollChange?(initialTop)
         // A replacement scroll view must use the old page position as well.
         if !suspended { beginRestoring() }
     }

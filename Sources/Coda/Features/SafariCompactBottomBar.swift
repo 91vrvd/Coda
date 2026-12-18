@@ -1,4 +1,130 @@
+import Combine
 import SwiftUI
+
+/// Focused bottom-bar settings slice so unrelated `SettingsManager` writes (EQ, Bluetooth,
+/// custom sources, chorus preferences, etc.) never trigger bottom-bar SwiftUI re-diffs.
+@MainActor
+final class BottomBarPreferences: ObservableObject {
+    static let shared = BottomBarPreferences()
+
+    @Published private(set) var enhancedFeaturesEnabled: Bool
+    @Published private(set) var safariBarScrollCollapseEnabled: Bool
+    @Published private(set) var appleMusicBarShowSearchTab: Bool
+    @Published private(set) var appleMusicBarLiveLyricsEnabled: Bool
+    @Published private(set) var titleMarqueeEnabled: Bool
+    @Published private(set) var lowPowerMode: Bool
+
+    private var cancellables: Set<AnyCancellable> = []
+
+    private init() {
+        let s = SettingsManager.shared
+        self.enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
+        self.safariBarScrollCollapseEnabled = s.safariBarScrollCollapseEnabled
+        self.appleMusicBarShowSearchTab = s.appleMusicBarShowSearchTab
+        self.appleMusicBarLiveLyricsEnabled = s.appleMusicBarLiveLyricsEnabled
+        self.titleMarqueeEnabled = s.titleMarqueeEnabled
+        self.lowPowerMode = s.lowPowerMode
+
+        s.$enhancedFeaturesEnabled.removeDuplicates().sink { [weak self] in self?.enhancedFeaturesEnabled = $0 }.store(in: &cancellables)
+        s.$safariBarScrollCollapseEnabled.removeDuplicates().sink { [weak self] in self?.safariBarScrollCollapseEnabled = $0 }.store(in: &cancellables)
+        s.$appleMusicBarShowSearchTab.removeDuplicates().sink { [weak self] in self?.appleMusicBarShowSearchTab = $0 }.store(in: &cancellables)
+        s.$appleMusicBarLiveLyricsEnabled.removeDuplicates().sink { [weak self] in self?.appleMusicBarLiveLyricsEnabled = $0 }.store(in: &cancellables)
+        s.$titleMarqueeEnabled.removeDuplicates().sink { [weak self] in self?.titleMarqueeEnabled = $0 }.store(in: &cancellables)
+        s.$lowPowerMode.removeDuplicates().sink { [weak self] in self?.lowPowerMode = $0 }.store(in: &cancellables)
+    }
+}
+
+/// Leaf view that isolates `LyricsCursor` observation strictly to the bottom-bar title/subtitle
+/// labels so lyric line advances never re-diff surrounding glass capsules, buttons, or geometry.
+struct BottomBarLiveTrackLabels: View {
+    let title: String
+    let fallbackSubtitle: String
+    let showsSubtitleWhenNoLyric: Bool
+    let liveLyricsEnabled: Bool
+    let marqueeEnabled: Bool
+    let marqueePrefix: String
+    let trackID: Int
+    let lyrics: ParsedLyrics?
+    var spacing: CGFloat = 1.5
+    var titleFont: Font = .subheadline.weight(.semibold)
+    var subtitleFont: Font = .caption
+    var titleColor: Color = .primary
+    var fallbackSubtitleColor: Color = .secondary
+    var lyricColor: Color = Theme.accent
+    var showsSearchBadge: Bool = false
+
+    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
+
+    static func resolvedLiveLyric(enabled: Bool, lyrics: ParsedLyrics?, activeIndex: Int?) -> String? {
+        guard enabled,
+              let lines = lyrics?.lines,
+              !lines.isEmpty,
+              let idx = activeIndex,
+              lines.indices.contains(idx) else {
+            return nil
+        }
+        let text = lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    var body: some View {
+        let liveLyric = Self.resolvedLiveLyric(
+            enabled: liveLyricsEnabled,
+            lyrics: lyrics,
+            activeIndex: lyricsCursor.activeIndex
+        )
+        let showsSecondary = liveLyric != nil || showsSubtitleWhenNoLyric
+        let subtitleText = liveLyric ?? fallbackSubtitle
+        let subtitleColor = liveLyric != nil ? lyricColor : fallbackSubtitleColor
+        let effectiveSubtitleFont = liveLyric != nil ? subtitleFont.weight(.medium) : subtitleFont
+
+        Group {
+            if marqueeEnabled {
+                SyncedMarqueePair(
+                    resetKey: "\(marqueePrefix):\(trackID):\(title):\(subtitleText):\(showsSecondary)",
+                    spacing: spacing,
+                    alignment: .leading,
+                    showsSecondary: showsSecondary,
+                    pauseDuration: liveLyric != nil ? 0.9 : 1.6,
+                    speed: liveLyric != nil ? 34 : 28
+                ) {
+                    titleRow
+                } secondary: {
+                    Text(subtitleText)
+                        .font(effectiveSubtitleFont)
+                        .foregroundStyle(subtitleColor)
+                        .lineLimit(1)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: spacing) {
+                    titleRow
+                    if showsSecondary {
+                        Text(subtitleText)
+                            .font(effectiveSubtitleFont)
+                            .foregroundStyle(subtitleColor)
+                            .lineLimit(1)
+                            .animation(.easeInOut(duration: 0.16), value: liveLyric)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var titleRow: some View {
+        HStack(spacing: 4) {
+            if showsSearchBadge {
+                Image(systemName: "safari.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            Text(title)
+                .font(titleFont)
+                .foregroundStyle(titleColor)
+                .lineLimit(1)
+        }
+    }
+}
 
 /// Pure hysteresis state machine deciding whether the Safari / Apple Music collapsible bottom bar
 /// should collapse on downward scroll and expand on upward scroll / near top.
@@ -79,19 +205,34 @@ final class SafariBarScrollController: ObservableObject {
     @Published private(set) var isCollapsed: Bool = false
     private var policy = SafariBarScrollCollapsePolicy()
     private var activeScrollID: ObjectIdentifier?
+    /// Fast non-observed cache so 120Hz scroll-offset KVO exits in O(1) when collapse tracking is inactive.
+    private(set) var isCollapseTrackingEnabled: Bool = false
+    private var cancellables: Set<AnyCancellable> = []
 
-    private init() {}
+    private init() {
+        let s = SettingsManager.shared
+        let sync: () -> Void = { [weak self] in
+            guard let self else { return }
+            let enabled = s.enhancedFeaturesEnabled
+                && s.safariBarScrollCollapseEnabled
+                && (s.iosBottomBarStyle == .safariCompact || s.iosBottomBarStyle == .appleMusicCollapsible)
+            self.isCollapseTrackingEnabled = enabled
+            if !enabled && self.isCollapsed {
+                self.expand()
+            }
+        }
+        sync()
+        Publishers.CombineLatest3(
+            s.$enhancedFeaturesEnabled.removeDuplicates(),
+            s.$iosBottomBarStyle.removeDuplicates(),
+            s.$safariBarScrollCollapseEnabled.removeDuplicates()
+        )
+        .sink { _ in sync() }
+        .store(in: &cancellables)
+    }
 
     func handleScroll(scrollView: UIScrollView) {
-        let settings = SettingsManager.shared
-        let supportsCollapse = settings.iosBottomBarStyle == .safariCompact
-            || settings.iosBottomBarStyle == .appleMusicCollapsible
-        guard settings.enhancedFeaturesEnabled,
-              supportsCollapse,
-              settings.safariBarScrollCollapseEnabled else {
-            if isCollapsed { expand() }
-            return
-        }
+        guard isCollapseTrackingEnabled else { return }
         // Only track scrollable vertical pages (ignore tiny non-scrolling containers or horizontal shelves).
         guard scrollView.contentSize.height > scrollView.bounds.height + 60 else { return }
         let id = ObjectIdentifier(scrollView)
@@ -141,7 +282,7 @@ struct SafariCompactBottomBar: View {
     let transitionNamespace: Namespace.ID
 
     @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var prefs = BottomBarPreferences.shared
     @ObservedObject private var scrollController = SafariBarScrollController.shared
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
@@ -151,14 +292,24 @@ struct SafariCompactBottomBar: View {
     @State private var swipeUpHapticFired = false
 
     private var isCollapsed: Bool {
-        settings.safariBarScrollCollapseEnabled
+        prefs.safariBarScrollCollapseEnabled
             && scrollController.isCollapsed
             && activeSwipeHint == nil
             && dragOffset == .zero
     }
 
+    private var liveLyricsEnabled: Bool {
+        prefs.enhancedFeaturesEnabled && prefs.appleMusicBarLiveLyricsEnabled && player.hasCurrentTrack
+    }
+
+    private var hasCollapsedLiveLyrics: Bool {
+        liveLyricsEnabled && !(player.lyrics?.lines.isEmpty ?? true)
+    }
+
     private let circleSize: CGFloat = 52
-    private var capsuleHeight: CGFloat { isCollapsed ? 38 : 52 }
+    private var capsuleHeight: CGFloat {
+        isCollapsed ? (hasCollapsedLiveLyrics ? 44 : 38) : 52
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -262,11 +413,11 @@ struct SafariCompactBottomBar: View {
     }
 
     private var centerCapsule: some View {
-        let marqueeOn = settings.titleMarqueeEnabled && player.isPlaying && !settings.lowPowerMode && !player.showNowPlaying && scenePhase == .active
+        let marqueeOn = prefs.titleMarqueeEnabled && player.isPlaying && !prefs.lowPowerMode && !player.showNowPlaying && scenePhase == .active
+        let thumbSize: CGFloat = isCollapsed ? (hasCollapsedLiveLyrics ? 28 : 26) : 36
         return HStack(spacing: isCollapsed ? 8 : 10) {
             // Cover thumbnail (or subtle Explore indicator when idle)
             ZStack {
-                let thumbSize: CGFloat = isCollapsed ? 26 : 36
                 if let track = player.currentTrack {
                     CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(120), animated: false)
                         .frame(width: thumbSize, height: thumbSize)
@@ -283,62 +434,23 @@ struct SafariCompactBottomBar: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: isCollapsed ? 0 : 1.5) {
-                if marqueeOn && activeMiniLyricLine == nil {
-                    SyncedMarqueePair(
-                        resetKey: "safari:\(player.currentTrack?.id ?? 0):\(player.currentTrack?.name ?? ""):\(subtitleText):\(isCollapsed)",
-                        spacing: isCollapsed ? 0 : 1.5,
-                        alignment: .leading,
-                        showsSecondary: !isCollapsed,
-                        pauseDuration: 1.6,
-                        speed: 28
-                    ) {
-                        HStack(spacing: 4) {
-                            if selectedTab == .search {
-                                Image(systemName: "safari.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                            Text(player.currentTrack?.name ?? "未在播放")
-                                .font(isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                        }
-                    } secondary: {
-                        Text(subtitleText)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    HStack(spacing: 4) {
-                        if selectedTab == .search {
-                            Image(systemName: "safari.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(Color.accentColor)
-                        }
-                        Text(player.currentTrack?.name ?? "未在播放")
-                            .font(isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    if !isCollapsed {
-                        if let lyricLine = activeMiniLyricLine {
-                            Text(lyricLine)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(Theme.accent)
-                                .lineLimit(1)
-                                .transition(.opacity)
-                        } else {
-                            Text(subtitleText)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            BottomBarLiveTrackLabels(
+                title: player.currentTrack?.name ?? "未在播放",
+                fallbackSubtitle: subtitleText,
+                showsSubtitleWhenNoLyric: !isCollapsed || hasCollapsedLiveLyrics,
+                liveLyricsEnabled: liveLyricsEnabled,
+                marqueeEnabled: marqueeOn && !isCollapsed,
+                marqueePrefix: "safari:\(isCollapsed)",
+                trackID: player.currentTrack?.id ?? 0,
+                lyrics: player.lyrics,
+                spacing: isCollapsed ? 0.5 : 1.5,
+                titleFont: isCollapsed ? .caption.weight(.semibold) : .subheadline.weight(.semibold),
+                subtitleFont: isCollapsed ? .system(size: 10.5) : .caption2,
+                titleColor: .primary,
+                fallbackSubtitleColor: .secondary,
+                lyricColor: Theme.accent,
+                showsSearchBadge: selectedTab == .search
+            )
 
             Button {
                 triggerLightHaptic()
@@ -377,18 +489,6 @@ struct SafariCompactBottomBar: View {
                 selectedTab = .search
             }
         }
-    }
-
-    private var activeMiniLyricLine: String? {
-        guard settings.appleMusicBarLiveLyricsEnabled,
-              player.hasCurrentTrack,
-              let lines = player.lyrics?.lines,
-              let idx = player.lyricsCursor.activeIndex,
-              lines.indices.contains(idx) else {
-            return nil
-        }
-        let text = lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
     }
 
     private var subtitleText: String {

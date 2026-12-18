@@ -242,8 +242,7 @@ struct IOSMiniPlayerBar: View {
     }
 
     @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var settings = SettingsManager.shared
-    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
+    @ObservedObject private var prefs = BottomBarPreferences.shared
     let presentation: Presentation
     /// Marks the bar as the Now Playing zoom source (bars that draw their own glass).
     var transitionNamespace: Namespace.ID? = nil
@@ -305,24 +304,9 @@ struct IOSMiniPlayerBar: View {
         .animation(nil, value: presentation.isInline)
     }
 
-    private var activeLiveLyricText: String? {
-        guard settings.enhancedFeaturesEnabled,
-              settings.appleMusicBarLiveLyricsEnabled,
-              player.hasCurrentTrack,
-              let lyrics = player.lyrics,
-              !lyrics.lines.isEmpty,
-              let idx = lyricsCursor.activeIndex,
-              lyrics.lines.indices.contains(idx) else { return nil }
-        let line = lyrics.lines[idx].text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return line.isEmpty ? nil : line
-    }
-
     private var trackSummary: some View {
         let titleText = player.currentTrack?.name ?? String(localized: "未在播放")
-        let subtitleText = activeLiveLyricText ?? player.currentTrack?.artistNames ?? "Coda"
-        let subtitleColor: Color = activeLiveLyricText != nil
-            ? Theme.accent
-            : (ink.map { $0.opacity(0.6) } ?? .secondary)
+        let fallbackSubtitle = player.currentTrack?.artistNames ?? "Coda"
         return HStack(spacing: presentation.isInline ? 8 : 10) {
             CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                 .frame(
@@ -332,40 +316,22 @@ struct IOSMiniPlayerBar: View {
                 .clipShape(RoundedRectangle(cornerRadius: presentation.isInline ? 6 : Theme.Radius.small, style: .continuous))
                 .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
 
-            if settings.titleMarqueeEnabled && !settings.lowPowerMode && player.hasCurrentTrack {
-                SyncedMarqueePair(
-                    resetKey: "mini:\(player.currentTrack?.id ?? 0):\(titleText):\(subtitleText)",
-                    spacing: 1,
-                    alignment: .leading,
-                    showsSecondary: true,
-                    pauseDuration: 1.6,
-                    speed: 30
-                ) {
-                    Text(titleText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ink ?? .primary)
-                        .lineLimit(1)
-                } secondary: {
-                    Text(subtitleText)
-                        .font(presentation.isInline ? .caption2 : .caption)
-                        .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(titleText)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(ink ?? .primary)
-                        .lineLimit(1)
-
-                    Text(subtitleText)
-                        .font(presentation.isInline ? .caption2 : .caption)
-                        .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            BottomBarLiveTrackLabels(
+                title: titleText,
+                fallbackSubtitle: fallbackSubtitle,
+                showsSubtitleWhenNoLyric: true,
+                liveLyricsEnabled: prefs.enhancedFeaturesEnabled && prefs.appleMusicBarLiveLyricsEnabled && player.hasCurrentTrack,
+                marqueeEnabled: prefs.titleMarqueeEnabled && !prefs.lowPowerMode && player.hasCurrentTrack && !player.showNowPlaying,
+                marqueePrefix: "mini",
+                trackID: player.currentTrack?.id ?? 0,
+                lyrics: player.lyrics,
+                spacing: 1,
+                titleFont: .subheadline.weight(.semibold),
+                subtitleFont: presentation.isInline ? .caption2 : .caption,
+                titleColor: ink ?? .primary,
+                fallbackSubtitleColor: ink.map { $0.opacity(0.6) } ?? .secondary,
+                lyricColor: Theme.accent
+            )
         }
         .contentShape(Rectangle())
         .frame(maxWidth: .infinity, alignment: .leading)

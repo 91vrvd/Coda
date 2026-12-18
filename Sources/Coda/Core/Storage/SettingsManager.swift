@@ -533,6 +533,9 @@ final class SettingsManager: ObservableObject {
         static let aggregateRoamingEnabled = "settings.aggregateRoamingEnabled"
         static let aggregateRoamingProviders = "settings.aggregateRoamingProviders"
         static let aggregateRoamingModes = "settings.aggregateRoamingModes"
+        static let aggregateRoamingSelections = "settings.aggregateRoamingSelections"
+        static let aggregateRoamingWeights = "settings.aggregateRoamingWeights"
+        static let aggregateRoamingTasteBoostEnabled = "settings.aggregateRoamingTasteBoostEnabled"
         static let preferOriginPlatformSource = "settings.preferOriginPlatformSource"
         static let duetLyricsRightAligned = "settings.duetLyricsRightAligned"
         static let titleMarqueeEnabled = "settings.titleMarqueeEnabled"
@@ -973,10 +976,36 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Per-provider roaming mode raw identifier (e.g. `"netease": "heartbeat"`, `"qq": "guess"`).
+    /// Per-provider roaming mode raw identifier (legacy single-mode map kept for migration).
     @Published var aggregateRoamingModes: [String: String] {
         didSet {
             UserDefaults.standard.set(aggregateRoamingModes, forKey: Keys.aggregateRoamingModes)
+        }
+    }
+
+    /// Multi-lane selection per platform (`provider.rawValue -> [modeID]`), ported from myMusic.
+    @Published var aggregateRoamingSelections: [String: [String]] {
+        didSet {
+            if let data = try? JSONEncoder().encode(aggregateRoamingSelections) {
+                UserDefaults.standard.set(data, forKey: Keys.aggregateRoamingSelections)
+            }
+        }
+    }
+
+    /// Per-lane recommendation frequency (`1 = 普通`, `2 = 较多`, `3 = 更多`), keyed by `AggregateRoamingLane.key`.
+    @Published var aggregateRoamingWeights: [String: Int] {
+        didSet {
+            if let data = try? JSONEncoder().encode(aggregateRoamingWeights) {
+                UserDefaults.standard.set(data, forKey: Keys.aggregateRoamingWeights)
+            }
+        }
+    }
+
+    /// Uses local cross-platform taste profile (liked songs + completion + skip feedback) to re-rank roaming feeds.
+    @Published var aggregateRoamingTasteBoostEnabled: Bool {
+        didSet {
+            RunLog.setting("聚合漫游口味画像精准加权", oldValue, aggregateRoamingTasteBoostEnabled)
+            UserDefaults.standard.set(aggregateRoamingTasteBoostEnabled, forKey: Keys.aggregateRoamingTasteBoostEnabled)
         }
     }
 
@@ -1803,6 +1832,19 @@ final class SettingsManager: ObservableObject {
         aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
         aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
         aggregateRoamingModes = (defaults.dictionary(forKey: Keys.aggregateRoamingModes) as? [String: String]) ?? [:]
+        if let selData = defaults.data(forKey: Keys.aggregateRoamingSelections),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: selData) {
+            aggregateRoamingSelections = decoded
+        } else {
+            aggregateRoamingSelections = [:]
+        }
+        if let wtData = defaults.data(forKey: Keys.aggregateRoamingWeights),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: wtData) {
+            aggregateRoamingWeights = decoded
+        } else {
+            aggregateRoamingWeights = [:]
+        }
+        aggregateRoamingTasteBoostEnabled = defaults.object(forKey: Keys.aggregateRoamingTasteBoostEnabled) as? Bool ?? true
         preferOriginPlatformSource = defaults.object(forKey: Keys.preferOriginPlatformSource) as? Bool ?? false
         duetLyricsRightAligned = defaults.object(forKey: Keys.duetLyricsRightAligned) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true

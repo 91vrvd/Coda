@@ -1,5 +1,102 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Focused Home-tab settings slice so unrelated SettingsManager mutations never
+/// invalidate `AggregateHomeView` or its featured shelf.
+@MainActor
+private final class HomeLayoutPreferences: ObservableObject {
+    static let shared = HomeLayoutPreferences()
+    @Published private(set) var enhancedFeaturesEnabled: Bool
+    @Published private(set) var compactFeaturedCards: Bool
+    @Published private(set) var hideHomePlaylistsAndRadios: Bool
+    @Published private(set) var featuredCardOrder: [String]
+
+    private init() {
+        let s = SettingsManager.shared
+        enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
+        compactFeaturedCards = s.compactFeaturedCards
+        hideHomePlaylistsAndRadios = s.hideHomePlaylistsAndRadios
+        featuredCardOrder = s.featuredCardOrder
+        s.$enhancedFeaturesEnabled.removeDuplicates().assign(to: &$enhancedFeaturesEnabled)
+        s.$compactFeaturedCards.removeDuplicates().assign(to: &$compactFeaturedCards)
+        s.$hideHomePlaylistsAndRadios.removeDuplicates().assign(to: &$hideHomePlaylistsAndRadios)
+        s.$featuredCardOrder.removeDuplicates().assign(to: &$featuredCardOrder)
+    }
+}
+
+/// Isolated leaf view for the Chorus quick-preview chip so 1Hz countdown ticks
+/// only update this tiny pill instead of re-diffing the entire featured card shelf.
+private struct ChorusQuickToggleChip: View {
+    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
+    @StateObject private var chorusPrefs = ChorusChipPrefs()
+
+    @MainActor
+    private final class ChorusChipPrefs: ObservableObject {
+        @Published private(set) var previewEnabled: Bool
+        @Published private(set) var previewDuration: Int
+
+        init() {
+            let s = SettingsManager.shared
+            previewEnabled = s.chorusPreviewModeEnabled
+            previewDuration = s.chorusPreviewDurationSeconds
+            s.$chorusPreviewModeEnabled.removeDuplicates().assign(to: &$previewEnabled)
+            s.$chorusPreviewDurationSeconds.removeDuplicates().assign(to: &$previewDuration)
+        }
+    }
+
+    var body: some View {
+        let enabled = chorusPrefs.previewEnabled
+        let remaining = chorusLocator.previewRemainingSeconds
+        let dur = chorusPrefs.previewDuration
+        let labelText: String = {
+            if enabled, let rem = remaining, chorusLocator.isPreviewCountdownActive {
+                return "高潮速听 · \(rem)s"
+            }
+            return enabled ? "高潮连播 · \(dur == 60 ? "1分钟" : "\(dur)s")" : "高潮速听 \(dur == 60 ? "1分钟" : "\(dur)s")"
+        }()
+        let pillLabel = HStack(spacing: 4) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: 11, weight: .bold))
+            Text(labelText)
+                .font(.caption.weight(.semibold).monospacedDigit())
+                .lineLimit(1)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle(enabled ? .white : Theme.accent)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            enabled ? Theme.accent : Theme.accent.opacity(0.13),
+            in: Capsule()
+        )
+
+        Group {
+            #if os(iOS)
+            Menu {
+                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
+            } label: {
+                pillLabel
+            } primaryAction: {
+                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
+            }
+            .menuOrder(.fixed)
+            #else
+            Button {
+                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
+            } label: {
+                pillLabel
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
+            }
+            #endif
+        }
+        .help("一键开启/关闭高潮速听连播（右键或长按可快速切换时长）")
+        .accessibilityLabel(enabled ? "关闭高潮速听连播，长按切换时长" : "开启高潮速听连播，长按切换时长")
+    }
+}
 
 /// Recommendations of every enabled platform on one page.
 struct AggregateHomeView: View {
@@ -8,7 +105,7 @@ struct AggregateHomeView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var layoutPrefs = HomeLayoutPreferences.shared
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -31,7 +128,7 @@ struct AggregateHomeView: View {
                     if mode.browsingProviders.isEmpty {
                         emptyPage
                     } else {
-                        if settings.compactFeaturedCards {
+                        if layoutPrefs.compactFeaturedCards {
                             AggregateFeaturedRow(slots: slots, resetKey: providerKey)
                                 .equatable()
                         } else {
@@ -47,7 +144,7 @@ struct AggregateHomeView: View {
                         ForEach(AggregateSection.all(
                             in: model.homes,
                             featured: featured,
-                            hidePlaylistsAndRadios: settings.enhancedFeaturesEnabled && settings.hideHomePlaylistsAndRadios
+                            hidePlaylistsAndRadios: layoutPrefs.enhancedFeaturesEnabled && layoutPrefs.hideHomePlaylistsAndRadios
                         )) { section in
                             AggregateSectionView(section: section)
                                 .equatable()
@@ -93,8 +190,7 @@ private struct AggregateFeaturedRow: View, Equatable {
     private let rawSlots: [AggregateFeatureSlot]
     private let resetKey: String
     private var phoneLayout = PhonePageLayout()
-    @ObservedObject private var settings = SettingsManager.shared
-    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
+    @ObservedObject private var layoutPrefs = HomeLayoutPreferences.shared
     @State private var draggedFeatureID: String?
     @State private var lastReorderStamp: (from: String, to: String, time: TimeInterval)?
 
@@ -105,7 +201,8 @@ private struct AggregateFeaturedRow: View, Equatable {
     }
 
     private var slots: [AggregateFeatureSlot] {
-        settings.orderedFeatureSlots(rawSlots)
+        _ = layoutPrefs.featuredCardOrder
+        return SettingsManager.shared.orderedFeatureSlots(rawSlots)
     }
 
     private var loadedFeatureIDs: [String] {
@@ -119,13 +216,13 @@ private struct AggregateFeaturedRow: View, Equatable {
                     .font(Theme.Typography.sectionTitle.bold())
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                if settings.enhancedFeaturesEnabled {
-                    chorusQuickPreviewPill
+                if layoutPrefs.enhancedFeaturesEnabled {
+                    ChorusQuickToggleChip()
                 }
-                if settings.enhancedFeaturesEnabled && !settings.featuredCardOrder.isEmpty {
+                if layoutPrefs.enhancedFeaturesEnabled && !layoutPrefs.featuredCardOrder.isEmpty {
                     Button("恢复排序") {
                         withAnimation(.easeInOut(duration: 0.2)) {
-                            settings.resetFeaturedCardOrder()
+                            SettingsManager.shared.resetFeaturedCardOrder()
                         }
                     }
                     .font(.caption.weight(.medium))
@@ -135,7 +232,7 @@ private struct AggregateFeaturedRow: View, Equatable {
             }
             .padding(.horizontal, phoneLayout.contentInset)
 
-            if settings.compactFeaturedCards {
+            if layoutPrefs.compactFeaturedCards {
                 compactSquareGrid
             } else {
                 tallHorizontalRow
@@ -143,58 +240,6 @@ private struct AggregateFeaturedRow: View, Equatable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("aggregateFeaturedRow")
-    }
-
-    private var chorusQuickPreviewPill: some View {
-        let enabled = settings.chorusPreviewModeEnabled
-        let remaining = chorusLocator.previewRemainingSeconds
-        let labelText: String = {
-            if enabled, let rem = remaining, chorusLocator.isPreviewCountdownActive {
-                return "高潮速听 · \(rem)s"
-            }
-            let dur = settings.chorusPreviewDurationSeconds
-            return enabled ? "高潮连播 · \(dur == 60 ? "1分钟" : "\(dur)s")" : "高潮速听 \(dur == 60 ? "1分钟" : "\(dur)s")"
-        }()
-        let pillLabel = HStack(spacing: 4) {
-            Image(systemName: "flame.fill")
-                .font(.system(size: 11, weight: .bold))
-            Text(labelText)
-                .font(.caption.weight(.semibold).monospacedDigit())
-                .lineLimit(1)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(enabled ? .white : Theme.accent)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(
-            enabled ? Theme.accent : Theme.accent.opacity(0.13),
-            in: Capsule()
-        )
-
-        return Group {
-            #if os(iOS)
-            Menu {
-                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
-            } label: {
-                pillLabel
-            } primaryAction: {
-                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
-            }
-            .menuOrder(.fixed)
-            #else
-            Button {
-                chorusLocator.toggleChorusPreviewMode(in: PlayerService.shared)
-            } label: {
-                pillLabel
-            }
-            .buttonStyle(.plain)
-            .contextMenu {
-                ChorusQuickMenuItems(player: PlayerService.shared, includeJumpToChorus: false)
-            }
-            #endif
-        }
-        .help("一键开启/关闭高潮速听连播（右键或长按可快速切换时长）")
-        .accessibilityLabel(enabled ? "关闭高潮速听连播，长按切换时长" : "开启高潮速听连播，长按切换时长")
     }
 
     private var tallHorizontalRow: some View {
@@ -221,7 +266,7 @@ private struct AggregateFeaturedRow: View, Equatable {
                                     currentIDs: { loadedFeatureIDs },
                                     onMove: { from, to, ids in
                                         withAnimation(.spring(duration: 0.25)) {
-                                            settings.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
+                                            SettingsManager.shared.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
                                         }
                                     }
                                 )
@@ -269,7 +314,7 @@ private struct AggregateFeaturedRow: View, Equatable {
                                 currentIDs: { loadedFeatureIDs },
                                 onMove: { from, to, ids in
                                     withAnimation(.spring(duration: 0.25)) {
-                                        settings.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
+                                        SettingsManager.shared.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
                                     }
                                 }
                             )
@@ -293,14 +338,14 @@ private struct AggregateFeaturedRow: View, Equatable {
             if idx > 0 {
                 Button {
                     withAnimation(.spring(duration: 0.25)) {
-                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[0], currentIDs: ids)
+                        SettingsManager.shared.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[0], currentIDs: ids)
                     }
                 } label: {
                     Label("移到最前", systemImage: "arrow.up.to.line")
                 }
                 Button {
                     withAnimation(.spring(duration: 0.25)) {
-                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx - 1], currentIDs: ids)
+                        SettingsManager.shared.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx - 1], currentIDs: ids)
                     }
                 } label: {
                     Label("向前移一位", systemImage: "arrow.left")
@@ -309,17 +354,17 @@ private struct AggregateFeaturedRow: View, Equatable {
             if idx + 1 < ids.count {
                 Button {
                     withAnimation(.spring(duration: 0.25)) {
-                        settings.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx + 1], currentIDs: ids)
+                        SettingsManager.shared.moveFeaturedCard(draggedID: feature.id, toTargetID: ids[idx + 1], currentIDs: ids)
                     }
                 } label: {
                     Label("向后移一位", systemImage: "arrow.right")
                 }
             }
-            if !settings.featuredCardOrder.isEmpty {
+            if !layoutPrefs.featuredCardOrder.isEmpty {
                 Divider()
                 Button {
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        settings.resetFeaturedCardOrder()
+                        SettingsManager.shared.resetFeaturedCardOrder()
                     }
                 } label: {
                     Label("恢复默认排序", systemImage: "arrow.uturn.backward")
@@ -472,19 +517,28 @@ private struct CompactFeaturedSquareCard: View {
                 GeometryReader { geo in
                     let side = max(1, min(geo.size.width, geo.size.height))
                     ZStack(alignment: .bottomLeading) {
-                        FeaturedCoverArtwork(url: coverURL, fallbackColor: provider.palette[2])
-                            .frame(width: side, height: side)
-                            .clipped()
-                            .overlay(
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: .black.opacity(0.08), location: 0),
-                                        .init(color: .black.opacity(0.65), location: 1)
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                )
+                        // Direct cover without FeaturedCoverArtwork's offscreen mirrored blur layer.
+                        Group {
+                            if let coverURL {
+                                CachedAsyncImage(url: coverURL, animated: false) {
+                                    provider.palette[2]
+                                }
+                            } else {
+                                provider.palette[2]
+                            }
+                        }
+                        .frame(width: side, height: side)
+                        .clipped()
+                        .overlay(
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .black.opacity(0.06), location: 0),
+                                    .init(color: .black.opacity(0.65), location: 1)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
                             )
+                        )
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 4) {
@@ -494,7 +548,6 @@ private struct CompactFeaturedSquareCard: View {
                                     .lineLimit(1)
                             }
                             .opacity(0.94)
-                            .shadow(color: .black.opacity(0.35), radius: 2)
 
                             Spacer(minLength: 4)
 
@@ -503,13 +556,13 @@ private struct CompactFeaturedSquareCard: View {
                                 .lineLimit(2)
                                 .minimumScaleFactor(0.76)
                                 .multilineTextAlignment(.leading)
-                                .shadow(color: .black.opacity(0.35), radius: 3, y: 1)
                         }
                         .padding(9)
                         .frame(width: side, height: side, alignment: .topLeading)
                     }
                     .frame(width: side, height: side)
                     .clipped()
+                    .drawingGroup()
                 }
             }
             .foregroundStyle(.white)
