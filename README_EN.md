@@ -23,16 +23,17 @@
 > This public repository and all official GitHub Release builds follow the exact same strict compliance baseline as upstream Coda: **NO bundled custom audio-source scripts, NO bundled third-party platform `.codaplugin` packages, NO pre-configured third-party source/plugin repository URLs**, and zero hardcoded credentials or personal tokens. After installation, users may optionally import their own lawful plugins or custom sources via **Settings → Plugins / Custom Sources**.
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/player.png" width="88%" alt="Mac Now Playing: synced lyrics & fluid backdrop">
+  <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 Kinetic Lyric Stages (05 Hanabi)">
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/bigcover-1.png" width="19%" alt="Now Playing 1">
-  <img src="docs/assets/screenshots/ios/bigcover-2.png" width="19%" alt="Now Playing 2">
-  <img src="docs/assets/screenshots/ios/bigcover-4.png" width="19%" alt="Now Playing 3">
-  <img src="docs/assets/screenshots/ios/bigcover-6.png" width="19%" alt="Now Playing 4">
-  <img src="docs/assets/screenshots/ios/bigcover-11.png" width="19%" alt="Now Playing 5">
+  <img src="docs/assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 Kinetic Dynamic Lyrics">
+  <img src="docs/assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz Karaoke Studio & Stem Separation">
+  <img src="docs/assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="Pro Pitch & 0%-100% Stepless Varispeed Tuning">
+  <img src="docs/assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="Full-Bleed Driving Mode & Chorus Jump">
+  <img src="docs/assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="Smart Bluetooth Classification & Apple CarPlay">
 </p>
+<p align="center"><sub>Mac Folia Kinetic Lyrics Stage · iPhone Highlights: Dynamic Effect Lyrics / Karaoke Studio / Pro Pitch Tuning / Driving Mode / Smart Bluetooth & CarPlay</sub></p>
 
 ---
 
@@ -208,21 +209,29 @@ Built incrementally atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) a
 
 ---
 
-## 2. Native Apple Design Language (Inherited from Upstream Coda)
+## 2. Feature Showcase & Cross-Platform Gallery
 
-Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda), keeping daily listening clean and effortless while tucking advanced tools neatly into secondary panels:
-
-<p align="center">
-  <img src="docs/assets/screenshots/ios/coverflow-library.png" width="48%" alt="Cover Flow Library">
-  <img src="docs/assets/screenshots/ios/coverflow-songs.png" width="48%" alt="Cover Flow Songs">
-</p>
-<p align="center"><sub>Landscape Cover Flow</sub></p>
+Every enhancement follows clean native SwiftUI design and runs smoothly at 120Hz ProMotion while tucking pro controls neatly into dedicated panels:
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/home.png" width="48%" alt="Mac Home">
-  <img src="docs/assets/screenshots/mac/lyrics.png" width="48%" alt="Mac Now Playing & Lyrics">
+  <img src="docs/assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL Kinetic Lyric Share Card">
+  <img src="docs/assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 Pro DSP Presets & 10-Band EQ">
+  <img src="docs/assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari Compact Capsule Bar & Song Recognition">
+  <img src="docs/assets/screenshots/ios/feature-action-bar.png" width="23%" alt="Customizable 15-Action Player Bar">
 </p>
-<p align="center"><sub>Native macOS Experience</sub></p>
+<p align="center"><sub>Folia WebGL Lyric Share Cards · 38 Pro DSP Presets & 10-Band EQ · Safari Compact Bar & Song Recognition · Customizable Player Action Bar</sub></p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac Pro Audio DSP & 10-Band EQ Studio">
+  <img src="docs/assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz Karaoke Studio">
+</p>
+<p align="center"><sub>macOS Pro DSP & 10-Band EQ Studio · 48kHz Karaoke Studio</sub></p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac Aggregate Roaming 2.0 Multi-Lane Taste Engine">
+  <img src="docs/assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac Driving / Big-Control Mode & Chorus Jump">
+</p>
+<p align="center"><sub>macOS Aggregate Roaming 2.0 Multi-Lane Taste Engine · Big-Control Driving Mode & Chorus Jump</sub></p>
 
 ---
 
@@ -231,7 +240,7 @@ Every enhancement strictly follows the visual grammar of [Wow-CaiCai/Coda](https
 Download the clean, compliant builds from **[Releases](https://github.com/91vrvd/Coda/releases)**:
 
 ### macOS (Universal Apple Silicon + Intel `x86_64`, macOS 15+)
-1. Download **`Coda-1.2.1-macOS-Universal.zip`** (native Universal binary for both Apple Silicon and Intel Macs, fixing the macOS 15–27 resource bundle launch crash), unzip it, and drag `Coda.app` into `/Applications`.
+1. Download **`Coda-1.4.0-macOS-Universal.zip`** (native Universal binary for both Apple Silicon and Intel Macs, macOS 15–27), unzip it, and drag `Coda.app` into `/Applications`.
 2. Because community builds are ad-hoc signed without Apple notarization, if macOS Gatekeeper warns on first launch, run this command once in Terminal:
    ```bash
    xattr -cr /Applications/Coda.app
@@ -244,7 +253,7 @@ Download the clean, compliant builds from **[Releases](https://github.com/91vrvd
   - Release Permalink: `https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`
   - Repo Raw Mirror: `https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`
 - **Option 2 (Manual IPA Sideloading)**:
-  1. Download the unsigned **`Coda-1.2.1-iOS.ipa`**.
+  1. Download the unsigned **`Coda-1.4.0-iOS.ipa`**.
   2. Sideload with **AltStore**, **SideStore**, **TrollStore**, **LiveContainer**, or **zContainer**.
 
 ### Quick Tips

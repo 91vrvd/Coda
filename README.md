@@ -28,16 +28,17 @@
 > 本公开仓库及 Releases 发布的 macOS / iOS 安装包均遵循与原版 Coda 一致的最高合规标准：**不含任何内置自定义音源脚本、不含任何内置第三方平台插件（`.codaplugin`）、不含任何预设第三方音源或插件仓库地址**，且代码库中无任何硬编码凭据与隐私数据。安装完成后，请根据个人需要通过「设置 → 插件 / 自定义源管理」自行导入合法来源。
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/player.png" width="88%" alt="Mac 正在播放：同步歌词与流动背景">
+  <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 套动态特效歌词舞台（05 · 花火）">
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/bigcover-1.png" width="19%" alt="正在播放：果实">
-  <img src="docs/assets/screenshots/ios/bigcover-2.png" width="19%" alt="正在播放：WILDFLOWER">
-  <img src="docs/assets/screenshots/ios/bigcover-4.png" width="19%" alt="正在播放：海浪">
-  <img src="docs/assets/screenshots/ios/bigcover-6.png" width="19%" alt="正在播放：阿司匹林">
-  <img src="docs/assets/screenshots/ios/bigcover-11.png" width="19%" alt="正在播放：Havana">
+  <img src="docs/assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 套特效动态歌词">
+  <img src="docs/assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz K 歌房与伴奏分轨">
+  <img src="docs/assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="专业调音：升降调与 0%–100% 变速无极补偿">
+  <img src="docs/assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="车载驾驶模式：全屏大按钮与高潮直达">
+  <img src="docs/assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="智能蓝牙分级（车载 vs 耳机）与 CarPlay 动态歌词">
 </p>
+<p align="center"><sub>Mac 版 Folia 动态特效歌词舞台 · iPhone 特色功能实拍：特效动态歌词 / K 歌房 / 专业升降调调音 / 车载驾驶模式 / 智能蓝牙与 CarPlay</sub></p>
 
 ---
 
@@ -213,29 +214,29 @@
 
 ---
 
-## 二、原生设计语言与多端画廊（继承自原版 Coda）
+## 二、特色功能实拍与多端画廊
 
-本版本严格延续原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 的原生 SwiftUI 视觉语言，所有进阶功能均按需收纳在合理的二级入口或弹出面板中，日常打开依然简洁、轻快、流畅：
-
-<p align="center">
-  <img src="docs/assets/screenshots/ios/coverflow-library.png" width="48%" alt="封面流：音乐库">
-  <img src="docs/assets/screenshots/ios/coverflow-songs.png" width="48%" alt="封面流：歌单中的歌曲">
-</p>
-<p align="center"><sub>横屏 Cover Flow</sub></p>
+本版本延续原生 SwiftUI 视觉语言，所有特色增强功能均按需收纳在直观的二级入口或弹出面板中，日常听歌简洁、轻快、120Hz 丝滑流畅：
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/lyrics-6.png" width="23%" alt="逐字歌词">
-  <img src="docs/assets/screenshots/ios/lyrics-7.png" width="23%" alt="逐字歌词">
-  <img src="docs/assets/screenshots/ios/lyrics-4.png" width="23%" alt="逐字歌词">
-  <img src="docs/assets/screenshots/ios/comments.png" width="23%" alt="歌曲评论">
+  <img src="docs/assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL 特效歌词分享卡片">
+  <img src="docs/assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 套专业音效与 10 段 EQ 均衡器">
+  <img src="docs/assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari 极简胶囊底栏与听歌识曲">
+  <img src="docs/assets/screenshots/ios/feature-action-bar.png" width="23%" alt="自定义播放页功能栏（15 项实用小功能）">
 </p>
-<p align="center"><sub>逐字同步歌词 · 翻译与注音 · 评论</sub></p>
+<p align="center"><sub>Folia WebGL 特效歌词分享卡片 · 38 套专业音效与 10 段 EQ · Safari 极简胶囊底栏与听歌识曲 · 播放页功能栏自定义</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/home.png" width="48%" alt="Mac 推荐页">
-  <img src="docs/assets/screenshots/mac/lyrics.png" width="48%" alt="Mac 正在播放与同步歌词">
+  <img src="docs/assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac 专业音效与 10 段 EQ 调音台">
+  <img src="docs/assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz K 歌录音棚">
 </p>
-<p align="center"><sub>macOS 原生桌面体验</sub></p>
+<p align="center"><sub>macOS 专业音效与 10 段 EQ 调音台 · 48kHz K 歌录音棚</sub></p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac 聚合漫游 2.0 多通道精准口味配置">
+  <img src="docs/assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac 车载/桌面大字播控与高潮直达">
+</p>
+<p align="center"><sub>macOS 跨平台聚合漫游 2.0 多通道口味引擎 · 车载/桌面大字播控与高潮直达</sub></p>
 
 ---
 
@@ -244,7 +245,7 @@
 前往本仓库 **[Releases](https://github.com/91vrvd/Coda/releases)** 下载对应平台的合规发布包：
 
 ### macOS（Apple Silicon + Intel 通用双架构，macOS 15+）
-1. 下载 **`Coda-1.2.1-macOS-Universal.zip`**（原生同时包含 `arm64` Apple Silicon 与 `x86_64` Intel 架构，已彻底修复 macOS 15–27 独立环境启动资源包定位闪退），解压后将 `Coda.app` 拖入「应用程序（`/Applications`）」文件夹。
+1. 下载 **`Coda-1.4.0-macOS-Universal.zip`**（原生同时包含 `arm64` Apple Silicon 与 `x86_64` Intel 架构，全面适配 macOS 15–27），解压后将 `Coda.app` 拖入「应用程序（`/Applications`）」文件夹。
 2. 由于开源版本采用本地 ad-hoc 签名、未经 Apple 公证，首次打开若系统提示「无法验证开发者」或「已损坏」，请在终端执行一次以下命令解除隔离标记即可正常打开：
    ```bash
    xattr -cr /Applications/Coda.app
@@ -257,7 +258,7 @@
   - Release 永久直链：`https://github.com/91vrvd/Coda/releases/latest/download/altstore.json`
   - 仓库 Raw 镜像：`https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json`
 - **方式二（手动下载 IPA 侧载）**：
-  1. 下载未签名的 **`Coda-1.2.1-iOS.ipa`**。
+  1. 下载未签名的 **`Coda-1.4.0-iOS.ipa`**。
   2. 使用 **AltStore / SideStore / TrollStore / LiveContainer / zContainer** 等合规自签工具安装到你的设备。
 
 ### 首次使用提示
