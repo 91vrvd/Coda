@@ -23,6 +23,12 @@ public final class SiriPlaybackBridge {
 
     private init() {}
 
+    public func openNowPlayingIfActive() {
+        if PlayerService.shared.hasCurrentTrack {
+            PlayerService.shared.showNowPlaying = true
+        }
+    }
+
     public func playlists() async -> [SiriPlaylistRef] {
         await ensureReady()
         var seen = Set<Int>()

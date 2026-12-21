@@ -74,6 +74,73 @@ enum DownloadQuality: String, CaseIterable, Identifiable {
     static var fixedChoices: [DownloadQuality] { allCases.filter { $0 != .followPlayback } }
 }
 
+enum MVPreferredQuality: String, CaseIterable, Identifiable, Codable, Sendable {
+    case p1080 = "1080"
+    case p720 = "720"
+    case p480 = "480"
+
+    var id: String { rawValue }
+
+    var resolutionValue: Int {
+        Int(rawValue) ?? 1080
+    }
+
+    var displayName: String {
+        switch self {
+        case .p1080: return "1080P 超清"
+        case .p720: return "720P 高清"
+        case .p480: return "480P 流畅"
+        }
+    }
+}
+
+/// How tapping the bottom-bar `MV` button presents the Music Video on Now Playing.
+enum MVPresentationStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case embedded
+    case background
+    case standalone
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .embedded: return "全幅融入播放页（横版影院全幅 · 竖屏全幅配歌词）"
+        case .background: return "仅竖屏全幅动态背景"
+        case .standalone: return "独立全屏视频窗口"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .embedded: return "嵌入播放页"
+        case .background: return "动态背景"
+        case .standalone: return "独立播放器"
+        }
+    }
+}
+
+/// Audio source used while an embedded/background MV is playing on Now Playing.
+enum MVAudioSourceMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case followTrackAudio
+    case mvOriginalAudio
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .followTrackAudio: return "跟随歌曲高音质音源（MV 静音同步）"
+        case .mvOriginalAudio: return "直接使用 MV 原声音轨（原声直出）"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .followTrackAudio: return "歌曲音源"
+        case .mvOriginalAudio: return "MV 原声"
+        }
+    }
+}
+
 enum AppAppearance: String, CaseIterable, Identifiable {
     case auto, light, dark
 
@@ -568,6 +635,17 @@ final class SettingsManager: ObservableObject {
         static let ripple2Duration = "settings.ripple2Duration"
         static let ripple2Softness = "settings.ripple2Softness"
         static let lockScreenFaceFramingEnabled = "settings.lockScreenFaceFramingEnabled"
+        static let appleMusicBarSymmetricCollapse = "settings.appleMusicBarSymmetricCollapse"
+        static let preferHighestQualityOverSpeed = "settings.preferHighestQualityOverSpeed"
+        static let mvFeatureEnabled = "settings.mvFeatureEnabled.v2"
+        static let mvAsDynamicBackgroundEnabled = "settings.mvAsDynamicBackgroundEnabled"
+        static let mvPreferredQuality = "settings.mvPreferredQuality"
+        static let mvPresentationStyle = "settings.mvPresentationStyle"
+        static let mvAudioSourceMode = "settings.mvAudioSourceMode"
+        static let mvSyncWithLyricsAndProgress = "settings.mvSyncWithLyricsAndProgress"
+        static let mvAutoFollowNextTrack = "settings.mvAutoFollowNextTrack.v2"
+        static let autoPlayOnLaunchEnabled = "settings.autoPlayOnLaunchEnabled"
+        static let mvActionBarMigratedV1 = "settings.mvActionBarMigratedV1"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -1269,6 +1347,89 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Keeps Apple Music collapsible bottom bar symmetric (3-piece [Left | Mini | Library]) on iOS 26/27 (default ON; Issue #30).
+    @Published var appleMusicBarSymmetricCollapse: Bool {
+        didSet {
+            RunLog.setting("Apple 收缩底栏对称三段式", oldValue, appleMusicBarSymmetricCollapse)
+            UserDefaults.standard.set(appleMusicBarSymmetricCollapse, forKey: Keys.appleMusicBarSymmetricCollapse)
+        }
+    }
+
+    /// Waits for custom/high-tier sources when auto-resolving lossless/Hi-Res/Master tracks instead of settling for fast low-bitrate official streams (default ON; Issue #29).
+    @Published var preferHighestQualityOverSpeed: Bool {
+        didSet {
+            RunLog.setting("最高音质优先多源比对", oldValue, preferHighestQualityOverSpeed)
+            UserDefaults.standard.set(preferHighestQualityOverSpeed, forKey: Keys.preferHighestQualityOverSpeed)
+        }
+    }
+
+    /// Enables multi-platform native MV playback button & entry across Now Playing and track menus.
+    /// Turning OFF immediately releases all MV AVPlayer instances & caches for lower RAM and battery usage.
+    @Published var mvFeatureEnabled: Bool {
+        didSet {
+            RunLog.setting("多平台原生 MV 播放", oldValue, mvFeatureEnabled)
+            UserDefaults.standard.set(mvFeatureEnabled, forKey: Keys.mvFeatureEnabled)
+            if !mvFeatureEnabled {
+                mvAsDynamicBackgroundEnabled = false
+                NowPlayingMVController.shared.teardownCompletely(player: PlayerService.shared)
+                MusicVideoService.shared.clearCache()
+            }
+        }
+    }
+
+    /// Uses the song's official MV video as a muted looping dynamic background on Now Playing (default OFF; respects Low Power Mode).
+    @Published var mvAsDynamicBackgroundEnabled: Bool {
+        didSet {
+            RunLog.setting("MV 作为播放页动态背景", oldValue, mvAsDynamicBackgroundEnabled)
+            UserDefaults.standard.set(mvAsDynamicBackgroundEnabled, forKey: Keys.mvAsDynamicBackgroundEnabled)
+        }
+    }
+
+    /// Preferred MV playback resolution (`1080P / 720P / 480P`).
+    @Published var mvPreferredQuality: MVPreferredQuality {
+        didSet {
+            UserDefaults.standard.set(mvPreferredQuality.rawValue, forKey: Keys.mvPreferredQuality)
+        }
+    }
+
+    /// Default presentation style when tapping the Now Playing `MV` action button.
+    @Published var mvPresentationStyle: MVPresentationStyle {
+        didSet {
+            UserDefaults.standard.set(mvPresentationStyle.rawValue, forKey: Keys.mvPresentationStyle)
+        }
+    }
+
+    /// Audio source used for inline/background MV playback (follow lossless song audio vs use MV's own audio track).
+    @Published var mvAudioSourceMode: MVAudioSourceMode {
+        didSet {
+            UserDefaults.standard.set(mvAudioSourceMode.rawValue, forKey: Keys.mvAudioSourceMode)
+        }
+    }
+
+    /// Keeps embedded & background MV video strictly synced with song progress, scrubbing, chorus jump, and lyrics (default ON).
+    @Published var mvSyncWithLyricsAndProgress: Bool {
+        didSet {
+            UserDefaults.standard.set(mvSyncWithLyricsAndProgress, forKey: Keys.mvSyncWithLyricsAndProgress)
+        }
+    }
+
+    /// When switching to another track while MV is active: true = automatically switch to the next song's MV;
+    /// false = automatically close MV and return cleanly to cover/lyrics without preloading any MV (default ON).
+    @Published var mvAutoFollowNextTrack: Bool {
+        didSet {
+            RunLog.setting("切歌自动跟随播放下一首 MV", oldValue, mvAutoFollowNextTrack)
+            UserDefaults.standard.set(mvAutoFollowNextTrack, forKey: Keys.mvAutoFollowNextTrack)
+        }
+    }
+
+    /// Automatically resumes playing the last saved track & timestamp when opening the app (default OFF).
+    @Published var autoPlayOnLaunchEnabled: Bool {
+        didSet {
+            RunLog.setting("打开应用自动继续播放", oldValue, autoPlayOnLaunchEnabled)
+            UserDefaults.standard.set(autoPlayOnLaunchEnabled, forKey: Keys.autoPlayOnLaunchEnabled)
+        }
+    }
+
     /// Prevents scrolling lyrics upward from hiding bottom transport controls (default OFF; Issue #20).
     @Published var lockPortraitLyricsControls: Bool {
         didSet {
@@ -1447,16 +1608,16 @@ final class SettingsManager: ObservableObject {
     @Published var reportPosterAuthorName: String {
         didSet {
             let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
-            UserDefaults.standard.set(trimmed.isEmpty ? AppAboutInfo.customAccountHandle : trimmed, forKey: Keys.reportPosterAuthorName)
+            UserDefaults.standard.set(trimmed.isEmpty ? "7obu" : trimmed, forKey: Keys.reportPosterAuthorName)
         }
     }
 
     var effectiveReportPosterAuthorName: String {
         let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? AppAboutInfo.customAccountHandle : trimmed
+        return trimmed.isEmpty ? "7obu" : trimmed
     }
 
-    /// Editable custom author/signature text on exported Lyrics Share Cards (default: `91vrvd`).
+    /// Editable custom author/signature text on exported Lyrics Share Cards (e.g. "7obu").
     @Published var lyricShareCustomSignature: String {
         didSet {
             UserDefaults.standard.set(lyricShareCustomSignature, forKey: Keys.lyricShareCustomSignature)
@@ -1808,6 +1969,16 @@ final class SettingsManager: ObservableObject {
         iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
         appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
         appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
+        appleMusicBarSymmetricCollapse = defaults.object(forKey: Keys.appleMusicBarSymmetricCollapse) as? Bool ?? true
+        preferHighestQualityOverSpeed = defaults.object(forKey: Keys.preferHighestQualityOverSpeed) as? Bool ?? true
+        mvFeatureEnabled = defaults.object(forKey: Keys.mvFeatureEnabled) as? Bool ?? false
+        mvAsDynamicBackgroundEnabled = defaults.object(forKey: Keys.mvAsDynamicBackgroundEnabled) as? Bool ?? false
+        mvPreferredQuality = defaults.string(forKey: Keys.mvPreferredQuality).flatMap(MVPreferredQuality.init) ?? .p1080
+        mvPresentationStyle = defaults.string(forKey: Keys.mvPresentationStyle).flatMap(MVPresentationStyle.init) ?? .embedded
+        mvAudioSourceMode = defaults.string(forKey: Keys.mvAudioSourceMode).flatMap(MVAudioSourceMode.init) ?? .followTrackAudio
+        mvSyncWithLyricsAndProgress = defaults.object(forKey: Keys.mvSyncWithLyricsAndProgress) as? Bool ?? true
+        mvAutoFollowNextTrack = defaults.object(forKey: Keys.mvAutoFollowNextTrack) as? Bool ?? false
+        autoPlayOnLaunchEnabled = defaults.object(forKey: Keys.autoPlayOnLaunchEnabled) as? Bool ?? false
         lockPortraitLyricsControls = defaults.object(forKey: Keys.lockPortraitLyricsControls) as? Bool ?? false
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
         hideHomePlaylistsAndRadios = defaults.object(forKey: Keys.hideHomePlaylistsAndRadios) as? Bool ?? false
@@ -1929,9 +2100,9 @@ final class SettingsManager: ObservableObject {
         compactFeaturedCards = defaults.object(forKey: Keys.compactFeaturedCards) as? Bool ?? false
         featuredCardOrder = defaults.stringArray(forKey: Keys.featuredCardOrder) ?? []
         let storedAuthor = defaults.string(forKey: Keys.reportPosterAuthorName)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        reportPosterAuthorName = (storedAuthor?.isEmpty == false) ? storedAuthor! : AppAboutInfo.customAccountHandle
+        reportPosterAuthorName = (storedAuthor?.isEmpty == false) ? storedAuthor! : "7obu"
         let storedShareSig = defaults.string(forKey: Keys.lyricShareCustomSignature)
-        lyricShareCustomSignature = storedShareSig ?? AppAboutInfo.customAccountHandle
+        lyricShareCustomSignature = storedShareSig ?? "7obu"
         defaults.set(true, forKey: Keys.lyricShareShowBrandBadge)
         foliaKineticLyricsEnabled = defaults.object(forKey: Keys.foliaKineticLyricsEnabled) as? Bool ?? false
         foliaStageModeRaw = defaults.string(forKey: Keys.foliaStageMode) ?? "diorama"
@@ -1955,8 +2126,17 @@ final class SettingsManager: ObservableObject {
         lyricsAutoFullscreenSeconds = Self.normalizedLyricsAutoFullscreenSeconds(storedAutoFullscreen)
         autoResumeOnHeadphonesReconnect = defaults.object(forKey: Keys.autoResumeOnHeadphonesReconnect) as? Bool ?? true
         if let rawActionItems = defaults.stringArray(forKey: Keys.playerActionBarItems) {
-            playerActionBarItems = PlayerActionBarItem.decoded(from: rawActionItems)
+            var decoded = PlayerActionBarItem.decoded(from: rawActionItems)
+            if !defaults.bool(forKey: Keys.mvActionBarMigratedV1) {
+                if !decoded.contains(.mv) {
+                    decoded.append(.mv)
+                }
+                defaults.set(true, forKey: Keys.mvActionBarMigratedV1)
+                defaults.set(decoded.map(\.rawValue), forKey: Keys.playerActionBarItems)
+            }
+            playerActionBarItems = decoded
         } else {
+            defaults.set(true, forKey: Keys.mvActionBarMigratedV1)
             playerActionBarItems = PlayerActionBarItem.defaultItems
         }
         AudioSpectrum.shared.setPowerSaverBypass(lowPowerMode || !enhancedFeaturesEnabled)
@@ -2160,12 +2340,13 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     case abLoop
     case download
     case addToPlaylist
+    case mv
 
     var id: String { rawValue }
 
-    /// Familiar default toolbar matching Coda Studio out of the box.
+    /// Familiar default toolbar (6 core controls + scrollable MV button at slot 7).
     static let defaultItems: [PlayerActionBarItem] = [
-        .chorus, .folia, .driving, .comments, .queue, .lyrics,
+        .chorus, .folia, .driving, .comments, .queue, .lyrics, .mv,
     ]
 
     var title: String {
@@ -2185,6 +2366,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "A-B 片段循环"
         case .download: return "一键下载"
         case .addToPlaylist: return "收藏到歌单"
+        case .mv: return "播放 MV"
         }
     }
 
@@ -2205,6 +2387,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "点选 A/B 两点自动复读练唱或扒谱"
         case .download: return "一键缓存离线播放（已下载绿色高亮）"
         case .addToPlaylist: return "快速将当前歌曲收入个人歌单"
+        case .mv: return "点按直接开启嵌入/全屏 MV，长按一键切换模式与原声音轨"
         }
     }
 
@@ -2225,6 +2408,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "repeat.1.circle"
         case .download: return "arrow.down.circle"
         case .addToPlaylist: return "text.badge.plus"
+        case .mv: return "play.tv"
         }
     }
 

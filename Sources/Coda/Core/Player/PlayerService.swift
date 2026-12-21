@@ -127,6 +127,15 @@ final class PlayerService: ObservableObject {
     @Published private(set) var currentTrack: Track? {
         didSet {
             guard currentTrack?.id != oldValue?.id else { return }
+            // Universal single choke point for ALL track switches (manual skip, AutoMix/Gapless
+            // handoff, queue end, CarPlay, Lock Screen, mini-player): synchronously mute & unload
+            // any previous song's MV so dual audio is 100% impossible!
+            if let mv = externalMVTransport {
+                externalMVTransport = nil
+                isUsingExternalMVAudio = false
+                mv.stopAndMuteImmediately()
+            }
+            NowPlayingMVController.shared.handlePlayerTrackDidChange(to: currentTrack)
             lyricsTimingSteps = currentTrack.map {
                 UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")
             } ?? 0
@@ -243,9 +252,15 @@ final class PlayerService: ObservableObject {
     @Published var volume: Float = 1 {
         didSet {
             engine.volume = volume
+            externalMVTransport?.setVolume(volume)
             UserDefaults.standard.set(volume, forKey: "player.volume")
         }
     }
+
+    @Published private(set) var isUsingExternalMVAudio = false
+    private weak var externalMVTransport: (any ExternalMVPlaybackTransport)?
+    private var hasTriggeredLaunchAutoPlay = false
+    private var launchAutoPlayTask: Task<Void, Never>?
 
     @Published private(set) var isFMMode = false
     /// Whether the active queue originated from Recommendations / Daily / FM / Explore / Radar.
@@ -323,6 +338,9 @@ final class PlayerService: ObservableObject {
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
     var livePlaybackTime: TimeInterval {
+        if let mv = externalMVTransport, let current = mv.currentPlaybackTime, current.isFinite {
+            return current
+        }
         if let pendingSeek, engine.itemID == pendingSeek.itemID { return pendingSeek.target }
         if let current = engine.currentPlaybackTime, current.isFinite {
             return current
@@ -1426,6 +1444,22 @@ final class PlayerService: ObservableObject {
 
     func togglePlayPause() {
         RunLog.info(.playback, isPlaying ? "点击暂停" : "点击播放 \(currentTrack.map(PlaybackDiagnostics.name) ?? "（无歌曲）")")
+        if let mv = externalMVTransport {
+            if isPlaying {
+                mv.pause()
+                isPlaying = false
+                NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+            } else {
+                #if os(iOS)
+                ensureAudioSessionActiveForPlayback()
+                #endif
+                mv.play()
+                isPlaying = true
+                NowPlayingManager.shared.updateElapsed(progress, rate: Double(max(0.25, mv.playbackRate)))
+            }
+            persistState()
+            return
+        }
         if isLoadingQishuiFeed || fmLoadID != nil {
             pause()
             return
@@ -1465,6 +1499,7 @@ final class PlayerService: ObservableObject {
             releaseCurrentPlaybackResources()
         }
         engine.pause()
+        externalMVTransport?.pause()
         isPlaying = false
         lastPlaybackClockAnchor = nil
         #if os(iOS)
@@ -1520,9 +1555,18 @@ final class PlayerService: ObservableObject {
     /// Uses the same media-time basis as karaoke word highlighting.
     private func updateLyricsCursor(at seconds: TimeInterval, wordByWord: Bool? = nil) {
         let wordTimed = (wordByWord ?? SettingsManager.shared.verbatimLyrics) && lyricsHaveWordTiming
+        let effectivePlaying: Bool
+        let effectiveRate: Double
+        if let mv = externalMVTransport {
+            effectivePlaying = isPlaying && !mv.isWaitingForBuffer
+            effectiveRate = effectivePlaying ? Double(max(0.25, mv.playbackRate)) : 0
+        } else {
+            effectivePlaying = isPlaying && !isBuffering && pendingSeek == nil
+            effectiveRate = Double(engine.rate)
+        }
         // Line lyrics lead by 0.2s. Authored word timing uses its original timestamps.
-        lyricsCursor.synchronize(lyrics: lyrics, revision: lyricsRevision, at: seconds, playing: isPlaying && !isBuffering && pendingSeek == nil,
-            rate: Double(engine.rate), duration: duration, advanceTime: wordTimed ? 0 : 0.2, timeOffset: lyricsTimeOffset)
+        lyricsCursor.synchronize(lyrics: lyrics, revision: lyricsRevision, at: seconds, playing: effectivePlaying,
+            rate: effectiveRate, duration: duration, advanceTime: wordTimed ? 0 : 0.2, timeOffset: lyricsTimeOffset)
     }
 
     /// After a user adjustment (progress, lyrics timing/source, audio quality),
@@ -1531,24 +1575,27 @@ final class PlayerService: ObservableObject {
     /// settles late; they only redraw when the lyric clock has drifted.
     private func scheduleLyricsResync() {
         lyricsResync?.cancel()
+        if externalMVTransport != nil { return }
         lyricsResync = Task { @MainActor [weak self] in
             let deadline = ContinuousClock.now + .seconds(20)
             while ContinuousClock.now < deadline {
                 guard !Task.isCancelled, let self else { return }
+                if self.externalMVTransport != nil { return }
                 if self.pendingSeek == nil, !self.isBuffering, !self.isScrubbing,
                    self.engine.currentPlaybackTime != nil { break }
                 try? await Task.sleep(for: .milliseconds(50))
             }
             for (index, delay) in [0, 400, 1200, 3000].enumerated() {
                 if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, self.externalMVTransport == nil else { return }
                 self.resyncLyricsToPlayback(force: index == 0)
             }
         }
     }
 
     private func resyncLyricsToPlayback(force: Bool) {
-        guard !isScrubbing, pendingSeek == nil, !isBuffering,
+        guard externalMVTransport == nil,
+              !isScrubbing, pendingSeek == nil, !isBuffering,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         let drift = abs(lyricsCursor.playbackTime - lyricsTimeOffset - seconds)
         progress = seconds
@@ -1563,16 +1610,33 @@ final class PlayerService: ObservableObject {
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
         RunLog.info(.playback, "跳转 \(currentTrack?.id ?? 0) \(Int(progress))s → \(Int(seconds))s")
         guard seconds.isFinite else { return }
+        let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
+        ChorusLocatorService.shared.onUserManualSeek(to: target)
+        if let mv = externalMVTransport {
+            lyricsResync?.cancel()
+            cancelQishuiFeedLoad()
+            qishuiFeedDrained = false
+            cloudHistoryReporter.discontinuity()
+            localHistory.discontinuity()
+            progress = target
+            mv.seek(to: target)
+            updateLyricsCursor(at: target)
+            lyricsCursor.seekRevision &+= 1
+            NowPlayingManager.shared.updateElapsed(target, rate: isPlaying ? Double(max(0.25, mv.playbackRate)) : 0)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            persistState()
+            completion?()
+            return
+        }
         scheduleLyricsResync()
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
         cloudHistoryReporter.discontinuity()
         localHistory.discontinuity()
         for reporter in platformReporters { reporter.willSeek(position: engine.currentPlaybackTime ?? progress) }
-        let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
-        ChorusLocatorService.shared.onUserManualSeek(to: target)
         zzTrace("seek target=\(target) item=\(engine.itemID != nil) state=\(engine.state) progress=\(progress)")
         progress = target
+        NowPlayingMVController.shared.handlePlayerExplicitSeek(to: target, player: self)
         guard let itemID = engine.itemID else {
             updateLyricsCursor(at: target)
             lyricsCursor.seekRevision &+= 1
@@ -1864,7 +1928,10 @@ final class PlayerService: ObservableObject {
                 } else {
                     pinnedSource = external?.pin.map { PinnedPlaybackSource(trackID: track.id, pin: $0) }
                 }
-                if choice != nil { ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual)) }
+                if let choice {
+                    TrackSourcePreferenceStore.shared.remember(track: track, choice: choice, servedQuality: actual)
+                    ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual))
+                }
                 if let actual, !alwaysHighest, actual != quality {
                     ToastCenter.shared.show("当前可播放音质为\(actual.displayName)")
                 }
@@ -1924,6 +1991,11 @@ final class PlayerService: ObservableObject {
     }
 
     private func clearEngine() {
+        if let mv = externalMVTransport {
+            externalMVTransport = nil
+            isUsingExternalMVAudio = false
+            mv.stopAndMuteImmediately()
+        }
         cancelAutoMix()
         engineInstallationID = UUID()
         engine.onStateChanged = nil
@@ -2022,7 +2094,8 @@ final class PlayerService: ObservableObject {
     }
 
     private func superviseSoundGap() {
-        let waiting = isPlaying && currentTrack != nil && engine.state != .playing
+        // Never treat an intentional MV-original-audio handoff as an audio-engine stall!
+        let waiting = externalMVTransport == nil && isPlaying && currentTrack != nil && engine.state != .playing
         #if os(iOS)
         backgroundKeepAlive.update(needed: waiting && UIApplication.shared.applicationState != .active)
         #endif
@@ -2058,6 +2131,8 @@ final class PlayerService: ObservableObject {
     }
 
     private func samplePlaybackClock() {
+        // When MV original audio owns playback, its periodic time observer drives progress & lyrics directly.
+        if externalMVTransport != nil { return }
         // Recover automatically if a seek already finished on the deck without clearing pendingSeek.
         if let pending = pendingSeek {
             if engine.itemID != pending.itemID {
@@ -2429,6 +2504,12 @@ final class PlayerService: ObservableObject {
         currentWasAdvanced = pendingAutoAdvance
         pendingAutoAdvance = false
         scrobbleIfNeeded(completed: false)
+        if let mv = externalMVTransport {
+            externalMVTransport = nil
+            isUsingExternalMVAudio = false
+            mv.stopAndMuteImmediately()
+        }
+        NowPlayingMVController.shared.handlePlayerTrackDidChange(to: track)
         clearEngine()
         releaseCurrentPlaybackResources()
         currentTrack = track
@@ -2909,10 +2990,16 @@ final class PlayerService: ObservableObject {
         PlaybackDiagnostics.note("load \(track.id) \(asset.url.isFileURL ? "file" : (asset.url.host ?? "?")) "
             + "source=\(sourceID?.rawValue ?? "official") quality=\(servedQuality ?? "?") at=\(Int(initialPosition))")
         let loaded = await engine.load(asset.url, identifier: track.id, startAt: initialPosition,
-                                       autoplay: isPlaying, bufferDuration: extendedBuffer ? 16 : 8,
+                                       autoplay: isPlaying && externalMVTransport == nil, bufferDuration: extendedBuffer ? 16 : 8,
                                        startTimeout: asset.url.isFileURL ? nil : StreamAttempts.noDataTimeout)
         PlaybackDiagnostics.note("load \(track.id) \(loaded ? "playing" : "failed") in \(String(format: "%.1f", Date().timeIntervalSince(loadStart)))s"
             + (engine.error.map { " error=\(PlaybackFailure.describe($0))" } ?? ""))
+        // Hard guard against async race: if MV original audio took over while `engine.load` was in flight,
+        // immediately pause the audio deck so both tracks can NEVER play simultaneously!
+        if externalMVTransport != nil {
+            engine.pause()
+            return .superseded
+        }
         guard generation == resolveGeneration, installationID == engineInstallationID else { return .superseded }
         if loaded {
             #if os(iOS)
@@ -4062,6 +4149,7 @@ final class PlayerService: ObservableObject {
                 Task { @MainActor in
                     await PlatformCatalogStore.shared.prepareCatalog()
                     savedQueue.forEach { PlatformCatalogStore.shared.restore($0) }
+                    self.scheduleAutoPlayOnLaunchIfNeeded()
                 }
             } catch { ToastCenter.shared.show(error.localizedDescription) }
             return
@@ -4078,6 +4166,135 @@ final class PlayerService: ObservableObject {
             currentTrack = activeQueue[idx]
             duration = activeQueue[idx].duration
             NowPlayingManager.shared.updateMetadata(for: activeQueue[idx], duration: duration)
+            scheduleAutoPlayOnLaunchIfNeeded()
+        }
+    }
+
+    // MARK: - External MV Original Audio & Launch Auto-Play
+
+    /// Hands audio output & playback clock over to the active Music Video's original audio track
+    /// while keeping Now Playing controls, scrubber, lyrics, and lock-screen metadata unified.
+    func attachExternalMVTransport(_ transport: any ExternalMVPlaybackTransport) {
+        resolveGeneration += 1
+        if let resolution = trackResolution {
+            resolution.task.cancel()
+            trackResolution = nil
+        }
+        cancelAutoMix()
+        engine.pause()
+        externalMVTransport = transport
+        isUsingExternalMVAudio = true
+        transport.setVolume(volume)
+        #if os(iOS)
+        ensureAudioSessionActiveForPlayback()
+        #endif
+    }
+
+    /// Releases the MV original audio track and optionally resumes normal song audio from `time`.
+    func detachExternalMVTransport(resumeAudio: Bool, seekTo time: TimeInterval? = nil) {
+        guard externalMVTransport != nil || isUsingExternalMVAudio else { return }
+        let oldTransport = externalMVTransport
+        externalMVTransport = nil
+        isUsingExternalMVAudio = false
+        oldTransport?.muteExternalAudioImmediately()
+        if let time, time.isFinite, time >= 0 {
+            let clamped = duration > 0 ? min(time, duration) : time
+            progress = clamped
+            updateLyricsCursor(at: clamped)
+            lyricsCursor.seekRevision &+= 1
+        }
+        if resumeAudio, currentTrack != nil {
+            if engine.hasCurrentItem {
+                #if os(iOS)
+                ensureAudioSessionActiveForPlayback()
+                #endif
+                engine.seek(to: progress)
+                engine.play()
+                isPlaying = true
+                NowPlayingManager.shared.updateElapsed(progress, rate: Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
+            } else {
+                resumePlaybackReliably(reason: "mv-audio-handoff")
+            }
+        }
+    }
+
+    /// Receives live clock ticks from the active MV original audio track so scrubber & lyrics track 1:1.
+    func updateExternalMVClock(time: TimeInterval, duration mvDuration: TimeInterval?, isPlaying mvPlaying: Bool, rate: Double) {
+        guard externalMVTransport != nil else { return }
+        if time.isFinite && time >= 0 {
+            progress = time
+        }
+        if duration <= 0, let mvDuration, mvDuration.isFinite, mvDuration > 1 {
+            duration = mvDuration
+        }
+        if isPlaying != mvPlaying {
+            isPlaying = mvPlaying
+        }
+        updateLyricsCursor(at: progress)
+        NowPlayingManager.shared.updateElapsed(progress, rate: mvPlaying ? rate : 0)
+    }
+
+    func advanceFromExternalMVEnd() {
+        guard externalMVTransport != nil else { return }
+        if sleepTimer.consumeEndOfCurrentTrack() {
+            pause()
+            return
+        }
+        advanceToNext(userInitiated: false)
+    }
+
+    /// Pure decision helper so launch auto-play policy can be unit-tested cleanly.
+    nonisolated static func shouldAutoPlayOnLaunch(
+        enhancedFeaturesEnabled: Bool,
+        autoPlayOnLaunchEnabled: Bool,
+        hasRestoredTrack: Bool,
+        alreadyPlaying: Bool,
+        isRunningTests: Bool,
+        voiceMicOrInterrupted: Bool
+    ) -> Bool {
+        enhancedFeaturesEnabled
+            && autoPlayOnLaunchEnabled
+            && hasRestoredTrack
+            && !alreadyPlaying
+            && !isRunningTests
+            && !voiceMicOrInterrupted
+    }
+
+    private func scheduleAutoPlayOnLaunchIfNeeded() {
+        guard !hasTriggeredLaunchAutoPlay else { return }
+        hasTriggeredLaunchAutoPlay = true
+        let runningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        guard Self.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: SettingsManager.shared.enhancedFeaturesEnabled,
+            autoPlayOnLaunchEnabled: SettingsManager.shared.autoPlayOnLaunchEnabled,
+            hasRestoredTrack: currentTrack != nil,
+            alreadyPlaying: isPlaying,
+            isRunningTests: runningTests,
+            voiceMicOrInterrupted: false
+        ) else { return }
+
+        launchAutoPlayTask?.cancel()
+        launchAutoPlayTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            let blocked = self.isAudioSessionInterrupted
+                || session.secondaryAudioShouldBeSilencedHint
+                || Self.isIOSRouteUsingVoiceMicrophone()
+            #else
+            let blocked = false
+            #endif
+            guard Self.shouldAutoPlayOnLaunch(
+                enhancedFeaturesEnabled: SettingsManager.shared.enhancedFeaturesEnabled,
+                autoPlayOnLaunchEnabled: SettingsManager.shared.autoPlayOnLaunchEnabled,
+                hasRestoredTrack: self.currentTrack != nil,
+                alreadyPlaying: self.isPlaying,
+                isRunningTests: runningTests,
+                voiceMicOrInterrupted: blocked
+            ) else { return }
+            RunLog.info(.playback, "启动自动续播触发：\(self.currentTrack.map(PlaybackDiagnostics.name) ?? "") at=\(Int(self.progress))s")
+            self.resumePlaybackReliably(reason: "launch-auto-play")
         }
     }
 

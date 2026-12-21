@@ -4,6 +4,8 @@ struct SourceRepositorySection: View {
     @ObservedObject private var subscriptions = SourceRepositorySubscriptions.shared
     @State private var adding = false
     @State private var address = ""
+    @State private var editingToken = false
+    @State private var tokenInput = ""
     @State private var error: String?
 
     var body: some View {
@@ -52,6 +54,19 @@ struct SourceRepositorySection: View {
                 }
             }
 
+            Button {
+                tokenInput = ""
+                editingToken = true
+            } label: {
+                HStack {
+                    Label("GitHub 访问令牌（可选 · 解决 403）", systemImage: subscriptions.hasGitHubToken ? "key.fill" : "key")
+                    Spacer()
+                    Text(subscriptions.hasGitHubToken ? "已配置（5000 次/时）" : "未配置（自动走 CDN）")
+                        .font(.caption)
+                        .foregroundStyle(subscriptions.hasGitHubToken ? .green : .secondary)
+                }
+            }
+
             Button { address = ""; adding = true } label: {
                 Label("添加 GitHub 仓库", systemImage: "plus.circle")
             }
@@ -87,5 +102,27 @@ struct SourceRepositorySection: View {
         .alert("无法添加订阅", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好") { error = nil }
         } message: { Text(error ?? "") }
+        .alert("配置 GitHub Personal Access Token", isPresented: $editingToken) {
+            SecureField("ghp_... 或 github_pat_...", text: $tokenInput)
+                .autocorrectionDisabled()
+            Button("保存令牌") {
+                let cleaned = tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty {
+                    subscriptions.saveGitHubToken(cleaned)
+                    ToastCenter.shared.show("已安全保存到本机钥匙串（限额 5000 次/时）")
+                }
+                tokenInput = ""
+            }
+            if subscriptions.hasGitHubToken {
+                Button("清除已保存令牌", role: .destructive) {
+                    subscriptions.clearGitHubToken()
+                    tokenInput = ""
+                    ToastCenter.shared.show("已清除 GitHub 令牌")
+                }
+            }
+            Button("取消", role: .cancel) { tokenInput = "" }
+        } message: {
+            Text("匿名访问 GitHub API 易触发每小时 60 次的 HTTP 403 限流。已内置 jsDelivr CDN 自动兜底；配置个人只读令牌（仅存系统钥匙串，绝不上传）后可稳定直连 GitHub 5000 次/时。")
+        }
     }
 }

@@ -33,16 +33,16 @@ struct ListeningReportShareSheet: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            if activeAuthorName != AppAboutInfo.customAccountHandle {
-                                Button("恢复 \(AppAboutInfo.customAccountHandle)") {
-                                    settings.reportPosterAuthorName = AppAboutInfo.customAccountHandle
+                            if activeAuthorName != "7obu" {
+                                Button("恢复 7obu") {
+                                    settings.reportPosterAuthorName = "7obu"
                                 }
                                 .font(.caption.weight(.medium))
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)
                             }
                         }
-                        TextField("输入你的署名（默认 \(AppAboutInfo.customAccountHandle)）", text: $settings.reportPosterAuthorName)
+                        TextField("输入你的署名（默认 7obu）", text: $settings.reportPosterAuthorName)
                             .textFieldStyle(.roundedBorder)
                     }
                     .frame(maxWidth: 340)
@@ -249,7 +249,7 @@ struct ListeningReportShareCard: View {
 
     private var brandName: String {
         let trimmed = authorName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? AppAboutInfo.customAccountHandle : trimmed
+        return trimmed.isEmpty ? "7obu" : trimmed
     }
 
     var body: some View {

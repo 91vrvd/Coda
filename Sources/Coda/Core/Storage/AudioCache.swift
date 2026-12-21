@@ -309,6 +309,10 @@ actor AudioCache {
         return Set(map.keys)
     }
 
+    func allCompletedEntries() throws -> [AudioCacheEntry] {
+        try completedEntries()
+    }
+
     func retain(_ entry: AudioCacheEntry) -> UUID {
         let leaseID = UUID()
         leases[leaseID] = entry.fileURL

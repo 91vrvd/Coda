@@ -1,18 +1,27 @@
 {
-  "id": "2026-12-19-smoothness-preview",
+  "id": "2026-12-21-v150-release",
   "enabled": true,
-  "badge": "开发者提醒",
-  "title": "下个版本预告 · 全面流畅度与细节打磨",
-  "message": "感谢大家的支持与反馈！\n\n下一个版本我们将聚焦全端 UI 流畅度与底层性能优化：\n• 重点优化界面滑动、切页与动效帧率，消除掉帧卡顿\n• 集中清理各类边角小问题，让整个 App 日常运行始终保持丝滑稳定\n\n觉得好用欢迎点击下方关注我的 GitHub，给作者一点持续更新的动力，也能第一时间获取新版更新 🚀",
-  "ctaTitle": "关注我的 GitHub",
+  "badge": "v1.5.0 重磅更新",
+  "title": "Coda 7obu 增强版 v1.5.0 正式发布",
+  "message": "感谢下载与支持！本次 v1.5.0 带来多平台高清 MV、听歌数据导入、内置可搜索功能百科及 10 项社区修复：\n\n🎬 多平台高清 MV（默认关闭省电，按需开启）\n• 怎么开：前往「设置 → 外观、歌词与交互」打开「开启多平台 MV 视频功能」总开关；不点 MV 零加载，关闭或切歌立即销毁播放器零后台内存与发热。\n• 横屏 / Mac / iPad：点击底栏「MV」直接全幅无红边铺满主界面，顶栏可一键切换「铺满 / 原比例」、换源、清晰度与 AirPlay 投屏，播控条 2.5 秒自动隐藏。\n• 竖屏手机：默认全幅 MV + 实时滚动歌词；点击底栏 [❞] 去掉歌词，专辑封面自动隐去秒变「竖屏纯享全幅 MV」，轻点画面可隐藏/呼出控制栏。\n• 隐藏技巧：长按底栏「MV」（Mac 右键）可一键切换「跟随歌曲高音质 / 直接用 MV 原声音轨」、换多平台 MV 版本或 ±0.5s / ±2s 微调画面对齐。\n\n📊 全平台真实听歌数据导入 & 聚合漫游喂养\n• 怎么用：打开「听歌报告」点右上角导入图标，一键同步网易云、汽水音乐、酷狗最近播放与常听 Top 100（支持 Spotify JSON / CSV），导入数据自动融入「跨平台聚合漫游 2.0」推歌更精准。\n\n📖 设置新增「使用说明与功能百科」（可搜关键词）\n• 怎么用：前往「设置 → 使用说明与功能百科」，直接搜「MV、长按、横屏、高潮、漫游、彩蛋、403」秒查全部功能与隐藏手势用法（纯静态索引，零内存与电量占用）。\n\n🔋 默认省电策略 & 更多亮点\n• 默认关闭「多平台 MV」「歌曲过渡（无间隙/AutoMix）」「打开应用自动继续播放」，日常听歌更轻快省电，需要时随时在设置开启。\n• 同步落地 10 项社区反馈：锁屏/灵动岛点击返回与动态封面同步、AM 收缩三段对称底栏与 iPhone 17 Pro Max 触控修复、设置快捷面板修复、专辑/歌单整张收藏、GitHub Token 突破音源 403 限流、优先最高音质防低码率抢跑、缓存/下载音频一键导出、修复 AI 分轨模型导入选不上文件。\n\n🌟 如果觉得软件顺手好用，欢迎点击下方关注我的 GitHub，让作者获得更多持续优化的动力，把 App 做得更好、优化得更美、功能更多！\n\n❤️公开鸣谢\n感谢爱发电用户_741f4、童先生对Coda的支持！",
+  "ctaTitle": "关注我的 GitHub（给作者更多动力）",
   "ctaURL": "https://github.com/91vrvd",
+  "secondaryCTATitle": "查看 / 下载 v1.5.0 新版本",
+  "secondaryCTAURL": "https://github.com/91vrvd/Coda/releases/tag/v1.5.0",
   "dismissTitle": "我知道了",
   "actions": [
     {
-      "title": "关注我的 GitHub",
+      "title": "关注我的 GitHub（给作者更多动力）",
       "url": "https://github.com/91vrvd",
-      "icon": "person.crop.circle.badge.plus",
+      "icon": "heart.fill",
       "style": "primary",
+      "dismissOnTap": false
+    },
+    {
+      "title": "下载 / 查看 v1.5.0 完整更新",
+      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.5.0",
+      "icon": "arrow.down.circle.fill",
+      "style": "secondary",
       "dismissOnTap": true
     }
   ],

@@ -116,6 +116,22 @@ enum PlaybackSourceResolver {
     /// expected tier, how long the custom sources still have to beat it,
     /// rather than the rest of the race's window.
     static let catchUp: TimeInterval = 2.5
+    /// Generous catch-up & window when the listener wants lossless / Hi-Res / Master
+    /// and prefers highest quality over fast low-bitrate official streams (#29).
+    static let highQualityCatchUp: TimeInterval = 6.5
+    static let highQualityWindow: TimeInterval = 9.0
+
+    nonisolated static func effectiveRaceTimings(
+        goal: QualityRace.Goal,
+        preferHighestQuality: Bool,
+        hasCustomSources: Bool
+    ) -> (window: TimeInterval, catchUp: TimeInterval) {
+        let wantsLosslessOrAbove = DownloadSourceSearch.rank(goal.wanted) >= DownloadSourceSearch.rank(.lossless)
+        if preferHighestQuality && hasCustomSources && wantsLosslessOrAbove && !goal.spatial {
+            return (window: highQualityWindow, catchUp: highQualityCatchUp)
+        }
+        return (window: goal.spatial ? QualityRace.spatialWindow : QualityRace.window, catchUp: catchUp)
+    }
 
     /// Asks the track's own platform.
     static func official(_ track: Track) async -> Official {
@@ -158,6 +174,15 @@ enum PlaybackSourceResolver {
         let goal = QualityRace.Goal.current
         let wanted = goal.wanted
         let mode = SettingsManager.shared.playbackSourceMode
+        // Honor a remembered manual high-quality source choice for this track in `.auto` mode (#29).
+        if mode == .auto, known == nil, excluded.isEmpty,
+           SettingsManager.shared.preferHighestQualityOverSpeed,
+           let saved = TrackSourcePreferenceStore.shared.preference(for: track) {
+            if let remembered = await resolveRememberedPreference(saved, for: track, wanted: wanted) {
+                PlaybackDiagnostics.note("resolve hit remembered preference for \(track.id)")
+                return remembered
+            }
+        }
         let start = Date()
         PlaybackDiagnostics.note("resolve start \(PlaybackDiagnostics.name(track)) mode=\(mode.rawValue) wanted=\(wanted.rawValue)"
             + "\(goal.strict ? " strict" : "")\(goal.spatial ? " spatial" : "") "
@@ -342,11 +367,16 @@ enum PlaybackSourceResolver {
                 }
             }
         }
-        let deadline = QualityRace.Deadline(after: goal.spatial ? QualityRace.spatialWindow : QualityRace.window)
-        // The custom sources race their scripts and platforms a tier at a
-        // time (`CustomAudioSource`) and answer as one entry here.
         let custom = CustomAudioSource()
         let usesCustom = excluded.contains(.custom) ? false : await custom.isAvailable()
+        let timings = Self.effectiveRaceTimings(
+            goal: goal,
+            preferHighestQuality: SettingsManager.shared.preferHighestQualityOverSpeed,
+            hasCustomSources: usesCustom
+        )
+        let deadline = QualityRace.Deadline(after: timings.window)
+        // The custom sources race their scripts and platforms a tier at a
+        // time (`CustomAudioSource`) and answer as one entry here.
         let customEntries: [@Sendable () async -> QualityRace.Answer<Candidate>] = usesCustom ? [{
             do {
                 let stream = try await AudioSourceResolver.withTimeout(AudioSourceResolver.importedTimeout) {
@@ -379,7 +409,7 @@ enum PlaybackSourceResolver {
         }
         let (winner, answers) = await QualityRace.run(
             timed, goal: goal, deadline: deadline,
-            catchUp: platformCount > 0 ? (platformCount, catchUp) : nil, isSlow: { $0.isSlow })
+            catchUp: platformCount > 0 ? (platformCount, timings.catchUp) : nil, isSlow: { $0.isSlow })
         PlaybackDiagnostics.note("  race winner=\(winner.map { names[$0] } ?? "none") unanswered=\(answers.indices.filter { answers[$0] == nil }.map { names[$0] })")
 
         // The race may end before the platform answers; then it was not asked.
@@ -412,6 +442,54 @@ enum PlaybackSourceResolver {
         // None has a full stream: the platform's preview, if it gave one.
         return Resolution(url: url, data: url == nil ? nil : official.data,
                           attemptedSources: attempted, failure: failure, official: answered)
+    }
+
+    private static func resolveRememberedPreference(
+        _ pref: TrackSourcePreferenceStore.Preference,
+        for track: Track,
+        wanted: AudioQuality
+    ) async -> Resolution? {
+        switch pref.kind {
+        case .customPin:
+            guard let pin = pref.pin,
+                  CustomSourceStore.shared.sources.contains(where: { $0.id == pin.sourceID && $0.isEnabled }) else {
+                return nil
+            }
+            if let resolved = try? await AudioSourceResolver.withTimeout(6.0, {
+                try await CustomAudioSource.resolve(track: track, pin: pin)
+            }) {
+                return Resolution(
+                    url: resolved.url,
+                    external: resolved,
+                    attemptedSources: [.custom],
+                    failure: PlaybackFailure(platform: platformName(track))
+                )
+            }
+            return nil
+        case .platform:
+            guard let sourceID = pref.platformSourceID else { return nil }
+            let resolution = await AudioSourceResolver.resolve(track, source: sourceID, quality: pref.quality ?? wanted)
+            guard let external = resolution.source else { return nil }
+            return Resolution(
+                url: external.url,
+                external: external,
+                attemptedSources: [sourceID],
+                failure: PlaybackFailure(platform: platformName(track))
+            )
+        case .official:
+            let ownAnswer = await Self.official(track)
+            if let ownURL = ownAnswer.data?.url.flatMap({ track.playbackURL($0) }),
+               ownAnswer.data?.freeTrialInfo == nil {
+                return Resolution(
+                    url: ownURL,
+                    data: ownAnswer.data,
+                    attemptedSources: [],
+                    failure: PlaybackFailure(platform: platformName(track)),
+                    official: ownAnswer
+                )
+            }
+            return nil
+        }
     }
 
     private final class TrackBox: @unchecked Sendable {

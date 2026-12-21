@@ -1,6 +1,66 @@
 import CryptoKit
 import Foundation
 import JavaScriptCore
+import Security
+
+/// Minimal Keychain wrapper storing the user's optional GitHub Personal Access Token
+/// strictly in system Keychain (never written to UserDefaults, logs, or sync snapshots).
+enum GitHubTokenKeychain {
+    private static let service = "wow.caicai.coda.github-token"
+    private static let account = "pat"
+
+    static func load() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return nil
+        }
+        return token
+    }
+
+    static func save(_ raw: String) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clear()
+            return
+        }
+        let data = Data(trimmed.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updated = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if updated == errSecItemNotFound {
+            var item = query
+            for (k, v) in attributes { item[k] = v }
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
+    static func clear() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
 
 final class CustomSourceRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = CustomSourceRedirectGuard()
@@ -74,11 +134,33 @@ final class SourceRepositorySubscriptions: ObservableObject {
         let encoding: String
     }
 
+    private struct JSDelivrTree: Decodable {
+        struct FileItem: Decodable {
+            let name: String
+            let hash: String
+            let size: Int?
+        }
+        let files: [FileItem]
+    }
+
+    private enum FetchFailure: LocalizedError {
+        case rateLimited(statusCode: Int, resetHeader: String?, hasToken: Bool)
+
+        var errorDescription: String? {
+            switch self {
+            case .rateLimited(let code, let reset, let hasToken):
+                return SourceRepositorySubscriptions.rateLimitMessage(statusCode: code, resetHeader: reset, hasToken: hasToken)
+            }
+        }
+    }
+
     static let shared = SourceRepositorySubscriptions()
     private let defaults: UserDefaults
     private let key = "studio.githubSourceSubscriptions.v1"
     private let autoUpdateEnabledKey = "studio.githubSourceAutoUpdateEnabled.v1"
     private let autoUpdateIntervalKey = "studio.githubSourceAutoUpdateIntervalHours.v1"
+
+    @Published private(set) var hasGitHubToken: Bool = false
 
     @Published private(set) var repositories: [Repository] {
         didSet {
@@ -104,6 +186,54 @@ final class SourceRepositorySubscriptions: ObservableObject {
         autoUpdateEnabled = defaults.object(forKey: autoUpdateEnabledKey) as? Bool ?? false
         let storedHours = defaults.integer(forKey: autoUpdateIntervalKey)
         autoUpdateInterval = AutoUpdateInterval(rawValue: storedHours) ?? .daily
+        hasGitHubToken = GitHubTokenKeychain.load() != nil
+    }
+
+    func saveGitHubToken(_ token: String) {
+        GitHubTokenKeychain.save(token)
+        hasGitHubToken = GitHubTokenKeychain.load() != nil
+    }
+
+    func clearGitHubToken() {
+        GitHubTokenKeychain.clear()
+        hasGitHubToken = false
+    }
+
+    nonisolated static func rateLimitMessage(statusCode: Int, resetHeader: String?, hasToken: Bool) -> String {
+        var resetNote = ""
+        if let raw = resetHeader?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let epoch = TimeInterval(raw), epoch > 0 {
+            let resetDate = Date(timeIntervalSince1970: epoch)
+            let minutes = max(1, Int(ceil(resetDate.timeIntervalSinceNow / 60)))
+            resetNote = "（约 \(minutes) 分钟后恢复）"
+        }
+        if hasToken {
+            return "GitHub API 限流（HTTP \(statusCode)）\(resetNote)，请检查令牌权限或稍后重试"
+        }
+        return "GitHub 匿名请求已达每小时上限（HTTP \(statusCode)）\(resetNote)，可在下方配置 GitHub Token 提升至 5000 次/时"
+    }
+
+    nonisolated static func gitHubAPIHeaders(token: String?) -> [String: String] {
+        var headers: [String: String] = [
+            "User-Agent": "Coda-Music/1.5.0",
+            "Cache-Control": "no-cache",
+            "Accept": "application/vnd.github+json",
+        ]
+        if let token = token?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty {
+            headers["Authorization"] = "Bearer \(token)"
+        }
+        return headers
+    }
+
+    nonisolated static func jsDelivrFlatTreeURLs(repo id: String) -> [(branch: String, url: URL)] {
+        ["main", "master", "HEAD"].compactMap { branch in
+            URL(string: "https://data.jsdelivr.com/v1/packages/gh/\(id)@\(branch)?structure=flat").map { (branch, $0) }
+        }
+    }
+
+    nonisolated static func jsDelivrFileURL(repo id: String, branch: String, path: String) -> URL? {
+        let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        return URL(string: "https://cdn.jsdelivr.net/gh/\(id)@\(branch)/")?.appendingPathComponent(cleanPath)
     }
 
     static func repositoryID(_ text: String) -> String? {
@@ -171,13 +301,21 @@ final class SourceRepositorySubscriptions: ObservableObject {
 
     private func fetch(_ url: URL, isGitHubAPI: Bool = false) async throws -> Data {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
-        request.setValue("Coda-Music/0.1.7", forHTTPHeaderField: "User-Agent")
-        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        let token = isGitHubAPI ? GitHubTokenKeychain.load() : nil
         if isGitHubAPI {
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            for (header, value) in Self.gitHubAPIHeaders(token: token) {
+                request.setValue(value, forHTTPHeaderField: header)
+            }
+        } else {
+            request.setValue("Coda-Music/1.5.0", forHTTPHeaderField: "User-Agent")
+            request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if isGitHubAPI && (http.statusCode == 403 || http.statusCode == 429) {
+            let reset = http.value(forHTTPHeaderField: "X-RateLimit-Reset")
+            throw FetchFailure.rateLimited(statusCode: http.statusCode, resetHeader: reset, hasToken: token != nil)
+        }
         guard http.statusCode == 200 else { throw CustomSourceStore.ImportError.download(http.statusCode) }
         return data
     }
@@ -187,6 +325,12 @@ final class SourceRepositorySubscriptions: ObservableObject {
            rawData.count == file.size,
            Self.blobID(rawData) == file.sha {
             return rawData
+        }
+        if let cdnURL = Self.jsDelivrFileURL(repo: id, branch: "HEAD", path: file.path),
+           let cdnData = try? await fetch(cdnURL, isGitHubAPI: false),
+           cdnData.count == file.size,
+           Self.blobID(cdnData) == file.sha {
+            return cdnData
         }
         guard let blobAPI = URL(string: "https://api.github.com/repos/\(id)/git/blobs/\(file.sha)") else {
             throw failure("文件地址无效")
@@ -233,7 +377,16 @@ final class SourceRepositorySubscriptions: ObservableObject {
 
     private func sync(_ id: String) async throws {
         let api = URL(string: "https://api.github.com/repos/\(id)/git/trees/HEAD?recursive=1")!
-        let tree = try JSONDecoder().decode(Tree.self, from: await fetch(api, isGitHubAPI: true))
+        let tree: Tree
+        do {
+            tree = try JSONDecoder().decode(Tree.self, from: await fetch(api, isGitHubAPI: true))
+        } catch {
+            // Automatic jsDelivr CDN fallback whenever GitHub API hits 403/429 rate-limit or network block (#32).
+            if let fallbackSuccess = try? await syncViaJSDelivr(id), fallbackSuccess {
+                return
+            }
+            throw error
+        }
         guard !tree.truncated else { throw failure("仓库目录过大，GitHub 返回了不完整的文件列表") }
         let files = Self.scripts(in: tree.tree)
         guard !files.isEmpty else { throw failure("仓库中未找到音源脚本") }
@@ -279,5 +432,76 @@ final class SourceRepositorySubscriptions: ObservableObject {
         } else {
             throw failure("已更新 \(changed) 项，\(errors) 项失败：\(lastError)")
         }
+    }
+
+    /// Fallback sync via jsDelivr flat-tree + CDN so users never get blocked by anonymous GitHub API 403 rate limits.
+    private func syncViaJSDelivr(_ id: String) async throws -> Bool {
+        var resolvedBranch: String?
+        var entries: [Entry] = []
+        for candidate in Self.jsDelivrFlatTreeURLs(repo: id) {
+            try Task.checkCancellation()
+            guard let data = try? await fetch(candidate.url, isGitHubAPI: false),
+                  let decoded = try? JSONDecoder().decode(JSDelivrTree.self, from: data),
+                  !decoded.files.isEmpty else {
+                continue
+            }
+            resolvedBranch = candidate.branch
+            entries = decoded.files.map { file in
+                let path = file.name.hasPrefix("/") ? String(file.name.dropFirst()) : file.name
+                return Entry(path: path, type: "blob", sha: "jsdelivr:\(file.hash)", size: file.size)
+            }
+            break
+        }
+        guard let branch = resolvedBranch else { return false }
+        let files = Self.scripts(in: entries)
+        guard !files.isEmpty else { return false }
+
+        var changed = 0
+        var errors = 0
+        var lastError = ""
+        let store = CustomSourceStore.shared
+        for file in files {
+            try Task.checkCancellation()
+            guard let i = enabledIndex(id) else { return true }
+            if repositories[i].accepted[file.path] == file.sha { continue }
+            guard let cdnURL = Self.jsDelivrFileURL(repo: id, branch: branch, path: file.path) else { continue }
+            let rawURL = URL(string: "https://raw.githubusercontent.com/\(id)/\(branch)/")?.appendingPathComponent(file.path)
+            do {
+                let data: Data
+                if let cdnData = try? await fetch(cdnURL, isGitHubAPI: false) {
+                    data = cdnData
+                } else if let rawURL {
+                    data = try await fetch(rawURL, isGitHubAPI: false)
+                } else {
+                    throw failure("镜像拉取失败")
+                }
+                try Task.checkCancellation()
+                guard let index = enabledIndex(id) else { return true }
+                if let script = String(data: data, encoding: .utf8),
+                   CustomSourceStore.header(of: script)["name"] != nil, script.contains("lx") {
+                    let context = JSGlobalContextCreate(nil)
+                    defer { JSGlobalContextRelease(context) }
+                    let code = JSStringCreateWithUTF8CString(script)
+                    defer { JSStringRelease(code) }
+                    guard JSCheckScriptSyntax(context, code, nil, 1, nil) else { throw failure("脚本语法无效") }
+                    if try store.applyRepositoryScript(script, repo: id, path: file.path, url: rawURL ?? cdnURL) {
+                        changed += 1
+                    }
+                }
+                repositories[index].accepted[file.path] = file.sha
+            } catch {
+                try Task.checkCancellation()
+                errors += 1
+                lastError = error.localizedDescription
+            }
+        }
+        guard let i = enabledIndex(id) else { return true }
+        if errors == 0 {
+            repositories[i].lastSuccess = Date()
+            repositories[i].message = changed == 0 ? "已是最新（CDN 镜像）" : "已通过 CDN 更新 \(changed) 项"
+            RunLogStore.shared.log(category: .source, level: .info, message: "GitHub 音源订阅 \(id)（jsDelivr 兜底）：\(repositories[i].message ?? "已同步")")
+            return true
+        }
+        throw failure("CDN 镜像已更新 \(changed) 项，\(errors) 项失败：\(lastError)")
     }
 }

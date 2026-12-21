@@ -149,6 +149,7 @@ final class ScriptPlatform: MusicPlatform {
         ("coda.cloud@1", "getCloudTracks", [.cloud]), ("coda.cloud@1", "uploadCloudFile", [.cloudChanges]),
         ("coda.stats@1", "getPlayRanking", [.playRanking]), ("coda.stats@1", "getListeningRank", [.playRanking]),
         ("coda.stats@1", "getProfileStatistics", [.profileStatistics]),
+        ("media.mv@1", "getMVUrl", [.musicVideo]), ("media.mv@1", "searchMV", [.musicVideo]),
     ]
 
     nonisolated static func makeDescriptor(provider: MusicProvider, source: PluginManifest.Source,

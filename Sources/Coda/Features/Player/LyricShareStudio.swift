@@ -891,7 +891,7 @@ struct LyricShareStudio: View {
                 .background(Color.white.opacity(0.10), in: Capsule())
             }
             HStack(spacing: 8) {
-                TextField("输入署名（默认 \(AppAboutInfo.customAccountHandle)，留空则隐藏）", text: $settings.lyricShareCustomSignature)
+                TextField("输入署名（默认 7obu，留空则隐藏）", text: $settings.lyricShareCustomSignature)
                     .focused($focusedField, equals: .signature)
                     .submitLabel(.done)
                     .onSubmit { dismissKeyboard() }
@@ -916,10 +916,10 @@ struct LyricShareStudio: View {
                     .padding(.vertical, 8)
                     .background(Theme.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .buttonStyle(.plain)
-                } else if settings.effectiveLyricShareSignature != AppAboutInfo.customAccountHandle {
-                    Button(AppAboutInfo.customAccountHandle) {
+                } else if settings.effectiveLyricShareSignature != "7obu" {
+                    Button("7obu") {
                         dismissKeyboard()
-                        settings.lyricShareCustomSignature = AppAboutInfo.customAccountHandle
+                        settings.lyricShareCustomSignature = "7obu"
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)

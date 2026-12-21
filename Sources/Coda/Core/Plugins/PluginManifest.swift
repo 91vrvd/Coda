@@ -8,7 +8,7 @@ struct PluginManifest: Codable, Hashable, Sendable {
     /// Standard capabilities this host implements, by id@version.
     static let hostCapabilities: Set<String> = [
         "search@1", "songs@1", "playback.audio@1", "reports@1", "lyrics@1", "auth@1", "library@1", "catalog@1",
-        "recommendations@1", "explore@1", "mutations@1", "covers@1",
+        "recommendations@1", "explore@1", "mutations@1", "covers@1", "media.mv@1",
         "coda.home@1", "coda.charts@1", "coda.browse@1", "coda.comments@1", "coda.cloud@1", "coda.stats@1",
         "coda.settingsSync@1",
     ]

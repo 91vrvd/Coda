@@ -767,6 +767,117 @@ extension ScriptPlatform: PlatformRankingPeriods, PlatformProfileStatistics {
     }
 }
 
+extension ScriptPlatform: PlatformMusicVideo {
+    func musicVideo(for track: Track, preferredResolution: Int) async throws -> MusicVideoStream? {
+        guard registration.has("media.mv@1", "getMVUrl") else { return nil }
+        var payload: [String: JSONValue] = [
+            "title": .string(track.name),
+            "artist": .string(track.artistNames),
+            "album": .string(track.album.name),
+            "duration": .number(track.duration),
+            "preferredResolution": .number(Double(preferredResolution)),
+        ]
+        if track.mvID > 0 {
+            payload["mvId"] = .string(String(track.mvID))
+        }
+        if let song = store.song(of: track) {
+            payload["song"] = PluginModels.json(song)
+        }
+        let value = try await call("media.mv@1", "getMVUrl", .object(payload))
+        guard !value.isNull else { return nil }
+        return parseMusicVideoStream(value, fallbackTrack: track)
+    }
+
+    func searchMusicVideos(keyword: String, artist: String?, limit: Int) async throws -> [MusicVideoSearchHit] {
+        guard registration.has("media.mv@1", "searchMV") else { return [] }
+        let value = try await call(
+            "media.mv@1",
+            "searchMV",
+            .string(keyword),
+            artist.map(JSONValue.string) ?? .null,
+            .number(Double(max(1, limit)))
+        )
+        let rows = value.array ?? value["items"]?.array ?? []
+        return rows.compactMap { row in
+            guard let id = row["id"]?.string, !id.isEmpty,
+                  let title = row["title"]?.string, !title.isEmpty else { return nil }
+            return MusicVideoSearchHit(
+                id: id,
+                providerRaw: provider.rawValue,
+                title: title,
+                artist: row["artist"]?.string ?? "",
+                coverURL: row["coverUrl"]?.string ?? row["cover"]?.string,
+                duration: row["duration"]?.double ?? 0,
+                isOfficialDirect: row["isOfficialDirect"]?.bool ?? false
+            )
+        }
+    }
+
+    func musicVideo(byID mvID: String, title: String, artist: String, coverURL: String?, duration: TimeInterval, preferredResolution: Int) async throws -> MusicVideoStream? {
+        let payload: [String: JSONValue] = [
+            "mvId": .string(mvID),
+            "title": .string(title),
+            "artist": .string(artist),
+            "coverUrl": coverURL.map(JSONValue.string) ?? .null,
+            "duration": .number(duration),
+            "preferredResolution": .number(Double(preferredResolution)),
+        ]
+        if registration.has("media.mv@1", "getMVById") {
+            let value = try await call("media.mv@1", "getMVById", .string(mvID), .object(payload))
+            guard !value.isNull else { return nil }
+            let dummy = Track.localAudioFile(id: 0, name: title, artist: artist, album: "", durationMS: Int(duration * 1000), artworkFileURL: nil)
+            return parseMusicVideoStream(value, fallbackTrack: dummy)
+        }
+        guard registration.has("media.mv@1", "getMVUrl") else { return nil }
+        let value = try await call("media.mv@1", "getMVUrl", .object(payload))
+        guard !value.isNull else { return nil }
+        let dummy = Track.localAudioFile(id: 0, name: title, artist: artist, album: "", durationMS: Int(duration * 1000), artworkFileURL: nil)
+        return parseMusicVideoStream(value, fallbackTrack: dummy)
+    }
+
+    private func parseMusicVideoStream(_ value: JSONValue, fallbackTrack: Track) -> MusicVideoStream? {
+        var variants: [MusicVideoVariant] = []
+        if let list = value["variants"]?.array {
+            for item in list {
+                guard let rawURL = item["url"]?.string,
+                      let url = URL(string: rawURL),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "https" || scheme == "http" else { continue }
+                let resolution = item["resolution"]?.int ?? item["r"]?.int ?? 720
+                let label = item["label"]?.string ?? "\(resolution)P"
+                var headers: [String: String] = [:]
+                if let headerObj = item["headers"]?.object {
+                    for (k, v) in headerObj {
+                        if let s = v.string { headers[k] = s }
+                    }
+                }
+                variants.append(MusicVideoVariant(resolution: resolution, label: label, url: url, headers: headers))
+            }
+        } else if let rawURL = value["url"]?.string, let url = URL(string: rawURL) {
+            let resolution = value["resolution"]?.int ?? 720
+            var headers: [String: String] = [:]
+            if let headerObj = value["headers"]?.object {
+                for (k, v) in headerObj {
+                    if let s = v.string { headers[k] = s }
+                }
+            }
+            variants.append(MusicVideoVariant(resolution: resolution, label: "\(resolution)P", url: url, headers: headers))
+        }
+        guard !variants.isEmpty else { return nil }
+        variants.sort { $0.resolution > $1.resolution }
+        let id = value["id"]?.string ?? "\(provider.rawValue):\(fallbackTrack.id)"
+        return MusicVideoStream(
+            id: id,
+            providerRaw: provider.rawValue,
+            title: value["title"]?.string ?? fallbackTrack.name,
+            artist: value["artist"]?.string ?? fallbackTrack.artistNames,
+            coverURL: value["coverUrl"]?.string ?? value["cover"]?.string ?? fallbackTrack.album.picUrl,
+            duration: value["duration"]?.double ?? fallbackTrack.duration,
+            variants: variants
+        )
+    }
+}
+
 extension ScriptPlatform: PlatformCloudChanges {
     func cloudSongs() async throws -> CloudPage {
         let value = try await checked("coda.cloud@1", "getCloudTracks")

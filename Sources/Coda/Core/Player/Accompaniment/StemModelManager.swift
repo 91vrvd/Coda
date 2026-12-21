@@ -430,14 +430,39 @@ final class StemModelManager: ObservableObject {
         }
     }
 
-    /// Imports a user-supplied `.mlpackage` or `.mlmodelc` CoreML model locally.
+    /// Imports a user-supplied `.mlpackage`, `.mlmodelc`, `.mlmodel`, or a folder containing one.
     func importLocalModel(from url: URL) async throws -> StemModelDescriptor {
-        let ext = url.pathExtension.lowercased()
-        guard ext == "mlpackage" || ext == "mlmodelc" else {
+        let needsScope = url.startAccessingSecurityScopedResource()
+        defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
+
+        let resolvedURL: URL = {
+            let ext = url.pathExtension.lowercased()
+            if ext == "mlpackage" || ext == "mlmodelc" || ext == "mlmodel" {
+                return url
+            }
+            var isDir: ObjCBool = false
+            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue,
+               let enumerator = FileManager.default.enumerator(
+                   at: url,
+                   includingPropertiesForKeys: [.isDirectoryKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for case let child as URL in enumerator {
+                    let childExt = child.pathExtension.lowercased()
+                    if childExt == "mlmodelc" || childExt == "mlpackage" || childExt == "mlmodel" {
+                        return child
+                    }
+                }
+            }
+            return url
+        }()
+
+        let ext = resolvedURL.pathExtension.lowercased()
+        guard ext == "mlpackage" || ext == "mlmodelc" || ext == "mlmodel" else {
             throw NSError(
                 domain: "StemModelManager",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "请选择 .mlpackage 或 .mlmodelc 格式的 CoreML 分轨模型"]
+                userInfo: [NSLocalizedDescriptionKey: "请选择 .mlpackage、.mlmodelc、.mlmodel 格式文件，或包含该模型的解压文件夹"]
             )
         }
         let id = "imported.\(UUID().uuidString.prefix(8).lowercased())"
@@ -445,14 +470,11 @@ final class StemModelManager: ObservableObject {
         let compiledDest = compiledModelURL(for: id)
         try FileManager.default.createDirectory(at: destDir, withIntermediateDirectories: true)
 
-        let needsScope = url.startAccessingSecurityScopedResource()
-        defer { if needsScope { url.stopAccessingSecurityScopedResource() } }
-
         let finalSize: Int64 = try await Task.detached(priority: .utility) {
             if ext == "mlmodelc" {
-                try FileManager.default.copyItem(at: url, to: compiledDest)
+                try FileManager.default.copyItem(at: resolvedURL, to: compiledDest)
             } else {
-                let compiledTemp = try MLModel.compileModel(at: url)
+                let compiledTemp = try MLModel.compileModel(at: resolvedURL)
                 try FileManager.default.moveItem(at: compiledTemp, to: compiledDest)
             }
             return Self.directorySize(at: compiledDest)
@@ -460,7 +482,7 @@ final class StemModelManager: ObservableObject {
 
         let descriptor = StemModelDescriptor(
             id: id,
-            name: url.deletingPathExtension().lastPathComponent,
+            name: resolvedURL.deletingPathExtension().lastPathComponent,
             version: "本地导入",
             license: "用户导入 CoreML 模型",
             sourceLabel: "本地文件",

@@ -18,6 +18,16 @@
       "category": "entertainment",
       "versions": [
         {
+          "version": "1.5.0",
+          "buildVersion": "150",
+          "marketingVersion": "1.5.0",
+          "date": "2026-12-21",
+          "localizedDescription": "v1.5.0 更新亮点：\n• 多平台原生高清 MV 影院融合（默认关闭省电，设置一键开启）：横屏/iPad/Mac 无红边全幅铺满（支持铺满/原比例与 AirPlay 投屏），竖屏支持「MV+滚动歌词」与点 [❞] 去歌词「竖屏纯享 MV」双态，长按 MV 键切原声/换源/微调时间；懒加载 AVPlayer 零后台内存发热\n• 全平台真实听歌数据导入：一键同步网易云/汽水/酷狗最近播放与常听 Top 100（及 Spotify/CSV），自动融入「跨平台聚合漫游 2.0」推歌更准\n• 设置新增「使用说明与功能百科」（可搜关键词查 24 项功能与隐藏手势，纯静态零内存）；默认关闭 MV、歌曲过渡与启动自动续播更省电；升级 4 层高精度高潮定位\n• 落地 10 项社区修复（#4/#25–#32/#34）：锁屏/灵动岛点击返回与动态封面帧同步、AM 三段对称收缩底栏与 iPhone 17 Pro Max 触控修复、设置快捷面板修复、专辑/歌单整张收藏、GitHub Token 突破 403 限流、优先最高音质、缓存/下载一键导出、修复 AI 分轨模型导入选择器\n\n❤️ 公开鸣谢：感谢爱发电用户_741f4、童先生对Coda的支持！",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-1.5.0-iOS.ipa",
+          "size": 24599421,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.4.0",
           "buildVersion": "140",
           "marketingVersion": "1.4.0",

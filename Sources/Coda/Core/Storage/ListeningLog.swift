@@ -36,7 +36,12 @@ struct ListeningDevice: Codable, Hashable, Identifiable {
     var name: String
     var kind: Kind
 
+    var isImportedSource: Bool {
+        id.hasPrefix(ListeningLog.importedDevicePrefix)
+    }
+
     var icon: String {
+        if isImportedSource { return "square.and.arrow.down.on.square" }
         switch kind {
         case .mac: return "laptopcomputer"
         case .iPhone: return "iphone"
@@ -111,6 +116,8 @@ final class ListeningLog: ObservableObject {
                                      device: .current)
     /// Shorter listens are skips: not kept at all.
     nonisolated static let minimumSeconds: TimeInterval = 5
+    /// Virtual device ID prefix for external platform / file imported snapshots.
+    nonisolated static let importedDevicePrefix = "import-"
 
     private enum Operation {
         case upsert(ListeningEvent, Track)
@@ -227,6 +234,62 @@ final class ListeningLog: ObservableObject {
             Self.write(data, to: file)
         }
         return snapshot
+    }
+
+    /// Merges an external imported platform or file snapshot into `others[snapshot.device.id]`
+    /// without ever touching this device's own recording (`own`), preserving historical events
+    /// across re-syncs while deduplicating by deterministic event UUID.
+    @discardableResult
+    func upsertExternalSnapshot(_ incoming: ListeningLogSnapshot) async -> ListeningLogSnapshot {
+        await load()
+        guard incoming.device.id != device.id else { return own }
+        var merged = others[incoming.device.id] ?? ListeningLogSnapshot(
+            device: incoming.device,
+            updatedAt: incoming.updatedAt,
+            tracks: [],
+            events: []
+        )
+        merged.device = incoming.device
+        merged.updatedAt = max(merged.updatedAt, incoming.updatedAt)
+
+        var tracksByID: [Int: Track] = Dictionary(uniqueKeysWithValues: merged.tracks.map { ($0.id, $0) })
+        for track in incoming.tracks {
+            tracksByID[track.id] = track
+        }
+        var eventsByID: [UUID: ListeningEvent] = Dictionary(uniqueKeysWithValues: merged.events.map { ($0.id, $0) })
+        for event in incoming.events where event.seconds >= Self.minimumSeconds {
+            if let existing = eventsByID[event.id], existing.seconds >= event.seconds { continue }
+            eventsByID[event.id] = event
+        }
+        merged.tracks = Array(tracksByID.values)
+        merged.events = eventsByID.values.sorted { $0.startedAt < $1.startedAt }
+
+        others[merged.device.id] = merged
+        merged.tracks.forEach { PlatformCatalogStore.shared.restore($0) }
+        publish()
+
+        if let data = try? merged.encoded() {
+            let file = directory.appendingPathComponent(merged.fileName)
+            let previous = writing
+            writing = Task.detached(priority: .utility) {
+                await previous?.value
+                Self.write(data, to: file)
+            }
+        }
+        return merged
+    }
+
+    /// Removes one imported virtual device snapshot from memory and disk without affecting local stats.
+    func removeExternalSnapshot(deviceID: String) async {
+        await load()
+        guard deviceID != device.id, let removed = others.removeValue(forKey: deviceID) else { return }
+        publish()
+        let file = directory.appendingPathComponent(removed.fileName)
+        let previous = writing
+        writing = Task.detached(priority: .utility) {
+            await previous?.value
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     func waitForPendingWrites() async { await writing?.value }

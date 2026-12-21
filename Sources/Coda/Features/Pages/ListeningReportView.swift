@@ -1,16 +1,28 @@
 import Charts
 import SwiftUI
+import UniformTypeIdentifiers
+
+enum ListeningReportSourceFilter: String, CaseIterable, Identifiable {
+    case all = "全部"
+    case localOnly = "仅本机"
+    case importedOnly = "仅导入"
+
+    var id: String { rawValue }
+}
 
 /// The listening report: how much, what and when this device (or every synced
 /// device) listened in a week, month, year or all time, with a shareable card.
 struct ListeningReportView: View {
     @ObservedObject private var log: ListeningLog
+    @ObservedObject private var importer = ListeningHistoryImporter.shared
     @State private var period: ListeningReportPeriod = .month
+    @State private var sourceFilter: ListeningReportSourceFilter = .all
     @State private var offset = 0
     /// Nil for every device.
     @State private var deviceID: String?
     @State private var palette = ReportGradient.fallback
     @State private var sharing = false
+    @State private var showImportSheet = false
     @State private var confirmsClear = false
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
@@ -24,9 +36,35 @@ struct ListeningReportView: View {
         self.showsDoneButton = showsDoneButton
     }
 
+    private var hasImportedEvents: Bool {
+        log.devices.contains(where: \.isImportedSource) || importer.hasImportedData
+    }
+
+    private var filteredEvents: [ListeningEvent] {
+        let base: [ListeningEvent]
+        if let id = deviceID {
+            base = log.events.filter { log.eventDevices[$0.id] == id }
+        } else {
+            switch sourceFilter {
+            case .all:
+                base = log.events
+            case .localOnly:
+                base = log.events.filter { event in
+                    guard let devID = log.eventDevices[event.id] else { return true }
+                    return !devID.hasPrefix(ListeningLog.importedDevicePrefix)
+                }
+            case .importedOnly:
+                base = log.events.filter { event in
+                    guard let devID = log.eventDevices[event.id] else { return false }
+                    return devID.hasPrefix(ListeningLog.importedDevicePrefix)
+                }
+            }
+        }
+        return base
+    }
+
     private var report: ListeningReport {
-        let events = deviceID.map { id in log.events.filter { log.eventDevices[$0.id] == id } } ?? log.events
-        return ListeningReport(events: events, tracks: log.tracks, period: period, offset: offset)
+        ListeningReport(events: filteredEvents, tracks: log.tracks, period: period, offset: offset)
     }
 
     /// The first period with listening, so the back arrow stops there.
@@ -76,9 +114,19 @@ struct ListeningReportView: View {
                 if !log.isLoaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
-                    EmptyStateView(icon: "chart.bar.xaxis", title: "这段时间还没有听歌记录",
-                                   subtitle: "播放歌曲后，这里会生成你的听歌报告")
-                        .frame(minHeight: 320)
+                    VStack(spacing: Theme.Spacing.component) {
+                        EmptyStateView(icon: "chart.bar.xaxis", title: "这段时间还没有听歌记录",
+                                       subtitle: "播放歌曲，或点击下方按钮一键同步网易云、酷狗、QQ、汽水等平台真实听歌记录")
+                        Button {
+                            showImportSheet = true
+                        } label: {
+                            Label("一键导入各平台真实听歌数据", systemImage: "square.and.arrow.down.on.square")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                    }
+                    .frame(minHeight: 320)
                 } else {
                     ListeningReportHero(report: report, label: periodLabel, palette: palette) { sharing = true }
                     ListeningTrendCard(report: report)
@@ -87,6 +135,9 @@ struct ListeningReportView: View {
                     topArtists(report)
                     if report.providers.count > 1 { ListeningProvidersCard(report: report) }
                     footer
+                }
+                if importer.hasImportedData {
+                    ImportedListeningArchiveSection(importer: importer, onManage: { showImportSheet = true })
                 }
             }
             .frame(maxWidth: 820, alignment: .leading)
@@ -112,6 +163,9 @@ struct ListeningReportView: View {
         .sheet(isPresented: $sharing) {
             ListeningReportShareSheet(report: report, label: periodLabel, palette: palette)
         }
+        .sheet(isPresented: $showImportSheet) {
+            ListeningHistoryImportSheet(log: log, importer: importer)
+        }
         .confirmationDialog("清除全部听歌记录？", isPresented: $confirmsClear, titleVisibility: .visible) {
             Button("清除", role: .destructive) { log.clear() }
         } message: {
@@ -134,6 +188,9 @@ struct ListeningReportView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                Button { showImportSheet = true } label: { ReportIconLabel(icon: "square.and.arrow.down") }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("导入各平台听歌数据")
                 Button { sharing = true } label: { ReportIconLabel(icon: "square.and.arrow.up") }
                     .buttonStyle(.pressable)
                     .disabled(report.isEmpty)
@@ -156,6 +213,17 @@ struct ListeningReportView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .frame(maxWidth: 420)
+
+            if hasImportedEvents && deviceID == nil {
+                Picker("数据来源", selection: $sourceFilter) {
+                    ForEach(ListeningReportSourceFilter.allCases) { item in
+                        Text(item.rawValue).tag(item)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 320)
+            }
 
             if period != .all {
                 HStack(spacing: Theme.Spacing.small) {
@@ -237,6 +305,9 @@ struct ListeningReportView: View {
 
     @ViewBuilder
     private var moreActions: some View {
+        Button { showImportSheet = true } label: {
+            Label("导入各平台真实听歌数据", systemImage: "square.and.arrow.down.on.square")
+        }
         Toggle(isOn: $settings.listeningStatsEnabled) {
             Label("记录听歌统计", systemImage: settings.listeningStatsEnabled ? "chart.bar.fill" : "leaf")
         }
@@ -788,5 +859,290 @@ private struct ListeningProvidersCard: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Cross-Platform Listening Archive & Import Sheet
+
+private struct ImportedListeningArchiveSection: View {
+    @ObservedObject var importer: ListeningHistoryImporter
+    let onManage: () -> Void
+    private let player = PlayerService.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("全平台听歌档案 & 历史常听总榜")
+                        .font(Theme.Typography.sectionTitle)
+                    Text("已自动融合进「聚合漫游 2.0」口味推荐引擎，且独立保存不覆盖本机统计")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("管理导入", action: onManage)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+            }
+
+            // Per-platform archive summary pills
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(importer.archives) { archive in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(archive.providerName)
+                                    .font(.subheadline.weight(.semibold))
+                                if let level = archive.level, level > 0 {
+                                    Text("Lv.\(level)")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Theme.accent.opacity(0.16), in: Capsule())
+                                        .foregroundStyle(Theme.accent)
+                                }
+                            }
+                            if let total = archive.listenSongsTotal, total > 0 {
+                                Text("平台累计听歌 \(total) 首")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.primary)
+                            }
+                            Text("最近 \(archive.recentEventCount) 条 · 常听 \(archive.topSongs.count) 首")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(12)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+            }
+
+            let topSongs = Array(importer.allTopSongs.prefix(20))
+            if !topSongs.isEmpty {
+                let allTracks = topSongs.map(\.track)
+                ReportCard {
+                    VStack(spacing: 0) {
+                        ForEach(Array(topSongs.enumerated()), id: \.element.id) { index, item in
+                            Button {
+                                player.play(tracks: allTracks, source: .none, startAt: item.track)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Text("\(index + 1)")
+                                        .font(.subheadline.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(index < 3 ? Theme.accent : .secondary)
+                                        .frame(width: 24, alignment: .trailing)
+                                    CachedAsyncImage(url: item.track.album.picUrl?.resizedImageURL(120), animated: false) {
+                                        Color.primary.opacity(0.08)
+                                    }
+                                    .frame(width: 42, height: 42)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.track.name)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                        Text("\(item.track.artistNames) · \(item.track.provider.shortName)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if item.playCount > 0 {
+                                        Text("\(item.playCount) 次")
+                                            .font(.caption.weight(.semibold).monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    } else if item.score > 0 {
+                                        Text("热度 \(item.score)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            if index < topSongs.count - 1 {
+                                Divider().padding(.leading, 78)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ListeningHistoryImportSheet: View {
+    @ObservedObject var log: ListeningLog
+    @ObservedObject var importer: ListeningHistoryImporter
+    @Environment(\.dismiss) private var dismiss
+    @State private var showFileImporter = false
+    @State private var statusBanner: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Button {
+                        Task {
+                            let summary = await importer.importAllSignedInPlatforms(log: log)
+                            if summary.succeededPlatforms.isEmpty {
+                                statusBanner = "没有检测到可导入数据的已登录平台（请先登录网易云、酷狗、QQ、汽水、波点或 YouTube Music）"
+                            } else {
+                                statusBanner = "已同步 \(summary.succeededPlatforms.joined(separator: "、"))：新增/合并 \(summary.totalRecentEventsImported) 条最近播放、\(summary.totalTopSongsImported) 首常听榜"
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if importer.isImporting {
+                                ProgressView().controlSize(.small)
+                                Text(importer.activePlatformLabel.map { "正在同步 \($0)…" } ?? "正在同步各平台听歌记录…")
+                            } else {
+                                Label("一键同步全部已登录平台听歌数据", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                                    .font(.headline)
+                            }
+                        }
+                    }
+                    .disabled(importer.isImporting)
+
+                    Button {
+                        showFileImporter = true
+                    } label: {
+                        Label("导入外部历史文件（Spotify JSON / CSV / Coda 备份）", systemImage: "doc.badge.plus")
+                    }
+                    .disabled(importer.isImporting)
+
+                    if let statusBanner {
+                        Text(statusBanner)
+                            .font(.caption)
+                            .foregroundStyle(Theme.accent)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } header: {
+                    Text("快速同步与导入")
+                } footer: {
+                    Text("自动拉取各已登录平台的最近播放历史、历史常听总榜与累计听歌数，以独立快照方式合并展示（绝不覆盖本机记录，重复同步自动去重），并立即喂给「聚合漫游 2.0」提升推荐精准度。")
+                }
+
+                let signedIn = importer.signedInImportableProviders()
+                let signedInIDs = Set(signedIn.map(\.rawValue))
+                if !signedIn.isEmpty {
+                    Section("已登录且支持同步的平台") {
+                        ForEach(signedIn, id: \.self) { provider in
+                            let archive = importer.archives.first(where: { $0.id == provider.rawValue })
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(provider.name)
+                                            .font(.subheadline.weight(.semibold))
+                                        if let total = archive?.listenSongsTotal, total > 0 {
+                                            Text("累计 \(total) 首")
+                                                .font(.caption2.weight(.medium))
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 2)
+                                                .background(Theme.accent.opacity(0.14), in: Capsule())
+                                                .foregroundStyle(Theme.accent)
+                                        }
+                                    }
+                                    if let archive {
+                                        Text("上次同步 \(archive.importedAt.formatted(date: .abbreviated, time: .shortened)) · 最近 \(archive.recentEventCount) 条 · 常听 \(archive.topSongs.count) 首")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("尚未导入历史数据")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                HStack(spacing: 6) {
+                                    Button("同步") {
+                                        Task {
+                                            statusBanner = await importer.importSinglePlatform(provider, into: log)
+                                        }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(importer.isImporting)
+
+                                    if let archive {
+                                        Button("移除", role: .destructive) {
+                                            Task {
+                                                await importer.removeArchive(archive, from: log)
+                                                statusBanner = "已移除「\(archive.providerName)」导入快照"
+                                            }
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .font(.caption)
+                                        .disabled(importer.isImporting)
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                let externalArchives = importer.archives.filter { !signedInIDs.contains($0.id) }
+                if !externalArchives.isEmpty {
+                    Section("其他已导入快照（文件或已退出账号）") {
+                        ForEach(externalArchives) { archive in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(archive.providerName)
+                                        .font(.subheadline.weight(.medium))
+                                    Text("最近播放 \(archive.recentEventCount) 条 · 常听榜 \(archive.topSongs.count) 首")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("移除", role: .destructive) {
+                                    Task {
+                                        await importer.removeArchive(archive, from: log)
+                                        statusBanner = "已移除「\(archive.providerName)」导入快照"
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption)
+                            }
+                        }
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("导入各平台真实听歌数据")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+            .fileImporter(
+                isPresented: $showFileImporter,
+                allowedContentTypes: [.json, .commaSeparatedText, .plainText],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    Task {
+                        do {
+                            let count = try await importer.importFile(at: url, into: log)
+                            statusBanner = "已成功从「\(url.lastPathComponent)」导入 \(count) 条听歌记录"
+                        } catch {
+                            statusBanner = "导入失败：\(error.localizedDescription)"
+                        }
+                    }
+                case .failure(let error):
+                    statusBanner = "选择文件失败：\(error.localizedDescription)"
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 560, minHeight: 520)
+        #endif
     }
 }

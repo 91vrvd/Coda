@@ -10,7 +10,7 @@ enum MusicServiceFeature: String, CaseIterable {
     case userPlaylists, likedSongs, favoriteChanges, collectionAlbums, collectionArtists
     case searchSongs, searchArtists, searchAlbums, searchPlaylists, searchSuggestions
     case albumDetail, artistDetail, artistAlbums, similarArtists
-    case playback, playbackReporting, audioQualities, lyrics, comments, commentChanges
+    case playback, playbackReporting, audioQualities, lyrics, comments, commentChanges, musicVideo
     case playlistCreation, playlistDeletion, playlistTrackAddition, playlistChanges, playlistSubscriptions, recentPlays, cloud, cloudChanges
 }
 

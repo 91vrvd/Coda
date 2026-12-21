@@ -54,6 +54,7 @@ struct PlaylistDetailView: View {
     // This page only sends playback commands; individual rows observe playback.
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var localFavorites = LocalFavoritesStore.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @State private var showFullDescription = false
@@ -379,9 +380,12 @@ struct PlaylistDetailView: View {
     }
 
     private func detailActions(_ detail: PlaylistDetail, horizontalPadding: CGFloat? = nil) -> some View {
-        PlaylistPrimaryActions(
-            isSaved: detail.subscribed || isOwnPlaylist,
-            canSave: canSubscribe(detail),
+        let canCloud = canSubscribe(detail)
+        let savedLocally = localFavorites.isSaved(kind: .playlist, id: detail.id)
+        let isSaved = detail.subscribed || isOwnPlaylist || savedLocally
+        return PlaylistPrimaryActions(
+            isSaved: isSaved,
+            canSave: canCloud || !isOwnPlaylist,
             canPlay: !playable.isEmpty,
             isSaving: isSubscribing,
             onToggleSaved: { toggleSubscribe(detail) },
@@ -486,7 +490,21 @@ struct PlaylistDetailView: View {
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
-        guard !isSubscribing, canSubscribe(detail) else { return }
+        guard !isSubscribing else { return }
+        if !canSubscribe(detail) {
+            guard !isOwnPlaylist else { return }
+            let nowSaved = localFavorites.toggle(
+                kind: .playlist,
+                id: detail.id,
+                provider: provider,
+                title: detail.name,
+                subtitle: detail.creator?.nickname ?? provider.name,
+                coverURL: detail.coverURL,
+                trackCount: detail.trackCount
+            )
+            ToastCenter.shared.show(nowSaved ? String(localized: "已本地收藏歌单（可在音乐库查看）") : String(localized: "已取消本地收藏"))
+            return
+        }
         let binding = MusicProviderContext.shared.authenticationKey
         let target = !detail.subscribed
         isSubscribing = true

@@ -11,9 +11,13 @@ import OSLog
 /// without touching the cached file.
 @MainActor
 final class LockScreenArtworkRequest {
+    enum Payload: Sendable {
+        case still(data: Data, useFaceFraming: Bool)
+        case motion(videoURL: URL)
+    }
+
     let id: UUID
-    private let data: Data
-    private let useFaceFraming: Bool
+    private let payload: Payload
     private var task: Task<URL?, Never>?
     private var isCancelled = false
     private static let logger = Logger(
@@ -23,8 +27,12 @@ final class LockScreenArtworkRequest {
 
     init(id: UUID, data: Data, useFaceFraming: Bool) {
         self.id = id
-        self.data = data
-        self.useFaceFraming = useFaceFraming
+        self.payload = .still(data: data, useFaceFraming: useFaceFraming)
+    }
+
+    init(id: UUID, motionVideoURL: URL) {
+        self.id = id
+        self.payload = .motion(videoURL: motionVideoURL)
     }
 
     @available(iOS 26.0, *)
@@ -32,17 +40,26 @@ final class LockScreenArtworkRequest {
         guard !isCancelled else { return nil }
         if task == nil {
             let requestID = id
-            let faceFraming = useFaceFraming
-            task = Task { [data] in
+            let payload = self.payload
+            task = Task {
                 do {
                     let url = try await withThrowingTaskGroup(of: URL.self) { group in
                         group.addTask {
-                            try await LockScreenArtworkStore.shared.prepare(
-                                data: data,
-                                useFaceFraming: faceFraming,
-                                requestID: requestID,
-                                onScreen: true
-                            )
+                            switch payload {
+                            case .still(let data, let faceFraming):
+                                return try await LockScreenArtworkStore.shared.prepare(
+                                    data: data,
+                                    useFaceFraming: faceFraming,
+                                    requestID: requestID,
+                                    onScreen: true
+                                )
+                            case .motion(let videoURL):
+                                return try await LockScreenArtworkStore.shared.prepareMotion(
+                                    videoURL: videoURL,
+                                    requestID: requestID,
+                                    onScreen: true
+                                )
+                            }
                         }
                         group.addTask {
                             try await Task.sleep(for: .seconds(25))

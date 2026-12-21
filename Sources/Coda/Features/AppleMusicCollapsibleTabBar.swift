@@ -231,6 +231,7 @@ struct AppleMusicCollapsibleTabBar: View {
         .frame(width: width, height: height)
         .clipped()
         .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true))
+        .blocksTouchPassThrough(in: Capsule())
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.09), radius: 12, y: 5)
     }
 
@@ -258,6 +259,7 @@ struct AppleMusicCollapsibleTabBar: View {
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.09), radius: 10, y: 4)
         }
         .buttonStyle(.plain)
+        .blocksTouchPassThrough(in: Circle())
         .accessibilityLabel("音乐库")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -322,6 +324,7 @@ struct AppleMusicCollapsibleTabBar: View {
         .contentShape(Capsule())
         .onTapGesture { openNowPlaying() }
         .simultaneousGesture(miniPlayerGesture)
+        .blocksTouchPassThrough(in: Capsule())
         .nowPlayingTransitionSource(in: transitionNamespace)
     }
 

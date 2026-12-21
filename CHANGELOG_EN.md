@@ -5,6 +5,39 @@
 
 ---
 
+## v1.5.0 (2026-12-21 · Multi-Platform Native HD MV Cinema, Cross-Platform Listening History Import, Searchable Feature Guide & 10 Community Fixes)
+
+A major cross-platform release uniting native edge-to-edge MV cinema, listening-history migration into Aggregate Roaming 2.0, a zero-overhead searchable in-app Feature Guide, battery-first defaults, and 10 community fixes:
+
+### Major New Features
+- **Multi-Platform Native HD Music Video Engine (OFF by Default for Battery & Thermal Safety)**:
+  - **Strict Opt-In & Zero-RAM Lazy Lifecycle**: Added a top-level **Multi-Platform MV Master Switch** in **Settings → Appearance, Lyrics & Interaction** (OFF by default; **Auto-Follow MV on Next Track** also defaults to OFF). `NowPlayingMVController` lazily allocates `AVPlayer` only while watching an MV and destroys it back to `nil` immediately on close, track switch, or switch-off — zero background RAM, zero network prefetch, zero heat when unused.
+  - **Landscape / iPad / Mac Full-Bleed Cinema MV**: Tapping the borderless `MV` button fills the screen edge-to-edge on pure black (zero red/colored side pillars, zero lyrics clutter) with a 1-tap **Fill / Original Aspect** toggle, multi-platform source switcher, resolution picker (480P / 720P / 1080P), native AirPlay casting, and a floating Liquid Glass playback dock that auto-hides after 2.5s.
+  - **Portrait Dual Mode (MV + Synced Lyrics / Pure Full-Screen MV)**: Portrait plays full-bleed MV behind scrolling lyrics; tapping `[❞]` hides lyrics AND smoothly fades out the square album cover so the unobstructed MV fills the portrait main screen (with top **Fill / Aspect / Landscape Fullscreen / Exit** controls and tap-to-hide playback HUD).
+  - **Strict Cross-Platform Matching & Quick Long-Press Menu**: Matches official studio MVs across NetEase, QQ Music, and Kugou with strict title/artist/duration scoring and **Switch MV (N)** selection; long-press `MV` (right-click on macOS) to toggle **Follow Track Audio vs. MV Original Audio**, fine-tune per-track video offset (`±0.5s / ±2.0s`), or launch immersive fullscreen (2s auto-hide HUD + AirPlay). Eliminated all cross-track dual-audio races and stale backdrop artwork colors.
+- **Cross-Platform Listening History Import (Feeds Aggregate Roaming 2.0)**:
+  - Tap the import button in **Listening Report** to sync recent plays and All-Time Top 100 from signed-in NetEase, Qishui, and Kugou accounts, or import Spotify JSON / CSV / Coda backup files (stored as deduplicated per-platform snapshots without overwriting local stats).
+  - Imported plays and Top 100 favorites feed directly into **Aggregate Roaming 2.0** (`UserTasteProfile`, Qishui `played_media`, and NetEase Heartbeat/Similar seed selection) for dramatically sharper recommendations.
+- **Searchable In-App Feature Guide & Encyclopedia (`Settings → Feature Guide`)**:
+  - Aggregates 24 feature tutorials and hidden gestures (long-press 🔥, long-press `MV`, portrait/landscape gestures, 3-tap Version Pure Vanilla Easter Egg, etc.) with real-time keyword search, hot tags, category filters, and collapsed-by-default clean cards (~35 KB static index, zero background memory or battery impact).
+- **Auto-Resume Playback on Launch & Battery-First Defaults**:
+  - Added optional **Auto-Resume Playback on Launch** (OFF by default; yields to calls/mic).
+  - **Three Power-Saving Defaults**: Multi-Platform MV, Song Transitions (Gapless / AutoMix), and Auto-Resume on Launch all default to **OFF** so daily playback stays ultra-light and cool out of the box.
+- **4-Layer High-Precision Chorus Locator**:
+  - Combines cross-platform NetEase official locked chorus timestamps, long-range repeated-lyric structure analysis, 1-second RMS acoustic energy profiling, and fallback heuristics.
+
+### 10 Community Fixes & Enhancements (Issues #4 / #25–#32 / #34)
+- **Lock Screen / Dynamic Island Return & Animated Artwork Sync (#4 / #25 / #28)**: Added explicit `UIApplicationSceneManifest` & deep-link foregrounding, and pushed animated cover frames live to Lock Screen.
+- **Apple Music Symmetric 3-Part Collapsed Bar & iPhone 17 Pro Max Touch Fix (#25 / #30)**: Resolved iOS 16.2 pass-through without breaking Liquid Glass button taps on iOS 26/27; restored the symmetric 3-part Apple Music collapsed bottom bar layout.
+- **Settings Quick Hub Tap Fix (#27)**: Hosted the Quick Hub sheet directly inside Settings to resolve iOS 16–27 modal presentation conflicts.
+- **1-Tap Album & Playlist Collection Favorites (#26)**: Added native favorite/unfavorite actions directly on Album and Playlist detail headers.
+- **GitHub Token Support for Custom Source Subscriptions (#32)**: Store an optional GitHub Personal Access Token in system Keychain to eliminate HTTP 403 anonymous rate-limit failures.
+- **Highest-Quality Priority Over Low-Bitrate Race (#29)**: Prevents fast low-bitrate sources from preempting lossless/high-res streams when highest quality is selected, plus per-track source memory.
+- **Export Buttons for Audio Cache & Offline Downloads (#31)**: Export cached or downloaded audio tracks directly alongside the delete buttons in Storage Settings.
+- **Fixed Local AI Stem Model Importer File Selection (#34)**: Split into dedicated **Import Model File (`.mlmodel / .mlpackage / .mlmodelc`)** and **Import Extracted Model Folder** actions with nested model discovery, fixing grayed-out picker items on iOS 17–27 / LiveContainer.
+
+---
+
 ## v1.4.0 (2026-12-19 · Aggregate Roaming 2.0 Taste Engine, Safari Capsule Live Lyrics Fix & Full-App 120Hz ProMotion + Low-Power Smoothness Overhaul)
 
 An architecture-level release focusing on personalized cross-platform roaming accuracy, consistent live bottom-bar lyrics, and effortless 120Hz ProMotion fluidity without removing any existing feature:

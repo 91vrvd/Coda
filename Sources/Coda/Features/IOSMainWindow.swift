@@ -22,6 +22,7 @@ private final class IOSRootChromeSettings: ObservableObject {
     @Published private(set) var appearance: AppAppearance
     @Published private(set) var enhancedFeaturesEnabled: Bool
     @Published private(set) var iosBottomBarStyle: IOSBottomBarStyle
+    @Published private(set) var appleMusicBarSymmetricCollapse: Bool
     @Published private(set) var safariBarScrollCollapseEnabled: Bool
     @Published private(set) var showMainWindowAmbientBackground: Bool
     @Published private(set) var mainWindowAmbientBackgroundIntensity: Double
@@ -33,6 +34,7 @@ private final class IOSRootChromeSettings: ObservableObject {
         appearance = s.appearance
         enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
         iosBottomBarStyle = s.iosBottomBarStyle
+        appleMusicBarSymmetricCollapse = s.appleMusicBarSymmetricCollapse
         safariBarScrollCollapseEnabled = s.safariBarScrollCollapseEnabled
         showMainWindowAmbientBackground = s.showMainWindowAmbientBackground
         mainWindowAmbientBackgroundIntensity = s.mainWindowAmbientBackgroundIntensity
@@ -42,6 +44,7 @@ private final class IOSRootChromeSettings: ObservableObject {
         s.$appearance.removeDuplicates().assign(to: &$appearance)
         s.$enhancedFeaturesEnabled.removeDuplicates().assign(to: &$enhancedFeaturesEnabled)
         s.$iosBottomBarStyle.removeDuplicates().assign(to: &$iosBottomBarStyle)
+        s.$appleMusicBarSymmetricCollapse.removeDuplicates().assign(to: &$appleMusicBarSymmetricCollapse)
         s.$safariBarScrollCollapseEnabled.removeDuplicates().assign(to: &$safariBarScrollCollapseEnabled)
         s.$showMainWindowAmbientBackground.removeDuplicates().assign(to: &$showMainWindowAmbientBackground)
         s.$mainWindowAmbientBackgroundIntensity.removeDuplicates().assign(to: &$mainWindowAmbientBackgroundIntensity)
@@ -906,20 +909,27 @@ public struct IOSMainWindow: View {
         return rootSettings.iosBottomBarStyle
     }
 
-    /// On iOS 26+, `.native` and `.appleMusicCollapsible` use Apple's genuine native Liquid Glass
-    /// `TabView` + `tabViewBottomAccessory` (with `.tabBarMinimizeBehavior(.onScrollDown)` driving silky
-    /// native morphing collapse). `.safariCompact` ALWAYS renders our custom Safari compact glass capsule
-    /// on all iOS versions (16–27). On iOS 16–18, `.appleMusicCollapsible` renders our custom collapsible bar.
+    /// On iOS 26+, `.native` uses Apple's native Liquid Glass `TabView`.
+    /// `.appleMusicCollapsible` uses our symmetric 3-piece `[推荐/探索] [迷你播控] [音乐库]` collapsible bar
+    /// by default (`appleMusicBarSymmetricCollapse == true`, Issue #30), or hands off to iOS 26's
+    /// native 2-piece collapse when the user turns symmetric collapse off.
+    /// `.safariCompact` always renders our Safari compact glass capsule across iOS 16–27.
     private var usesCustomBottomBar: Bool {
         if activeBottomBarStyle == .safariCompact {
             return true
         }
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            return false
+        if activeBottomBarStyle == .appleMusicCollapsible {
+            if rootSettings.appleMusicBarSymmetricCollapse {
+                return true
+            }
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                return false
+            }
+            #endif
+            return true
         }
-        #endif
-        return activeBottomBarStyle == .appleMusicCollapsible
+        return false
     }
 
     private var customBottomBarClearance: CGFloat {
@@ -1020,6 +1030,7 @@ public struct IOSMainWindow: View {
             })
             .modifier(FirstLaunchOnboarding())
             .modifier(RemoteAnnouncementHost())
+            .modifier(MusicVideoPresentationHost())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
     }
 

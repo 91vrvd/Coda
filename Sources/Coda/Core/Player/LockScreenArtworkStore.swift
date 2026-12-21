@@ -38,6 +38,73 @@ actor LockScreenArtworkStore {
         return SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
     }
 
+    nonisolated static func motionIdentifier(videoURL: URL) -> String {
+        let size = (try? videoURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let identity = Data("motion-3x4-v1:\(videoURL.lastPathComponent):\(size)".utf8)
+        return "m-" + SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func motionPreviewData(from videoURL: URL) async throws -> Data {
+        let key = Self.motionIdentifier(videoURL: videoURL)
+        if let cached = previewCache[key] { return cached }
+        let preview = try await encoder.previewData(fromVideoAt: videoURL)
+        previewCache[key] = preview
+        previewCacheOrder.removeAll { $0 == key }
+        previewCacheOrder.append(key)
+        while previewCacheOrder.count > 3 {
+            previewCache.removeValue(forKey: previewCacheOrder.removeFirst())
+        }
+        return preview
+    }
+
+    /// Prepares a real moving 3:4 `.mp4` from an Apple Music motion cover for iOS 26+ Lock Screen (#28).
+    func prepareMotion(
+        videoURL: URL,
+        requestID: UUID,
+        onScreen: Bool = false
+    ) async throws -> URL {
+        try Task.checkCancellation()
+        guard FileManager.default.fileExists(atPath: videoURL.path) else {
+            throw URLError(.fileDoesNotExist)
+        }
+        activeRequest = requestID
+        let directory = Self.cacheDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let key = Self.motionIdentifier(videoURL: videoURL)
+        let output = directory.appendingPathComponent(key).appendingPathExtension("mp4")
+        guard activeRequest == requestID else { throw CancellationError() }
+        activeFileURL = output
+        if onScreen { onScreenFileURL = output }
+
+        if FileManager.default.fileExists(atPath: output.path) {
+            try? touch(output)
+            try? trim(directory: directory)
+            return output
+        }
+
+        let partial = directory.appendingPathComponent("\(UUID().uuidString).partial.mp4")
+        defer { removeIfPresent(partial) }
+        try await encoder.conformMotionVideo(from: videoURL, to: partial)
+        try Task.checkCancellation()
+        guard activeRequest == requestID else { throw CancellationError() }
+        let size = try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard size > 0, size <= Self.maximumVideoBytes else {
+            throw URLError(.dataLengthExceedsMaximum)
+        }
+        if !FileManager.default.fileExists(atPath: output.path) {
+            try FileManager.default.moveItem(at: partial, to: output)
+        }
+        try? touch(output)
+        try? trim(directory: directory)
+        return output
+    }
+
+    func noteMotionArtworkPublished(videoURL: URL) {
+        onScreenFileURL = Self.cacheDirectory
+            .appendingPathComponent(Self.motionIdentifier(videoURL: videoURL))
+            .appendingPathExtension("mp4")
+    }
+
     func previewData(from data: Data, useFaceFraming: Bool) async throws -> Data {
         let key = Self.identifier(data: data, useFaceFraming: useFaceFraming)
         if let cached = previewCache[key] { return cached }

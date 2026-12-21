@@ -427,6 +427,7 @@ enum PlatformCapabilityContract {
         .init(name: "PlatformHighQualityPlaylists", features: [.highQualityPlaylists]) { $0 is any PlatformHighQualityPlaylists },
         .init(name: "PlatformRadarPlaylists", features: [.radarPlaylists]) { $0 is any PlatformRadarPlaylists },
         .init(name: "PlatformProfileStatistics", features: [.profileStatistics]) { $0 is any PlatformProfileStatistics },
+        .init(name: "PlatformMusicVideo", features: [.musicVideo]) { $0 is any PlatformMusicVideo },
         .init(name: "PlatformPlaylistEditing", features: [.playlistCreation, .playlistDeletion, .playlistTrackAddition]) {
             $0 is any PlatformPlaylistEditing
         },
@@ -644,6 +645,53 @@ protocol PlatformPlaylistCovers: MusicPlatform {
 @MainActor
 protocol PlatformArtistAliases: MusicPlatform {
     func artistAliases(id: Int) async throws -> [String]
+}
+
+struct MusicVideoVariant: Codable, Hashable, Identifiable, Sendable {
+    var id: String { "\(resolution):\(url.absoluteString)" }
+    let resolution: Int
+    let label: String
+    let url: URL
+    let headers: [String: String]
+
+    init(resolution: Int, label: String? = nil, url: URL, headers: [String: String] = [:]) {
+        self.resolution = resolution
+        self.label = label ?? "\(resolution)P"
+        self.url = url
+        self.headers = headers
+    }
+}
+
+struct MusicVideoStream: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let providerRaw: String
+    let title: String
+    let artist: String
+    let coverURL: String?
+    let duration: TimeInterval
+    let variants: [MusicVideoVariant]
+
+    var provider: MusicProvider? { MusicProvider(rawValue: providerRaw) }
+}
+
+struct MusicVideoSearchHit: Codable, Hashable, Identifiable, Sendable {
+    let id: String
+    let providerRaw: String
+    let title: String
+    let artist: String
+    let coverURL: String?
+    let duration: TimeInterval
+    var isOfficialDirect: Bool = false
+
+    var provider: MusicProvider? { MusicProvider(rawValue: providerRaw) }
+}
+
+/// `.musicVideo`: resolves playable HD music video streams and searches MVs (`media.mv@1`).
+@MainActor
+protocol PlatformMusicVideo: MusicPlatform {
+    func musicVideo(for track: Track, preferredResolution: Int) async throws -> MusicVideoStream?
+    func searchMusicVideos(keyword: String, artist: String?, limit: Int) async throws -> [MusicVideoSearchHit]
+    func musicVideo(byID mvID: String, title: String, artist: String, coverURL: String?, duration: TimeInterval, preferredResolution: Int) async throws -> MusicVideoStream?
 }
 
 extension MusicLibrary {

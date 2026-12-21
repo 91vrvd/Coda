@@ -592,6 +592,7 @@ struct StemModelsManagementPage: View {
     @State private var customKey: String = SeparationSettings.customAPIKey ?? ""
     @State private var customModel: String = SeparationSettings.customModel
     @State private var showFileImporter = false
+    @State private var showFolderImporter = false
     @State private var importError: String?
 
     var body: some View {
@@ -699,7 +700,13 @@ struct StemModelsManagementPage: View {
                 Button {
                     showFileImporter = true
                 } label: {
-                    Label("导入本地 CoreML 模型（.mlpackage / .mlmodelc）", systemImage: "square.and.arrow.down")
+                    Label("导入本地模型文件（.mlmodel / .mlpackage / .mlmodelc）", systemImage: "doc.badge.plus")
+                }
+
+                Button {
+                    showFolderImporter = true
+                } label: {
+                    Label("导入已解压模型文件夹（含 .mlmodelc / .mlpackage 目录）", systemImage: "folder.badge.plus")
                 }
 
                 if let importError {
@@ -723,6 +730,15 @@ struct StemModelsManagementPage: View {
                         .foregroundStyle(.secondary)
                 }
 
+                Button {
+                    Task {
+                        await CacheExportService.exportStemCacheInteractive()
+                    }
+                } label: {
+                    Label("导出伴奏与分轨音频", systemImage: "square.and.arrow.up")
+                }
+                .disabled(manager.stemCacheBytes == 0)
+
                 Button(role: .destructive) {
                     manager.clearStemCache()
                 } label: {
@@ -735,23 +751,34 @@ struct StemModelsManagementPage: View {
         .onAppear { manager.refreshStates() }
         .fileImporter(
             isPresented: $showFileImporter,
-            allowedContentTypes: [.folder, .item],
+            allowedContentTypes: [.item, .data, .zip, .archive, .package],
             allowsMultipleSelection: false
         ) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else { return }
-                Task {
-                    do {
-                        _ = try await manager.importLocalModel(from: url)
-                        importError = nil
-                    } catch {
-                        importError = error.localizedDescription
-                    }
+            handleModelImportResult(result)
+        }
+        .fileImporter(
+            isPresented: $showFolderImporter,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            handleModelImportResult(result)
+        }
+    }
+
+    private func handleModelImportResult(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            Task {
+                do {
+                    _ = try await manager.importLocalModel(from: url)
+                    importError = nil
+                } catch {
+                    importError = error.localizedDescription
                 }
-            case .failure(let error):
-                importError = error.localizedDescription
             }
+        case .failure(let error):
+            importError = error.localizedDescription
         }
     }
 

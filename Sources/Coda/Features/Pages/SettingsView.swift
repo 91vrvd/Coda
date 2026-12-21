@@ -24,6 +24,7 @@ enum SettingsPage: Hashable {
     case sync
     case runLog
     case sponsor
+    case featureGuide
     case about
     case licenses
 }
@@ -44,6 +45,9 @@ struct SettingsView: View {
     #if os(iOS)
     /// Edit mode for the Form, read by the account cards.
     @State private var editMode: EditMode = .inactive
+    /// Presents the Quick Hub directly inside the Settings sheet so tapping the top-left
+    /// puzzle button works reliably on iOS 16–27 without colliding with parent sheet state (#27).
+    @State private var showQuickHubSheet = false
     #endif
 
     var body: some View {
@@ -59,11 +63,12 @@ struct SettingsView: View {
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        StudioQuickHubController.shared.open()
+                        showQuickHubSheet = true
                     } label: {
                         Image(systemName: "puzzlepiece.extension.fill")
                     }
                     .accessibilityLabel("快捷插件面板")
+                    .accessibilityIdentifier("settingsQuickHubButton")
                 }
                 #else
                 ToolbarItem(placement: .navigation) {
@@ -79,6 +84,14 @@ struct SettingsView: View {
         }
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
         .modifier(StudioSettingsPresenter(presentation: studioPresentation))
+        #if os(iOS)
+        .sheet(isPresented: $showQuickHubSheet) {
+            StudioQuickHubSheet()
+                .environmentObject(PlayerService.shared)
+                .environmentObject(settings)
+                .environmentObject(AccountStore.shared)
+        }
+        #endif
     }
 
     private var settingsForm: some View {
@@ -188,6 +201,13 @@ struct SettingsView: View {
             SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义", systemImage: "square.grid.2x2") {
                 Text("已选 \(settings.playerActionBarItems.count) 项")
             }
+            settingsToggleRow(
+                "开启多平台 MV 视频功能（性能/省电总开关）",
+                detail: settings.mvFeatureEnabled
+                    ? "已开启：观看 MV 会额外占用解码性能与电量；不点 MV 时零加载，关闭总开关可彻底释放 MV 内存更省电降温"
+                    : "默认关闭：彻底释放 MV 播放器与缓存并隐藏 MV 入口，日常听歌更轻快省电不发烫（需要看 MV 时打开即可）",
+                isOn: $settings.mvFeatureEnabled
+            )
             #if os(macOS)
             SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
             #endif
@@ -235,6 +255,9 @@ struct SettingsView: View {
                 Text(settings.lowPowerMode ? "轻量省电" : "增强版")
             }
             SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
+            SettingsPageLink(page: .featureGuide, title: "使用说明与功能百科", systemImage: "book.pages.fill") {
+                Text("搜关键词")
+            }
             SettingsPageLink(page: .sponsor, title: "赞助支持与专属定制", systemImage: "heart.circle.fill") {
                 Text("爱发电")
             }
@@ -281,6 +304,7 @@ struct SettingsPageView: View {
         case .sync: SyncSettingsPage()
         case .runLog: RunLogView()
         case .sponsor: SponsorSupportView()
+        case .featureGuide: FeatureGuidePage()
         case .about: AboutSettingsPage()
         case .licenses: OpenSourceLicensesView()
         }
@@ -444,6 +468,16 @@ private struct GeneralSettingsPage: View {
             }
 
             if settings.enhancedFeaturesEnabled {
+                Section("启动与续播") {
+                    settingsToggleRow(
+                        "打开应用自动继续播放",
+                        detail: "默认关闭；开启后每次打开 App 会自动从上次听到的歌曲与进度无缝继续播放（通话或麦克风占用时自动避让）",
+                        isOn: $settings.autoPlayOnLaunchEnabled
+                    )
+                }
+            }
+
+            if settings.enhancedFeaturesEnabled {
                 #if os(iOS)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     Section {
@@ -465,7 +499,20 @@ private struct GeneralSettingsPage: View {
                                 isOn: $settings.safariBarScrollCollapseEnabled
                             )
                             if settings.iosBottomBarStyle == .appleMusicCollapsible {
-                                if #unavailable(iOS 26.0) {
+                                if #available(iOS 26.0, *) {
+                                    settingsToggleRow(
+                                        "收缩时保持对称三段式（左/中/右）",
+                                        detail: "默认开启：下滑收缩为对称的「左侧主按钮 + 居中播放胶囊 + 右侧音乐库」三段结构；关闭后切换为 iOS 26 系统自带二段式收缩",
+                                        isOn: $settings.appleMusicBarSymmetricCollapse
+                                    )
+                                }
+                                let usesCustomCollapsible: Bool = {
+                                    if #available(iOS 26.0, *) {
+                                        return settings.appleMusicBarSymmetricCollapse
+                                    }
+                                    return true
+                                }()
+                                if usesCustomCollapsible {
                                     settingsToggleRow(
                                         "底栏显示独立「搜索」标签",
                                         detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
@@ -631,7 +678,7 @@ private struct GeneralSettingsPage: View {
             Section {
                 settingsToggleRow(
                     "动态封面（Apple Music 多区匹配）",
-                    detail: "自动跨区匹配 Apple Music（中/港/美）官方动态视频封面并在播放页循环展示，省电模式自动暂停",
+                    detail: "自动跨区匹配 Apple Music（中/港/美）官方动态视频封面并在播放页及 iOS 26+ 锁屏循环展示，省电模式自动暂停",
                     isOn: $settings.motionCoverEnabled
                 )
                 if settings.enhancedFeaturesEnabled && settings.motionCoverEnabled {
@@ -650,6 +697,59 @@ private struct GeneralSettingsPage: View {
                 }
             } header: {
                 Text("动态封面")
+            }
+
+            if settings.enhancedFeaturesEnabled {
+                Section {
+                    settingsToggleRow(
+                        "多平台原生 MV 播放引擎",
+                        detail: "在播放页底栏显示透明「MV」按钮（支持网易云、QQ 音乐、酷狗精准跨平台匹配与多版本切换；长按底栏「MV」可直接一键开启嵌入 MV、切动态背景或切换 MV 原声音轨）",
+                        isOn: $settings.mvFeatureEnabled
+                    )
+                    if settings.mvFeatureEnabled {
+                        Picker("点按「MV」默认方式", selection: $settings.mvPresentationStyle) {
+                            ForEach(MVPresentationStyle.allCases) { style in
+                                Text(style.displayName).tag(style)
+                            }
+                        }
+                        settingsToggleRow(
+                            "MV 实时同步进度条与歌词",
+                            detail: "开启后无论是横版影院融入 MV 还是竖屏全幅 MV，都会自动对齐当前播放时间；拖动进度条、点击高潮或暂停/恢复时实时联动",
+                            isOn: $settings.mvSyncWithLyricsAndProgress
+                        )
+                        settingsToggleRow(
+                            "切歌时自动跟随播放下一首 MV",
+                            detail: "默认关闭（更省电不发烫）：切歌自动退出 MV 并彻底释放视频内存回到封面/歌词；开启后切歌自动切到下一首 MV",
+                            isOn: $settings.mvAutoFollowNextTrack
+                        )
+                        Picker("MV 声音来源", selection: $settings.mvAudioSourceMode) {
+                            ForEach(MVAudioSourceMode.allCases) { mode in
+                                Text(mode.displayName).tag(mode)
+                            }
+                        }
+                        Picker("MV 默认清晰度", selection: $settings.mvPreferredQuality) {
+                            ForEach(MVPreferredQuality.allCases) { q in
+                                Text(q.displayName).tag(q)
+                            }
+                        }
+                        settingsToggleRow(
+                            "将 MV 自动作为播放页动态背景",
+                            detail: "默认关闭；开启后竖屏播放有 MV 的歌曲时自动以全幅 MV 作为实时同步动态背景（开启嵌入 MV、省电模式、退后台或 Folia 舞台时自动让位暂停）",
+                            isOn: $settings.mvAsDynamicBackgroundEnabled
+                        )
+                        SettingsPageLink(
+                            page: .playerActionBar,
+                            title: "自定义播放页底栏「MV」按钮位置",
+                            systemImage: "slider.horizontal.below.rectangle"
+                        ) {
+                            Text(settings.playerActionBarItems.contains(.mv) ? "已加入底栏" : "未显示")
+                        }
+                    }
+                } header: {
+                    Text("MV 视频与动态背景")
+                } footer: {
+                    Text("小提示：横屏/电脑端开启「嵌入播放页」可将 MV 直接融合在播放页内并与歌词同步；若某首歌曲音源失效或希望听 Live 现场原声，可长按底栏「MV」一键切为「直接使用 MV 原声音轨」。")
+                }
             }
         }
         .settingsPageTitle(settings.enhancedFeaturesEnabled ? "通用、底栏与显示" : "通用")
@@ -702,7 +802,7 @@ private struct LyricsAndStageSettingsPage: View {
             LyricFontSettings()
 
             Section("歌词分享卡片（长按歌词生成）") {
-                TextField("自定义署名（默认 \(AppAboutInfo.customAccountHandle)，留空则隐藏）", text: $settings.lyricShareCustomSignature)
+                TextField("自定义署名（默认 7obu，留空则隐藏）", text: $settings.lyricShareCustomSignature)
                 LabeledContent("作者固定标识") {
                     Text(AppAboutInfo.fixedGitHubWatermark)
                         .font(.callout.weight(.semibold).monospaced())
@@ -872,6 +972,7 @@ private struct PowerDiagnosticsSettingsPage: View {
 
 private struct CustomSourcesSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var trackSourcePrefs = TrackSourcePreferenceStore.shared
     @StateObject private var presentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
 
@@ -882,10 +983,23 @@ private struct CustomSourcesSettingsPage: View {
                 if settings.enhancedFeaturesEnabled {
                     Section("音源解析策略") {
                         settingsToggleRow(
+                            "最高音质优先（多源比对择优 + 单曲记忆）",
+                            detail: "自动模式请求无损/Hi-Res/母带时，耐心等待自定义源返回更高音质而不被官方 320K 抢先截胡；并自动记住你手动切过的高音质音源，下次播放直接沿用",
+                            isOn: $settings.preferHighestQualityOverSpeed
+                        )
+                        settingsToggleRow(
                             "优先使用歌曲所属原平台音源",
                             detail: "开启后先请求歌曲原属平台的官方高清流，满足期望音质则直接秒播、不额外消耗自定义源额度；不满足时再并发竞速其他平台与自定义源",
                             isOn: $settings.preferOriginPlatformSource
                         )
+                        if trackSourcePrefs.count > 0 {
+                            Button(role: .destructive) {
+                                trackSourcePrefs.clearAll()
+                                ToastCenter.shared.show("已清除所有单曲音源记忆")
+                            } label: {
+                                Label("清除单曲音源记忆（\(trackSourcePrefs.count) 首）", systemImage: "arrow.counterclockwise")
+                            }
+                        }
                     }
                 }
                 CustomSourcesSection(presentation: presentation)

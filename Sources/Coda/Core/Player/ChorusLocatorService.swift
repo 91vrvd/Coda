@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Foundation
 import SwiftUI
@@ -10,6 +11,7 @@ struct ChorusSegment: Equatable, Sendable {
     enum Source: String, Sendable {
         case official = "官方副歌"
         case lyrics = "歌词识别"
+        case audioEnergy = "声学高潮"
         case estimated = "智能高潮"
     }
 
@@ -379,14 +381,14 @@ final class ChorusLocatorService: ObservableObject {
         previewArmTask = Task { @MainActor [weak self] in
             guard let self else { return }
             if waitForRefinement {
-                // Allow a brief window (<= 360ms) for NetEase official chorus timestamps or cached lyrics
-                // to arrive so the very first jump lands directly on the exact chorus without double-seeking.
-                let maxWaitSteps = track.provider == .netease ? 9 : 4
+                // Allow up to ~750ms for cross-platform official chorus timestamps (NetEase / 汽水 / 酷狗 / QQ)
+                // or lyric/acoustic chorus analysis so the first jump lands directly on beat 1 of the chorus.
+                let maxWaitSteps = 15
                 for _ in 0..<maxWaitSteps {
                     if Task.isCancelled { return }
-                    if track.provider == .netease, self.cache[trackID]?.source == .official { break }
-                    if track.provider != .netease, self.cache[trackID]?.source == .lyrics { break }
-                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    if self.cache[trackID]?.source == .official { break }
+                    if self.cache[trackID]?.source == .lyrics && track.provider != .netease && self.resolveTask == nil { break }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
                 }
             }
             guard !Task.isCancelled,
@@ -420,7 +422,7 @@ final class ChorusLocatorService: ObservableObject {
 
     private func resolvedBestSegment(for track: Track, duration: TimeInterval, lyrics: ParsedLyrics?) -> ChorusSegment {
         if let existing = segment(for: track.id),
-           existing.source == .official || existing.source == .lyrics {
+           existing.source == .official || existing.source == .lyrics || existing.source == .audioEnergy {
             return existing
         }
         if let fromLyrics = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name) {
@@ -510,6 +512,7 @@ final class ChorusLocatorService: ObservableObject {
 
     private func scheduleResolve(track: Track?, lyrics: ParsedLyrics?, duration: TimeInterval) {
         resolveTask?.cancel()
+        resolveTask = nil
         guard let track else {
             currentSegment = nil
             return
@@ -519,29 +522,104 @@ final class ChorusLocatorService: ObservableObject {
             return
         }
 
-        // Instant hit if we already have an official or lyric-verified entry cached.
-        if let cached = cache[track.id],
-           cached.source == .official || (cached.source == .lyrics && track.provider != .netease) {
+        // Instant hit if we already have an official verified chorus cached.
+        if let cached = cache[track.id], cached.source == .official {
             currentSegment = cached
             return
         }
 
-        // Immediate offline lyric or golden-section estimate so UI marker appears without waiting on network.
-        let instant = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name)
-            ?? Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
-        store(instant)
-        currentSegment = instant
+        // Immediate offline structural lyric chorus or golden-section estimate so UI marker appears instantly.
+        let lyricMatch = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name)
+        let instant = lyricMatch ?? Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
+        if cache[track.id] == nil || (cache[track.id]?.source == .estimated && instant.source != .estimated) {
+            store(instant)
+            currentSegment = instant
+        } else if let existing = cache[track.id] {
+            currentSegment = existing
+        }
 
-        // For NetEase tracks, asynchronously upgrade to exact official millisecond chorus timestamps.
-        guard track.provider == .netease, track.id > 0 else { return }
         let trackID = track.id
+        let trackTitle = track.name
+        let trackArtist = track.artistNames
+        let trackProvider = track.provider
+        let hadLyricMatch = lyricMatch != nil
+        let snapshotLyrics = lyrics
+
         resolveTask = Task { [weak self] in
-            guard let official = await Self.fetchOfficialNeteaseChorus(songID: trackID, duration: duration),
-                  !Task.isCancelled else { return }
+            // 1. Official millisecond chorus lookup across ALL platforms:
+            //    - NetEase tracks query directly by song ID.
+            //    - Non-NetEase tracks (汽水 / 酷狗 / QQ / Spotify / 本地) strictly cross-match
+            //      on NetEase by (title + artist + duration ±4.5s, rejecting covers) to retrieve
+            //      human-locked `ugcLocked` official chorus timestamps!
+            var official: ChorusSegment?
+            if trackProvider == .netease && trackID > 0 {
+                official = await Self.fetchOfficialNeteaseChorus(songID: trackID, targetTrackID: trackID, duration: duration)
+            } else {
+                official = await Self.fetchCrossPlatformOfficialChorus(
+                    trackID: trackID,
+                    title: trackTitle,
+                    artist: trackArtist,
+                    duration: duration
+                )
+            }
+            guard !Task.isCancelled else { return }
+
+            if let official {
+                await MainActor.run { [weak self] in
+                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
+                    let wasEstimated = (self.currentSegment?.source == .estimated)
+                    self.store(official)
+                    self.currentSegment = official
+                    // If chorus-preview had already jumped on an estimated guess and official arrived
+                    // right after, smoothly refine to the verified official chorus start.
+                    if wasEstimated,
+                       self.activePreviewWindow?.trackID == trackID,
+                       !self.isFullSongOverrideForCurrentTrack,
+                       PlayerService.shared.isPlaying {
+                        let player = PlayerService.shared
+                        let liveDur = Self.effectiveDuration(track: player.currentTrack, playerDuration: player.duration)
+                        if let updatedWindow = Self.computePreviewWindow(
+                            segment: official,
+                            trackDuration: liveDur,
+                            configuredDurationSeconds: SettingsManager.shared.chorusPreviewDurationSeconds
+                        ), abs(player.livePlaybackTime - updatedWindow.startTime) > 4.0 {
+                            self.performInternalSeek(to: updatedWindow.startTime, in: player)
+                            self.activePreviewWindow = updatedWindow
+                            self.previewRemainingSeconds = max(1, Int(ceil(updatedWindow.endTime - updatedWindow.startTime)))
+                        }
+                    }
+                    self.resolveTask = nil
+                }
+                return
+            }
+
+            // 2. If neither official chorus nor structural lyric repetition matched, analyze real
+            //    acoustic RMS energy + pre-chorus contrast on cached/local audio if available.
+            if !hadLyricMatch,
+               let cachedEntry = try? await AudioCache.shared.bestEntry(for: trackID),
+               !Task.isCancelled,
+               let acoustic = await Self.detectFromAudioEnergy(
+                   fileURL: cachedEntry.fileURL,
+                   trackID: trackID,
+                   duration: duration,
+                   lyrics: snapshotLyrics
+               ),
+               !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
+                    if self.cache[trackID]?.source != .official && self.cache[trackID]?.source != .lyrics {
+                        self.store(acoustic)
+                        self.currentSegment = acoustic
+                    }
+                    self.resolveTask = nil
+                }
+                return
+            }
+
             await MainActor.run { [weak self] in
-                guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
-                self.store(official)
-                self.currentSegment = official
+                if self?.resolveTask != nil {
+                    self?.resolveTask = nil
+                }
             }
         }
     }
@@ -563,9 +641,13 @@ final class ChorusLocatorService: ObservableObject {
         return 0
     }
 
-    // MARK: - Layer 1: NetEase Official Millisecond Chorus API
+    // MARK: - Layer 1: Cross-Platform Official Millisecond Chorus API
 
-    nonisolated static func fetchOfficialNeteaseChorus(songID: Int, duration: TimeInterval) async -> ChorusSegment? {
+    nonisolated static func fetchOfficialNeteaseChorus(
+        songID: Int,
+        targetTrackID: Int? = nil,
+        duration: TimeInterval
+    ) async -> ChorusSegment? {
         guard songID > 0,
               let url = URL(string: "https://interface.music.163.com/api/song/chorus?ids=%5B\(songID)%5D") else {
             return nil
@@ -577,7 +659,100 @@ final class ChorusLocatorService: ObservableObject {
               (200..<300).contains(http.statusCode) else {
             return nil
         }
-        return parseOfficialChorusJSON(data, trackID: songID, duration: duration)
+        return parseOfficialChorusJSON(data, trackID: targetTrackID ?? songID, duration: duration)
+    }
+
+    /// Resolves official millisecond chorus timestamps for tracks from ANY platform (汽水 / 酷狗 / QQ /
+    /// 波点 / Spotify / 本地) by strictly matching the recording on NetEase (title + artist + duration ±4.5s,
+    /// rejecting covers/remixes) and querying `/api/song/chorus`.
+    nonisolated static func fetchCrossPlatformOfficialChorus(
+        trackID: Int,
+        title: String,
+        artist: String,
+        duration: TimeInterval
+    ) async -> ChorusSegment? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, duration > 15 else { return nil }
+        let primaryArtist = artist.components(separatedBy: CharacterSet(charactersIn: "/、,&")).first?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let query = [cleanTitle, primaryArtist].filter { !$0.isEmpty }.joined(separator: " ")
+        guard let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: "https://music.163.com/api/search/get?s=\(encoded)&type=1&limit=8") else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue("https://music.163.com/", forHTTPHeaderField: "Referer")
+        guard let (data, response) = try? await session.data(for: request),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            return nil
+        }
+
+        struct SearchArtist: Decodable { let name: String? }
+        struct SearchSong: Decodable {
+            let id: Int
+            let name: String
+            let duration: Double?
+            let artists: [SearchArtist]?
+        }
+        struct SearchResult: Decodable { let songs: [SearchSong]? }
+        struct SearchPayload: Decodable { let result: SearchResult? }
+
+        guard let payload = try? JSONDecoder().decode(SearchPayload.self, from: data),
+              let songs = payload.result?.songs, !songs.isEmpty else {
+            return nil
+        }
+
+        let targetBase = MusicVideoMatchScorer.baseTitleWithoutParens(cleanTitle)
+        let targetArtists = MusicVideoMatchScorer.artistTokens(artist)
+        let coverWords = ["原唱", "翻唱", "cover", "dj", "remix", "伴奏", "铃声", "吉他", "钢琴"]
+        let trackLower = cleanTitle.lowercased()
+
+        // Rank strictly matched NetEase songs (reject covers & duration mismatches > 4.5s)
+        var candidates: [(id: Int, score: Int)] = []
+        for song in songs {
+            let candBase = MusicVideoMatchScorer.baseTitleWithoutParens(song.name)
+            guard !candBase.isEmpty else { continue }
+            let titleExact = (candBase == targetBase)
+            let titleClose = !titleExact && min(candBase.count, targetBase.count) >= 2
+                && max(candBase.count, targetBase.count) <= Int(Double(min(candBase.count, targetBase.count)) * 1.5)
+                && (candBase.contains(targetBase) || targetBase.contains(candBase))
+            guard titleExact || titleClose else { continue }
+
+            let candLower = song.name.lowercased()
+            if coverWords.contains(where: { candLower.contains($0) && !trackLower.contains($0) }) {
+                continue
+            }
+
+            // Duration MUST align closely (<= 4.5s) so timestamps map onto the exact same audio master!
+            if let durMS = song.duration, durMS > 10_000 {
+                let diff = abs((durMS / 1000.0) - duration)
+                guard diff <= 4.5 else { continue }
+            }
+
+            let candArtistStr = (song.artists ?? []).compactMap(\.name).joined(separator: " / ")
+            let candArtists = MusicVideoMatchScorer.artistTokens(candArtistStr)
+            let artistMatched = targetArtists.isEmpty || targetArtists.contains { ta in
+                candArtists.contains { ca in
+                    ta == ca || (min(ta.count, ca.count) >= 2 && (ta.contains(ca) || ca.contains(ta)))
+                }
+            }
+            guard artistMatched else { continue }
+
+            var score = titleExact ? 80 : 50
+            if let durMS = song.duration, abs((durMS / 1000.0) - duration) <= 1.5 { score += 20 }
+            candidates.append((song.id, score))
+        }
+
+        candidates.sort { $0.score > $1.score }
+        for cand in candidates.prefix(2) {
+            if Task.isCancelled { return nil }
+            if let official = await fetchOfficialNeteaseChorus(songID: cand.id, targetTrackID: trackID, duration: duration) {
+                return official
+            }
+        }
+        return nil
     }
 
     nonisolated static func parseOfficialChorusJSON(_ data: Data, trackID: Int, duration: TimeInterval) -> ChorusSegment? {
@@ -585,6 +760,7 @@ final class ChorusLocatorService: ObservableObject {
             let id: Int?
             let startTime: Double?
             let endTime: Double?
+            let ugcLocked: Int?
         }
         struct Payload: Decodable {
             let code: Int?
@@ -593,7 +769,8 @@ final class ChorusLocatorService: ObservableObject {
         }
         guard let decoded = try? JSONDecoder().decode(Payload.self, from: data) else { return nil }
         let entries = decoded.chorus ?? decoded.data ?? []
-        guard let first = entries.first,
+        let sorted = entries.sorted { ($0.ugcLocked ?? 0) > ($1.ugcLocked ?? 0) }
+        guard let first = sorted.first,
               let startMS = first.startTime,
               startMS.isFinite else {
             return nil
@@ -605,7 +782,7 @@ final class ChorusLocatorService: ObservableObject {
         return ChorusSegment(trackID: trackID, startTime: startSec, endTime: endSec, source: .official)
     }
 
-    // MARK: - Layer 2: Universal Offline Lyric Chorus Repetition Detector
+    // MARK: - Layer 2: Upgraded Structural Stanza + Fuzzy Repetition Lyric Chorus Detector
 
     nonisolated static func detectFromLyrics(
         trackID: Int,
@@ -615,53 +792,89 @@ final class ChorusLocatorService: ObservableObject {
     ) -> ChorusSegment? {
         guard let lines = lyrics?.lines, lines.count >= 6, duration > 25 else { return nil }
 
-        let normalizedTitle = normalizeLine(trackTitle)
+        let normalizedTitle = normalizeLine(MusicVideoMatchScorer.baseTitleWithoutParens(trackTitle))
         var cleaned: [(time: TimeInterval, key: String)] = []
         cleaned.reserveCapacity(lines.count)
         for line in lines {
             guard line.time.isFinite, line.time >= 0, line.time < duration - 4 else { continue }
             let norm = normalizeLine(line.text)
-            guard norm.count >= 4, !isCreditLine(line.text) else { continue }
+            guard norm.count >= 4, !isCreditLine(line.text), !isFillerAdLib(norm) else { continue }
             cleaned.append((line.time, norm))
         }
         guard cleaned.count >= 6 else { return nil }
 
-        var frequency: [String: Int] = [:]
-        for item in cleaned {
-            frequency[item.key, default: 0] += 1
+        // Group structurally similar lines (exact OR bigram Dice >= 0.72) AND compute true distant
+        // recurrence count (only counting occurrences separated by >= 22 seconds so back-to-back
+        // verse repetitions or ad-libs never fool the chorus detector!).
+        let count = cleaned.count
+        var distantRecurrences = Array(repeating: 0, count: count)
+        var earliestMirrorIndex = Array(repeating: Int.max, count: count)
+        for i in 0..<count {
+            var distantTimes: [TimeInterval] = [cleaned[i].time]
+            var firstIdx = i
+            for j in 0..<count where j != i {
+                if linesMatchForChorus(cleaned[i].key, cleaned[j].key) {
+                    if abs(cleaned[j].time - cleaned[i].time) >= 22.0 {
+                        // Avoid counting rapid duplicates inside the same chorus stanza twice
+                        if distantTimes.allSatisfy({ abs($0 - cleaned[j].time) >= 20.0 }) {
+                            distantTimes.append(cleaned[j].time)
+                        }
+                        firstIdx = min(firstIdx, j)
+                    }
+                }
+            }
+            distantRecurrences[i] = distantTimes.count
+            earliestMirrorIndex[i] = firstIdx
         }
 
-        let minChorusTime = max(12.0, duration * 0.14)
-        let maxChorusTime = min(duration - 16.0, duration * 0.78)
+        let minChorusTime = max(12.0, duration * 0.13)
+        let maxChorusTime = min(duration - 16.0, duration * 0.75)
         guard maxChorusTime > minChorusTime else { return nil }
 
-        // Score sliding 4-line windows starting on a repeated chorus line.
+        // Score sliding 4-line chorus stanzas starting on a structurally recurring line.
         var bestScore = 0.0
         var bestIndex: Int?
-        for i in 0..<cleaned.count {
+        for i in 0..<count {
             let t = cleaned[i].time
             guard t >= minChorusTime, t <= maxChorusTime else { continue }
-            guard (frequency[cleaned[i].key] ?? 1) >= 2 else { continue }
-            let windowEnd = min(cleaned.count, i + 4)
-            var repeatScore = 0.0
-            var repeatedLines = 0
+            guard distantRecurrences[i] >= 2 else { continue }
+
+            let windowEnd = min(count, i + 4)
+            var recurringLinesInBlock = 0
+            var recurrenceSum = 0.0
             var titleBonus = 0.0
+            var contiguousSpan = true
             for j in i..<windowEnd {
-                let count = frequency[cleaned[j].key] ?? 1
-                if count >= 2 {
-                    repeatedLines += 1
-                    repeatScore += Double(count) * 1.4
+                if j > i && cleaned[j].time - cleaned[j - 1].time > 11.0 {
+                    contiguousSpan = false
+                    break
+                }
+                let rec = distantRecurrences[j]
+                if rec >= 2 {
+                    recurringLinesInBlock += 1
+                    recurrenceSum += Double(min(rec, 4)) * 1.8
                 }
                 if !normalizedTitle.isEmpty, normalizedTitle.count >= 2,
                    cleaned[j].key.contains(normalizedTitle) {
-                    titleBonus += 2.2
+                    titleBonus += 3.5
                 }
             }
-            guard repeatedLines >= 2 else { continue }
-            // Favor the first chorus appearance (typically 15%–58% into the track).
+            guard contiguousSpan || recurringLinesInBlock >= 2 else { continue }
+            guard recurringLinesInBlock >= 2 else { continue }
+
+            // Strong preference for the FIRST real chorus entrance (14%–56% of the song).
+            // Penalize late repeats (> 58%) so we always jump to Chorus 1 instead of the outro chorus.
             let posFrac = t / duration
-            let positionWeight: Double = (posFrac >= 0.15 && posFrac <= 0.58) ? 1.25 : 0.92
-            let totalScore = (repeatScore + titleBonus) * positionWeight
+            let positionWeight: Double
+            if posFrac >= 0.14 && posFrac <= 0.56 {
+                positionWeight = 1.40
+            } else if posFrac < 0.14 {
+                positionWeight = 0.85
+            } else {
+                positionWeight = 0.78
+            }
+            let firstOccurrenceBonus: Double = (earliestMirrorIndex[i] == i) ? 1.15 : 0.88
+            let totalScore = (recurrenceSum + titleBonus) * positionWeight * firstOccurrenceBonus
             if totalScore > bestScore + 0.05 {
                 bestScore = totalScore
                 bestIndex = i
@@ -669,21 +882,175 @@ final class ChorusLocatorService: ObservableObject {
         }
 
         guard var startIdx = bestIndex else { return nil }
-        // Walk back to the opening line of the repeated chorus stanza so jump lands cleanly on beat 1.
+        // Walk back cleanly to beat 1 of the chorus stanza without spilling into the pre-chorus.
         while startIdx > 0,
               cleaned[startIdx - 1].time >= minChorusTime,
-              (frequency[cleaned[startIdx - 1].key] ?? 1) >= 2,
-              cleaned[startIdx].time - cleaned[startIdx - 1].time <= 10.0 {
+              distantRecurrences[startIdx - 1] >= 2,
+              cleaned[startIdx].time - cleaned[startIdx - 1].time <= 7.5 {
             startIdx -= 1
         }
         let startTime = cleaned[startIdx].time
-        let endIdx = min(cleaned.count - 1, startIdx + 7)
+        let endIdx = min(count - 1, startIdx + 7)
         let candidateEnd = cleaned[endIdx].time + 3.5
-        let clampedEnd = min(duration - 2.0, max(startTime + 20.0, min(startTime + 50.0, candidateEnd)))
+        let clampedEnd = min(duration - 2.0, max(startTime + 20.0, min(startTime + 48.0, candidateEnd)))
         return ChorusSegment(trackID: trackID, startTime: startTime, endTime: clampedEnd, source: .lyrics)
     }
 
-    // MARK: - Layer 3: Smart Golden-Section Climax Fallback
+    // MARK: - Layer 3: Real Acoustic RMS Energy + Pre-Chorus Contrast Analyzer
+
+    /// Analyzes 1-second RMS loudness windows from a local/cached audio file and finds the strongest
+    /// sustained climax block in the 18%–64% window (high sustained energy + sharpest swell over
+    /// the preceding 8s pre-chorus). Pure helper `bestChorusSecond(fromEnergyCurve:duration:)` is unit-tested.
+    nonisolated static func detectFromAudioEnergy(
+        fileURL: URL,
+        trackID: Int,
+        duration: TimeInterval,
+        lyrics: ParsedLyrics?
+    ) async -> ChorusSegment? {
+        guard duration > 30, FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let energies = await Task.detached(priority: .utility) { () -> [Double] in
+            Self.computeOneSecondRMSEnergy(at: fileURL)
+        }.value
+        guard let bestStart = bestChorusSecond(fromEnergyCurve: energies, duration: duration) else { return nil }
+        var snappedStart = bestStart
+        if let lines = lyrics?.lines, !lines.isEmpty {
+            let valid = lines.filter { $0.time.isFinite && $0.time >= 12 && $0.time < duration - 12 && !isCreditLine($0.text) }
+            if let nearest = valid.min(by: { abs($0.time - bestStart) < abs($1.time - bestStart) }),
+               abs(nearest.time - bestStart) <= 4.0 {
+                snappedStart = nearest.time
+            }
+        }
+        let endTime = min(duration - 2.0, snappedStart + 34.0)
+        return ChorusSegment(trackID: trackID, startTime: snappedStart, endTime: max(snappedStart + 14.0, endTime), source: .audioEnergy)
+    }
+
+    nonisolated static func bestChorusSecond(fromEnergyCurve energies: [Double], duration: TimeInterval) -> TimeInterval? {
+        let totalSecs = energies.count
+        guard totalSecs >= 35 else { return nil }
+        let blockLen = 20
+        let preLen = 8
+        let minStart = max(preLen, Int((Double(totalSecs) * 0.18).rounded()))
+        let maxStart = min(totalSecs - blockLen - 4, Int((Double(totalSecs) * 0.64).rounded()))
+        guard maxStart > minStart else { return nil }
+
+        let peakEnergy = energies.max() ?? 0
+        guard peakEnergy > 0.001 else { return nil }
+        let norm = energies.map { $0 / peakEnergy }
+
+        // Prefix sums for O(1) window means
+        var prefix = [0.0]
+        prefix.reserveCapacity(totalSecs + 1)
+        for v in norm { prefix.append(prefix.last! + v) }
+        func mean(_ lo: Int, _ hi: Int) -> Double {
+            guard hi > lo else { return 0 }
+            return (prefix[hi] - prefix[lo]) / Double(hi - lo)
+        }
+
+        var bestScore = -Double.infinity
+        var bestSec: Int?
+        for s in minStart...maxStart {
+            let sustained = mean(s, s + blockLen)
+            let pre = mean(max(0, s - preLen), s)
+            let swell = max(0, sustained - pre)
+            let score = sustained * 0.62 + swell * 0.38
+            if score > bestScore {
+                bestScore = score
+                bestSec = s
+            }
+        }
+        return bestSec.map(TimeInterval.init)
+    }
+
+    private nonisolated static func computeOneSecondRMSEnergy(at url: URL) -> [Double] {
+        let asset = AVURLAsset(url: url)
+        guard let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let semaphore = DispatchSemaphore(value: 0)
+        var track: AVAssetTrack?
+        Task {
+            track = try? await asset.loadTracks(withMediaType: .audio).first
+            semaphore.signal()
+        }
+        semaphore.wait()
+        guard let audioTrack = track else { return [] }
+
+        let sampleRate = 8_000
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: outputSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { return [] }
+
+        var energies: [Double] = []
+        var accumSq = 0.0
+        var accumCount = 0
+        while reader.status == .reading, let sampleBuffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            var length = 0
+            var dataPtr: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
+            guard status == kCMBlockBufferNoErr, let ptr = dataPtr, length >= 4 else { continue }
+            let floatCount = length / MemoryLayout<Float>.size
+            ptr.withMemoryRebound(to: Float.self, capacity: floatCount) { floats in
+                for i in 0..<floatCount {
+                    let v = Double(floats[i])
+                    accumSq += v * v
+                    accumCount += 1
+                    if accumCount >= sampleRate {
+                        energies.append(sqrt(accumSq / Double(accumCount)))
+                        accumSq = 0
+                        accumCount = 0
+                    }
+                }
+            }
+        }
+        if accumCount > sampleRate / 2 {
+            energies.append(sqrt(accumSq / Double(accumCount)))
+        }
+        return energies
+    }
+
+    private nonisolated static func linesMatchForChorus(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        let minLen = min(a.count, b.count)
+        let maxLen = max(a.count, b.count)
+        guard minLen >= 4, Double(maxLen) <= Double(minLen) * 1.45 else { return false }
+        let ba = bigrams(a)
+        let bb = bigrams(b)
+        guard !ba.isEmpty, !bb.isEmpty else { return false }
+        let intersection = ba.intersection(bb).count
+        let dice = (2.0 * Double(intersection)) / Double(ba.count + bb.count)
+        return dice >= 0.72
+    }
+
+    private nonisolated static func bigrams(_ s: String) -> Set<String> {
+        let chars = Array(s)
+        guard chars.count >= 2 else { return [] }
+        var out: Set<String> = []
+        out.reserveCapacity(chars.count - 1)
+        for i in 0..<(chars.count - 1) {
+            out.insert(String(chars[i...i + 1]))
+        }
+        return out
+    }
+
+    private nonisolated static func isFillerAdLib(_ normalized: String) -> Bool {
+        let fillers: Set<String> = [
+            "ohoh", "ohohoh", "yeah", "yeahyeah", "lalala", "lalalala",
+            "nanana", "woah", "ooh", "啦啦啦", "啦啦啦啦", "哦哦哦", "嗯嗯嗯", "啊啊啊",
+        ]
+        return fillers.contains(normalized)
+    }
+
+    // MARK: - Layer 4: Smart Golden-Section Climax Fallback
 
     nonisolated static func estimatedFallback(
         trackID: Int,
@@ -713,7 +1080,10 @@ final class ChorusLocatorService: ObservableObject {
 
     nonisolated private static func isCreditLine(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefixes = ["作词", "作曲", "编曲", "制作人", "混音", "母带", "录音", "和声", "吉他", "贝斯", "词：", "曲：", "词:", "曲:", "OP", "SP"]
+        let prefixes = [
+            "作词", "作曲", "编曲", "制作人", "混音", "母带", "录音", "和声", "吉他", "贝斯",
+            "词：", "曲：", "词:", "曲:", "OP", "SP", "监制", "出品", "统筹", "发行", "弦乐", "鼓",
+        ]
         return prefixes.contains { trimmed.hasPrefix($0) }
     }
 }

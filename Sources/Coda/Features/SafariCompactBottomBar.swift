@@ -344,6 +344,7 @@ struct SafariCompactBottomBar: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .blocksTouchPassThrough(in: Circle())
                         .accessibilityLabel("推荐")
 
                         Spacer(minLength: expandedCenterWidth)
@@ -370,6 +371,7 @@ struct SafariCompactBottomBar: View {
                                 .contentShape(Circle())
                         }
                         .buttonStyle(.plain)
+                        .blocksTouchPassThrough(in: Circle())
                         .accessibilityLabel("音乐库")
                     }
                     .frame(width: totalWidth, height: circleSize, alignment: .center)
@@ -489,6 +491,7 @@ struct SafariCompactBottomBar: View {
                 selectedTab = .search
             }
         }
+        .blocksTouchPassThrough(in: Capsule())
     }
 
     private var subtitleText: String {

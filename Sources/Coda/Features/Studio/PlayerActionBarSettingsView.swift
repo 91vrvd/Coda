@@ -138,14 +138,27 @@ struct PlayerActionBarSettingsPage: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(enabledItems) { item in
-                            Image(systemName: item.systemImage)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(item == .chorus ? Theme.accent : .white.opacity(0.88))
-                                .frame(width: 34, height: 34)
-                                .background(
-                                    (item == .lyrics ? Color.white.opacity(0.18) : Color.white.opacity(0.08)),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
+                            Group {
+                                if item == .mv {
+                                    Text("MV")
+                                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.white.opacity(0.88))
+                                        .frame(width: 34, height: 34)
+                                        .background(
+                                            Color.white.opacity(0.08),
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        )
+                                } else {
+                                    Image(systemName: item.systemImage)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(item == .chorus ? Theme.accent : .white.opacity(0.88))
+                                        .frame(width: 34, height: 34)
+                                        .background(
+                                            (item == .lyrics ? Color.white.opacity(0.18) : Color.white.opacity(0.08)),
+                                            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        )
+                                }
+                            }
                         }
                     }
                 }
@@ -169,11 +182,19 @@ struct PlayerActionBarSettingsPage: View {
 
     private func enabledRow(_ item: PlayerActionBarItem, index: Int) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: item.systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.accent)
-                .frame(width: 30, height: 30)
-                .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if item == .mv {
+                Text("MV")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)
@@ -231,11 +252,19 @@ struct PlayerActionBarSettingsPage: View {
 
     private func availableRow(_ item: PlayerActionBarItem) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: item.systemImage)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
-                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if item == .mv {
+                Text("MV")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                Image(systemName: item.systemImage)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(item.title)

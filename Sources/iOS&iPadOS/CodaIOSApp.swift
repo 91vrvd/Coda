@@ -7,6 +7,13 @@ struct CodaIOSApp: App {
     var body: some Scene {
         WindowGroup {
             IOSMainWindow()
+                .onOpenURL { url in
+                    guard url.scheme?.lowercased() == "coda" else { return }
+                    let host = (url.host ?? "").lowercased()
+                    if host == "nowplaying" || host == "player" {
+                        SiriPlaybackBridge.shared.openNowPlayingIfActive()
+                    }
+                }
         }
     }
 }
@@ -22,6 +29,13 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
             ShakeOrientationController.shared.activate()
             FoliaExternalDisplayController.shared.activate()
         }
+        return true
+    }
+
+    func application(_ application: UIApplication,
+                     continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any UIUserActivityRestoring]?) -> Void) -> Bool {
+        SiriPlaybackBridge.shared.openNowPlayingIfActive()
         return true
     }
 

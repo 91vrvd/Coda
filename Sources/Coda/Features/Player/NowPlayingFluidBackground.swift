@@ -590,6 +590,7 @@ final class FluidBackgroundNativeView: PlatformView {
     private var motion = FluidBackgroundMotion()
     private var bandScratch = [Double](repeating: 0, count: FluidBackgroundMotion.bandCount)
     private var artworkID: ObjectIdentifier?
+    private var lastArtworkKey: String?
     private var preparation: Task<Void, Never>?
     private var current: MTLTexture?
     private var previous: MTLTexture?
@@ -683,12 +684,34 @@ final class FluidBackgroundNativeView: PlatformView {
         fallback.opacity = dark ? 0.73 : 0.98
         CATransaction.commit()
         if let artwork {
+            lastArtworkKey = artworkKey
+            if surface?.isHidden == true {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                surface?.isHidden = false
+                CATransaction.commit()
+            }
             let id = ObjectIdentifier(artwork)
             if id != artworkID, let image = artwork.cgImageRef {
                 artworkID = id
                 if renderer != nil { prepare(image, id: id, key: artworkKey) }
                 else { pendingArtwork = (image, id, artworkKey) }
             }
+        } else if artworkKey != lastArtworkKey {
+            // New track's artwork hasn't finished loading yet: drop the previous song's
+            // Metal texture immediately so the backdrop never stays stuck on the old album's color!
+            lastArtworkKey = artworkKey
+            artworkID = nil
+            pendingArtwork = nil
+            preparation?.cancel()
+            preparation = nil
+            previous = nil
+            current = nil
+            transitionStart = nil
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            surface?.isHidden = true
+            CATransaction.commit()
         }
         if reduceMotion { motion.silence(); previous = nil; transitionStart = nil }
         updateLink()
@@ -701,9 +724,18 @@ final class FluidBackgroundNativeView: PlatformView {
         preparation = Task { [weak self] in
             let texture = await ArtworkFlowTextureCache.shared.texture(for: image, key: key, renderer: renderer)
             guard !Task.isCancelled, let self, self.artworkID == id, let texture else { return }
-            self.previous = self.reducedMotion ? nil : self.current
+            // When fluid animation is paused (e.g. while MV is open or player is paused),
+            // commit the new texture directly without starting a frozen crossfade at progress 0!
+            let shouldCrossfade = self.running && !self.reducedMotion && self.current != nil
+            self.previous = shouldCrossfade ? self.current : nil
             self.current = texture
-            self.transitionStart = self.previous == nil ? nil : CACurrentMediaTime()
+            self.transitionStart = shouldCrossfade ? CACurrentMediaTime() : nil
+            if self.surface?.isHidden == true {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                self.surface?.isHidden = false
+                CATransaction.commit()
+            }
             self.updateLink()
             self.drawFrame()
         }

@@ -74,12 +74,26 @@ struct AudioStudioSignalTests {
         #expect(!stats.shouldDefer(scriptID, platform: platform))
     }
 
-    @Test func publicReleaseHasZeroBundledPluginsAndZeroBundledSources() async throws {
+    @Test func allEightBundledPluginsAndStudioSourcesExist() async throws {
         let (urls, sourcesURL) = await MainActor.run {
             (PluginManager.bundledPluginURLs, CustomSourceStore.bundledStudioSourcesURL)
         }
-        #expect(urls.isEmpty)
-        #expect(sourcesURL == nil)
+        let ids = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
+        let expected: Set<String> = [
+            "bodian", "kugou", "kuwo", "netease", "qishui", "qq", "spotify", "youtube-music"
+        ]
+        #expect(urls.count == 8)
+        #expect(ids == expected)
+        for url in urls {
+            let data = try Data(contentsOf: url)
+            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("plugin-check-\(UUID())", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: staging) }
+            try PluginArchive.extract(data, to: staging)
+            let manifestData = try Data(contentsOf: staging.appendingPathComponent("plugin.json"))
+            let manifest = try JSONDecoder().decode(PluginManifest.self, from: manifestData)
+            try manifest.validate(hostVersion: "0.1.7")
+        }
+        #expect(sourcesURL != nil)
     }
 
     @Test func qualityProbeRejectsInvalidAndHonorsTimeout() async {
@@ -103,8 +117,8 @@ struct AudioStudioSignalTests {
         let settings = SettingsManager.shared
         let prevSig = settings.lyricShareCustomSignature
         defer { settings.lyricShareCustomSignature = prevSig }
-        settings.lyricShareCustomSignature = "  91vrvd Studio  "
-        #expect(settings.effectiveLyricShareSignature == "91vrvd Studio")
+        settings.lyricShareCustomSignature = "  7obu Studio  "
+        #expect(settings.effectiveLyricShareSignature == "7obu Studio")
         settings.lyricShareCustomSignature = "   "
         #expect(settings.effectiveLyricShareSignature.isEmpty)
     }
@@ -422,7 +436,7 @@ struct AudioStudioSignalTests {
 
         let liked = PlaylistSummary(
             id: 1001,
-            name: "91vrvd 喜欢的音乐",
+            name: "7obu 喜欢的音乐",
             coverURL: "https://example.com/a.jpg",
             playCount: 999,
             trackCount: 42,
@@ -976,7 +990,7 @@ struct AudioStudioSignalTests {
 
     @Test("PlayerActionBarItem customization normalizes duplicates, empties, and unknown persisted keys")
     func playerActionBarItemCustomization() {
-        #expect(PlayerActionBarItem.defaultItems == [.chorus, .folia, .driving, .comments, .queue, .lyrics])
+        #expect(PlayerActionBarItem.defaultItems == [.chorus, .folia, .driving, .comments, .queue, .lyrics, .mv])
         #expect(PlayerActionBarItem.normalized([]) == PlayerActionBarItem.defaultItems)
         #expect(PlayerActionBarItem.normalized([.audioStudio, .karaoke, .audioStudio, .abLoop]) == [.audioStudio, .karaoke, .abLoop])
         #expect(PlayerActionBarItem.decoded(from: ["audioStudio", "nonexistent_key", "sleepTimer", "audioStudio"]) == [.audioStudio, .sleepTimer])
@@ -2038,5 +2052,363 @@ struct AudioStudioSignalTests {
             for: .fluidBackdropIdle, displayMaxFPS: 120, appLowPowerMode: false, systemLowPowerMode: false, thermalState: .serious
         )
         #expect(warmFluidIdle.preferredFPS == 24)
+    }
+
+    @Test("v1.5.0 #32 GitHub Token headers, jsDelivr fallback URLs, and friendly 403 rate-limit formatting")
+    func gitHubTokenAndJSDelivrFallback() {
+        let anonHeaders = SourceRepositorySubscriptions.gitHubAPIHeaders(token: nil)
+        #expect(anonHeaders["Authorization"] == nil)
+        #expect(anonHeaders["Accept"] == "application/vnd.github+json")
+
+        let authHeaders = SourceRepositorySubscriptions.gitHubAPIHeaders(token: "  ghp_test123  ")
+        #expect(authHeaders["Authorization"] == "Bearer ghp_test123")
+
+        let trees = SourceRepositorySubscriptions.jsDelivrFlatTreeURLs(repo: "pdone/lx-music-source")
+        #expect(trees.count == 3)
+        #expect(trees[0].branch == "main")
+        #expect(trees[0].url.absoluteString == "https://data.jsdelivr.com/v1/packages/gh/pdone/lx-music-source@main?structure=flat")
+
+        let cdn = SourceRepositorySubscriptions.jsDelivrFileURL(repo: "pdone/lx-music-source", branch: "main", path: "/sixyin/latest.js")
+        #expect(cdn?.absoluteString == "https://cdn.jsdelivr.net/gh/pdone/lx-music-source@main/sixyin/latest.js")
+
+        let futureEpoch = String(Int(Date().timeIntervalSince1970) + 900)
+        let anonMsg = SourceRepositorySubscriptions.rateLimitMessage(statusCode: 403, resetHeader: futureEpoch, hasToken: false)
+        #expect(anonMsg.contains("HTTP 403"))
+        #expect(anonMsg.contains("5000"))
+        #expect(anonMsg.contains("分钟后恢复"))
+
+        let authedMsg = SourceRepositorySubscriptions.rateLimitMessage(statusCode: 429, resetHeader: nil, hasToken: true)
+        #expect(authedMsg.contains("HTTP 429"))
+        #expect(authedMsg.contains("令牌"))
+    }
+
+    @Test("v1.5.0 #29 Highest-quality priority race timings and per-track source memory persistence")
+    @MainActor
+    func highestQualityPriorityAndTrackSourceMemory() throws {
+        let hqGoal = QualityRace.Goal(wanted: .jymaster, strict: false, spatial: false)
+        let hqTimings = PlaybackSourceResolver.effectiveRaceTimings(goal: hqGoal, preferHighestQuality: true, hasCustomSources: true)
+        #expect(hqTimings.window == PlaybackSourceResolver.highQualityWindow)
+        #expect(hqTimings.catchUp == PlaybackSourceResolver.highQualityCatchUp)
+        #expect(hqTimings.catchUp > PlaybackSourceResolver.catchUp)
+
+        let stdGoal = QualityRace.Goal(wanted: .exhigh, strict: true, spatial: false)
+        let stdTimings = PlaybackSourceResolver.effectiveRaceTimings(goal: stdGoal, preferHighestQuality: true, hasCustomSources: true)
+        #expect(stdTimings.catchUp == PlaybackSourceResolver.catchUp)
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("coda-pref-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let file = tmpDir.appendingPathComponent("prefs.json")
+
+        let track = Track.localAudioFile(id: 90123, name: "晴天", artist: "周杰伦", album: "叶惠美", durationMS: 269_000, artworkFileURL: nil)
+        let pin = CustomSourcePin(sourceID: "src-1", sourceName: "测试无损源", platform: "tx", token: "flac24bit")
+        let store = TrackSourcePreferenceStore(fileURL: file, maxEntries: 50)
+        store.remember(track: track, choice: .custom(pin), servedQuality: .hires)
+        #expect(store.count == 1)
+
+        let reloaded = TrackSourcePreferenceStore(fileURL: file, maxEntries: 50)
+        let saved = try #require(reloaded.preference(for: track))
+        #expect(saved.kind == .customPin)
+        #expect(saved.pin == pin)
+        #expect(saved.quality == .hires)
+        reloaded.clearAll()
+        #expect(reloaded.count == 0)
+    }
+
+    @Test("v1.5.0 #26 LocalFavoritesStore universal playlist/album save and #31 CacheExportService safe export")
+    @MainActor
+    func localFavoritesAndCacheExport() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("coda-fav-exp-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // #26 LocalFavoritesStore
+        let favFile = tmpDir.appendingPathComponent("favorites.json")
+        let favStore = LocalFavoritesStore(fileURL: favFile)
+        #expect(!favStore.isSaved(kind: .album, id: 777))
+        let added = favStore.toggle(kind: .album, id: 777, provider: .netease, title: "范特西", subtitle: "周杰伦", coverURL: nil, trackCount: 10)
+        #expect(added)
+        #expect(favStore.isSaved(kind: .album, id: 777))
+        #expect(favStore.albums.count == 1)
+
+        let favReloaded = LocalFavoritesStore(fileURL: favFile)
+        #expect(favReloaded.isSaved(kind: .album, id: 777))
+        let removed = favReloaded.toggle(kind: .album, id: 777, provider: .netease, title: "范特西", subtitle: "周杰伦", coverURL: nil, trackCount: 10)
+        #expect(!removed)
+        #expect(favReloaded.items.isEmpty)
+
+        // #31 CacheExportService sanitization & real file copy
+        #expect(CacheExportService.sanitizedFilename("A/B:C*D?\"E<F>G|H", fallback: "x") == "A B C D E F G H")
+        #expect(CacheExportService.stemRoleDisplayName(for: "vocals.m4a") == "人声")
+        #expect(CacheExportService.stemRoleDisplayName(for: "accompaniment.wav") == "伴奏")
+
+        let stemRoot = tmpDir.appendingPathComponent("StemCache/track_1", isDirectory: true)
+        try FileManager.default.createDirectory(at: stemRoot, withIntermediateDirectories: true)
+        try Data(#"{"title":"夜曲","artist":"周杰伦"}"#.utf8).write(to: stemRoot.appendingPathComponent("meta.json"))
+        try Data("fake-vocals".utf8).write(to: stemRoot.appendingPathComponent("vocals.m4a"))
+        try Data("fake-inst".utf8).write(to: stemRoot.appendingPathComponent("accompaniment.m4a"))
+
+        let collected = CacheExportService.collectStemCacheFiles(in: tmpDir.appendingPathComponent("StemCache"))
+        #expect(collected.count == 2)
+        let exportDir = tmpDir.appendingPathComponent("ExportOut", isDirectory: true)
+        let outcome = try CacheExportService.copyStemCacheFiles(collected, to: exportDir)
+        #expect(outcome.exportedCount == 2)
+        #expect(outcome.fileURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    @Test("v1.5.0 Feature A ListeningHistoryImporter dedup, Spotify/CSV parsing, isolated snapshot merge & taste boost")
+    @MainActor
+    func listeningHistoryImportAndIsolation() async throws {
+        let idA = ListeningHistoryImporter.deterministicEventID(source: "netease", trackID: 1001, playedAtSeconds: 1_700_000_000)
+        let idB = ListeningHistoryImporter.deterministicEventID(source: "netease", trackID: 1001, playedAtSeconds: 1_700_000_000)
+        let idC = ListeningHistoryImporter.deterministicEventID(source: "kugou", trackID: 1001, playedAtSeconds: 1_700_000_000)
+        #expect(idA == idB)
+        #expect(idA != idC)
+
+        let spotifyJSON = Data(#"""
+        [
+          { "endTime": "2026-12-01 10:15", "artistName": "陈奕迅", "trackName": "十年", "msPlayed": 205000 },
+          { "ts": "2026-12-02T12:30:00Z", "master_metadata_artist_name": "周杰伦", "master_metadata_album_artist_name": "周杰伦", "master_metadata_track_name": "晴天", "ms_played": 269000 },
+          { "endTime": "2026-12-02 12:35", "artistName": "Skip", "trackName": "TooShort", "msPlayed": 1000 }
+        ]
+        """#.utf8)
+        let parsedSpotify = try #require(ListeningHistoryImporter.parseSpotifyHistoryJSON(spotifyJSON))
+        #expect(parsedSpotify.events.count == 2)
+
+        let csv = """
+        歌名,歌手,专辑,时间,时长
+        稻香,周杰伦,魔杰座,2026-12-05 20:00:00,223
+        七里香,周杰伦,七里香,2026-12-06 21:00:00,299
+        """
+        let parsedCSV = try #require(ListeningHistoryImporter.parseCSVHistory(csv))
+        #expect(parsedCSV.events.count == 2)
+
+        // Test isolated virtual snapshot merge & removal without touching local device listening log
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("coda-log-import-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let localDevice = ListeningDevice(id: "local-dev", name: "MyMac", kind: .mac)
+        let testLog = ListeningLog(directory: tmpDir.appendingPathComponent("log"), device: localDevice)
+        await testLog.load()
+
+        let localTrack = Track.localAudioFile(id: 55, name: "本地听歌", artist: "本地歌手", album: "本地专辑", durationMS: 200_000, artworkFileURL: nil)
+        testLog.record(ListeningEvent(id: UUID(), trackID: 55, startedAt: Date(), seconds: 120, duration: 200), track: localTrack)
+        #expect(testLog.events.count == 1)
+
+        let importer = ListeningHistoryImporter(fileURL: tmpDir.appendingPathComponent("archives.json"))
+        let importedCount1 = try await importer.importExternalFileData(spotifyJSON, fileName: "StreamingHistory.json", into: testLog)
+        #expect(importedCount1 == 2)
+        #expect(testLog.events.count == 3)
+        // Re-importing exact same Spotify file MUST NOT duplicate events
+        let importedCount2 = try await importer.importExternalFileData(spotifyJSON, fileName: "StreamingHistory.json", into: testLog)
+        #expect(importedCount2 == 2)
+        #expect(testLog.events.count == 3)
+
+        // Taste profile receives boosted samples from imported archive
+        #expect(!importer.tasteBoostSamples().isEmpty)
+
+        // Removing imported archive leaves local listening intact
+        if let arch = importer.archives.first {
+            await importer.removeArchive(arch, from: testLog)
+        }
+        #expect(testLog.events.count == 1)
+        #expect(testLog.events.first?.trackID == 55)
+    }
+
+    @Test("v1.5.0 Feature B MusicVideoService variant selection, MV background gating & #28 Lock Screen motion policy")
+    func musicVideoAndLockScreenMotionPolicies() {
+        let v480 = MusicVideoVariant(resolution: 480, url: URL(string: "https://example.com/480.mp4")!)
+        let v720 = MusicVideoVariant(resolution: 720, url: URL(string: "https://example.com/720.mp4")!)
+        let v1080 = MusicVideoVariant(resolution: 1080, url: URL(string: "https://example.com/1080.mp4")!)
+        let all = [v480, v1080, v720]
+
+        #expect(MusicVideoService.selectVariant(from: all, preferred: .p1080)?.resolution == 1080)
+        #expect(MusicVideoService.selectVariant(from: all, preferred: .p720)?.resolution == 720)
+        #expect(MusicVideoService.selectVariant(from: all, preferred: .p480)?.resolution == 480)
+        #expect(MusicVideoService.selectVariant(from: [v480, v720], preferred: .p1080)?.resolution == 720)
+
+        // MV background respects user toggle, Low Power Mode, Folia stage, and foreground active state
+        #expect(MusicVideoService.shouldPlayMVBackground(
+            mvFeatureEnabled: true, mvBackgroundEnabled: true, lowPowerMode: false,
+            foliaEnabled: false, sceneActive: true, isPlaying: true, hasVideo: true
+        ))
+        #expect(!MusicVideoService.shouldPlayMVBackground(
+            mvFeatureEnabled: true, mvBackgroundEnabled: false, lowPowerMode: false,
+            foliaEnabled: false, sceneActive: true, isPlaying: true, hasVideo: true
+        ))
+        #expect(!MusicVideoService.shouldPlayMVBackground(
+            mvFeatureEnabled: true, mvBackgroundEnabled: true, lowPowerMode: true,
+            foliaEnabled: false, sceneActive: true, isPlaying: true, hasVideo: true
+        ))
+        #expect(!MusicVideoService.shouldPlayMVBackground(
+            mvFeatureEnabled: true, mvBackgroundEnabled: true, lowPowerMode: false,
+            foliaEnabled: true, sceneActive: true, isPlaying: true, hasVideo: true
+        ))
+
+        // PlayerActionBarItem includes `.mv`
+        #expect(PlayerActionBarItem.allCases.contains(.mv))
+
+        // #28 Lock Screen motion cover priority over frozen static still
+        #expect(NowPlayingManager.resolvedLockScreenArtworkSource(
+            hasMotionVideo: true, motionCoverEnabled: true, lockScreenFullScreenEnabled: true, lowPowerMode: false
+        ) == .motionVideo)
+        #expect(NowPlayingManager.resolvedLockScreenArtworkSource(
+            hasMotionVideo: false, motionCoverEnabled: true, lockScreenFullScreenEnabled: true, lowPowerMode: false
+        ) == .staticFullScreen)
+        #expect(NowPlayingManager.resolvedLockScreenArtworkSource(
+            hasMotionVideo: true, motionCoverEnabled: false, lockScreenFullScreenEnabled: true, lowPowerMode: false
+        ) == .staticFullScreen)
+        #expect(NowPlayingManager.resolvedLockScreenArtworkSource(
+            hasMotionVideo: true, motionCoverEnabled: true, lockScreenFullScreenEnabled: true, lowPowerMode: true
+        ) == .disabled)
+    }
+
+    @Test("v1.5.0+ Strict multi-platform MV scorer rejects wrong songs/covers & ranks cross-platform MVs + upgraded chorus precision")
+    func strictMVMatchingAndUpgradedChorusPrecision() throws {
+        // 1. Strict MV scorer MUST reject unrelated songs & fan covers (zero false positives)
+        let wrongSongHit = MusicVideoSearchHit(
+            id: "101", providerRaw: MusicProvider.netease.rawValue,
+            title: "好想你 (Official MV)", artist: "朱主爱 四叶草", coverURL: nil, duration: 180
+        )
+        #expect(MusicVideoMatchScorer.score(
+            hit: wrongSongHit, trackTitle: "想你和我们的以后", trackArtist: "苏运莹",
+            trackDuration: 274, trackProvider: .kugou
+        ) == nil)
+
+        let fanCoverHit = MusicVideoSearchHit(
+            id: "102", providerRaw: MusicProvider.qq.rawValue,
+            title: "晴天 吉他弹唱翻唱", artist: "周杰伦", coverURL: nil, duration: 269
+        )
+        #expect(MusicVideoMatchScorer.score(
+            hit: fanCoverHit, trackTitle: "晴天", trackArtist: "周杰伦",
+            trackDuration: 269, trackProvider: .kugou
+        ) == nil)
+
+        // 2. Cross-platform genuine MVs (Kugou track matched on NetEase + QQ) rank official direct first
+        let neteaseOfficial = MusicVideoSearchHit(
+            id: "201", providerRaw: MusicProvider.netease.rawValue,
+            title: "晴天", artist: "周杰伦", coverURL: nil, duration: 275, isOfficialDirect: true
+        )
+        let qqSearchMV = MusicVideoSearchHit(
+            id: "w0026q7f01a", providerRaw: MusicProvider.qq.rawValue,
+            title: "晴天 (官方版)", artist: "周杰伦", coverURL: nil, duration: 280, isOfficialDirect: false
+        )
+        let ranked = MusicVideoMatchScorer.rankCandidates(
+            [qqSearchMV, wrongSongHit, fanCoverHit, neteaseOfficial],
+            trackTitle: "晴天", trackArtist: "周杰伦", trackDuration: 269, trackProvider: .kugou
+        )
+        #expect(ranked.count == 2)
+        #expect(ranked[0].hit.id == "201")
+        #expect(ranked[1].hit.id == "w0026q7f01a")
+
+        // 3. Default PlayerActionBarItem includes `.mv` as 7th scrollable slot
+        #expect(PlayerActionBarItem.defaultItems.count == 7)
+        #expect(PlayerActionBarItem.defaultItems.last == .mv)
+
+        // 4. Structural Chorus Lyric Detector: ignores consecutive verse filler 3s apart,
+        //    matches fuzzy 1-char variation chorus, and picks FIRST chorus (62s) over late repeat (148s).
+        let lyrics = ParsedLyrics(lines: [
+            LyricLine(id: 0, time: 5, text: "作词：方文山"),
+            LyricLine(id: 1, time: 18, text: "夜色慢慢沉下来"),
+            LyricLine(id: 2, time: 21, text: "夜色慢慢沉下来"), // Back-to-back 3s repeat in verse — NOT chorus!
+            LyricLine(id: 3, time: 30, text: "风吹过旧街的站台"),
+            LyricLine(id: 4, time: 45, text: "你站在雨里回头看"),
+            // True Chorus 1 (starts at 62s)
+            LyricLine(id: 5, time: 62, text: "故事的小黄花从出生那年就飘着"),
+            LyricLine(id: 6, time: 68, text: "童年的荡秋千随记忆一直晃到现在"),
+            LyricLine(id: 7, time: 74, text: "吹着前奏望着天空我想起花瓣试着掉落"),
+            // Verse 2
+            LyricLine(id: 8, time: 110, text: "为你翘课的那一天花落的那一天"),
+            LyricLine(id: 9, time: 122, text: "教室的那一间我怎么看不见"),
+            // True Chorus 2 (starts at 148s, with 1-char variation on line 10)
+            LyricLine(id: 10, time: 148, text: "故事的小黄花从出生那年一直飘着"),
+            LyricLine(id: 11, time: 154, text: "童年的荡秋千随记忆一直晃到现在"),
+            LyricLine(id: 12, time: 160, text: "吹着前奏望着天空我想起花瓣试着掉落"),
+        ])
+        let detected = try #require(ChorusLocatorService.detectFromLyrics(
+            trackID: 186016, lyrics: lyrics, duration: 240, trackTitle: "晴天"
+        ))
+        #expect(detected.source == .lyrics)
+        #expect(detected.startTime == 62)
+
+        // 5. Acoustic RMS Energy + Pre-Chorus Contrast finds exact sustained drop at 60s
+        var curve = Array(repeating: 0.25, count: 200)
+        for s in 52..<60 { curve[s] = 0.18 }     // Quiet pre-chorus build-up
+        for s in 60..<85 { curve[s] = 0.95 }     // True high-energy sustained chorus drop!
+        for s in 140..<165 { curve[s] = 0.90 }   // Late chorus
+        let energyStart = try #require(ChorusLocatorService.bestChorusSecond(fromEnergyCurve: curve, duration: 200))
+        #expect(abs(energyStart - 60.0) <= 2.0)
+    }
+
+    @Test("MV real-time sync timestamp & Launch Auto-Play gating")
+    func mvSyncTargetTimeAndLaunchAutoPlayGating() {
+        // Full-length MV stays strictly 1:1 locked to songTime
+        #expect(MusicVideoService.syncedTargetTime(songTime: 74.5, songDuration: 274, mvDuration: 280) == 74.5)
+        // Clamps safely near end when MV is slightly shorter than song
+        #expect(abs(MusicVideoService.syncedTargetTime(songTime: 272, songDuration: 274, mvDuration: 270) - 269.85) < 0.01)
+        // Short teaser clip wraps cleanly instead of freezing
+        #expect(abs(MusicVideoService.syncedTargetTime(songTime: 85, songDuration: 240, mvDuration: 60) - 25.0) < 0.01)
+        // Invalid/negative times safely return 0
+        #expect(MusicVideoService.syncedTargetTime(songTime: -5, songDuration: 240, mvDuration: 240) == 0)
+        #expect(MusicVideoService.syncedTargetTime(songTime: .nan, songDuration: 240, mvDuration: 240) == 0)
+
+        // Launch Auto-Play gating checks
+        #expect(PlayerService.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: true,
+            autoPlayOnLaunchEnabled: true,
+            hasRestoredTrack: true,
+            alreadyPlaying: false,
+            isRunningTests: false,
+            voiceMicOrInterrupted: false
+        ))
+        #expect(!PlayerService.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: true,
+            autoPlayOnLaunchEnabled: false,
+            hasRestoredTrack: true,
+            alreadyPlaying: false,
+            isRunningTests: false,
+            voiceMicOrInterrupted: false
+        ))
+        #expect(!PlayerService.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: true,
+            autoPlayOnLaunchEnabled: true,
+            hasRestoredTrack: true,
+            alreadyPlaying: false,
+            isRunningTests: true,
+            voiceMicOrInterrupted: false
+        ))
+        #expect(!PlayerService.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: true,
+            autoPlayOnLaunchEnabled: true,
+            hasRestoredTrack: true,
+            alreadyPlaying: false,
+            isRunningTests: false,
+            voiceMicOrInterrupted: true
+        ))
+        #expect(!PlayerService.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: true,
+            autoPlayOnLaunchEnabled: true,
+            hasRestoredTrack: false,
+            alreadyPlaying: false,
+            isRunningTests: false,
+            voiceMicOrInterrupted: false
+        ))
+
+        // Studio timeline MV (duration ±2s) ranks ahead of mismatched Live festival MV (+45s) for studio track
+        let liveFestivalMV = MusicVideoSearchHit(
+            id: "live-1", providerRaw: MusicProvider.netease.rawValue,
+            title: "日落计数器 (海浪电影周现场)", artist: "莫非定律乐团", coverURL: nil, duration: 292, isOfficialDirect: true
+        )
+        let studioSyncMV = MusicVideoSearchHit(
+            id: "studio-1", providerRaw: MusicProvider.qq.rawValue,
+            title: "日落计数器 (官方MV)", artist: "莫非定律乐团", coverURL: nil, duration: 248, isOfficialDirect: false
+        )
+        let teaserSpam = MusicVideoSearchHit(
+            id: "teaser-1", providerRaw: MusicProvider.kugou.rawValue,
+            title: "日落计数器 MV预告", artist: "莫非定律乐团", coverURL: nil, duration: 30, isOfficialDirect: false
+        )
+        let rankedTimeline = MusicVideoMatchScorer.rankCandidates(
+            [liveFestivalMV, teaserSpam, studioSyncMV],
+            trackTitle: "日落计数器", trackArtist: "莫非定律乐团", trackDuration: 247, trackProvider: .netease
+        )
+        #expect(rankedTimeline.count == 2)
+        #expect(rankedTimeline[0].hit.id == "studio-1")
     }
 }

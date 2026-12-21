@@ -472,22 +472,34 @@ extension View {
     /// gesture claims the gaps between controls. Apply it to a control
     /// container, never inside a Button's label, where it would win over the
     /// Button's own action.
+    @ViewBuilder
     func blocksTouchPassThrough(in shape: some Shape) -> some View {
+        #if os(iOS)
+        if #available(iOS 18.0, *) {
+            // iOS 18+ handles SwiftUI chrome hit-testing natively. Attaching a UIKitTouchBarrier
+            // UIView + empty onTapGesture behind Liquid Glass controls on iOS 26/27 intercepts
+            // taps meant for interactive glass Buttons and mini-player capsules!
+            self
+        } else {
+            // Before iOS 18 the root hosting view can return the page's nested hosting view
+            // from UIKit hit testing even where SwiftUI chrome sits on top, so a tap on a
+            // chrome Button also reaches the row underneath. A real UIView behind the chrome
+            // ends UIKit hit testing here without swallowing taps on iOS 16–17.
+            background {
+                shape.fill(Color.clear)
+                    .contentShape(shape)
+                    .background(UIKitTouchBarrier())
+                    .accessibilityHidden(true)
+            }
+        }
+        #else
         background {
             shape.fill(Color.clear)
                 .contentShape(shape)
                 .onTapGesture {}
-                #if os(iOS)
-                // Before iOS 18 the root hosting view can return the page's
-                // nested hosting view from UIKit hit testing even where
-                // SwiftUI chrome sits on top, so a tap on a chrome Button also
-                // reaches the row underneath. A real UIView behind the chrome
-                // ends UIKit hit testing here; the chrome's SwiftUI controls
-                // still receive the touch through their own hosting view.
-                .background(UIKitTouchBarrier())
-                #endif
                 .accessibilityHidden(true)
         }
+        #endif
     }
 }
 

@@ -19,6 +19,12 @@
   Offline integration of <a href="https://github.com/chthollyphile/folia-major"><b>chthollyphile/folia-major</b></a> 19 kinetic lyric visualizers (AGPL-3.0)
 </p>
 
+<p align="center">
+  <b>❤️ Public Acknowledgements</b><br>
+  Special thanks to <b>爱发电用户_741f4</b> and <b>童先生</b> for supporting Coda!<br>
+  <sub>🌟 If you enjoy Coda, please <b>Star</b> this repo & follow <a href="https://github.com/91vrvd"><b>github.com/91vrvd</b></a> to fuel continuous updates and new features!</sub>
+</p>
+
 > **Compliance Notice (Important)**
 > This public repository and all official GitHub Release builds follow the exact same strict compliance baseline as upstream Coda: **NO bundled custom audio-source scripts, NO bundled third-party platform `.codaplugin` packages, NO pre-configured third-party source/plugin repository URLs**, and zero hardcoded credentials or personal tokens. After installation, users may optionally import their own lawful plugins or custom sources via **Settings → Plugins / Custom Sources**.
 
@@ -39,7 +45,22 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.4.0` (2026-12-19 · Latest · Aggregate Roaming 2.0 Taste Engine, Safari Capsule Live Lyrics Fix & Full-App 120Hz ProMotion + Low-Power Smoothness Overhaul)
+### `v1.5.0` (2026-12-21 · Latest · Multi-Platform Native HD MV Cinema, Listening History Import, Searchable Feature Guide & 10 Community Fixes)
+- **New · Multi-Platform Native HD Music Video Engine (OFF by Default for Battery Safety)**:
+  - **Opt-In Master Switch & Zero-RAM Lazy Lifecycle**: Top-level **Multi-Platform MV Master Switch** in **Settings → Appearance, Lyrics & Interaction** (OFF by default; **Auto-Follow MV on Next Track** also defaults to OFF). `AVPlayer` is lazily allocated only when watching an MV and destroyed back to `nil` on close, track switch, or switch-off — zero RAM, zero prefetch, zero heat when unused.
+  - **Full-Bleed Landscape / iPad / Mac Cinema MV**: Tap the borderless `MV` button for edge-to-edge full-screen MV on pure black (zero colored side bars, zero lyrics clutter) with 1-tap **Fill / Original Aspect** toggle, multi-platform switcher, quality menu, native AirPlay casting, and a 2.5s auto-hiding Liquid Glass dock.
+  - **Portrait Dual Mode (`MV + Synced Lyrics` ↔ `Pure Full-Screen MV`)**: Portrait pairs full-bleed MV with live scrolling lyrics; tapping `[❞]` hides lyrics AND fades out the square album cover for pure unobstructed portrait MV (with **Fill / Aspect / Landscape Fullscreen / Exit** pill & tap-to-hide controls).
+  - **Cross-Platform Strict Matching & Quick Long-Press Menu**: Matches official studio MVs across NetEase, QQ Music, and Kugou; **long-press `MV` (right-click on macOS)** to switch **Follow Track Audio vs. MV Original Audio**, fine-tune per-track video offset (`±0.5s / ±2.0s`), or launch immersive fullscreen (2s auto-hide HUD + AirPlay). Eliminated cross-track dual audio and stale backdrop colors.
+- **New · Cross-Platform Listening History Import (Feeds Aggregate Roaming 2.0)**:
+  - Import recent plays and All-Time Top 100 directly from signed-in NetEase, Qishui, and Kugou accounts (plus Spotify JSON / CSV / Coda backups) via **Listening Report**, stored as deduplicated snapshots and fed directly into **Aggregate Roaming 2.0** for far sharper taste matching.
+- **New · Searchable In-App Feature Guide (`Settings → Feature Guide`)**:
+  - Instant keyword search, hot chips, and category filters across 24 feature guides & hidden gestures (long-press 🔥, long-press `MV`, 3-tap Version Pure Vanilla Easter Egg, etc.) — collapsed by default for clean browsing, ~35 KB static index with zero background memory or battery impact.
+- **New · Auto-Resume on Launch, Battery-First Defaults & 4-Layer Chorus Locator**:
+  - Added opt-in **Auto-Resume Playback on Launch** (OFF by default; yields to calls/mic). Multi-Platform MV, Song Transitions (Gapless/AutoMix), and Auto-Resume on Launch all default to **OFF** out of the box. Upgraded Chorus Locator to 4 layers (cross-platform official locked chorus → repeated-lyric structure → 1s RMS acoustic peaks → fallback).
+- **Fixed & Enhanced · 10 Community GitHub Issues (#4 / #25–#32 / #34)**:
+  - Fixed Lock Screen/Dynamic Island tap-to-return (`UIApplicationSceneManifest`, #4 / #25) and static Lock Screen artwork on animated-cover tracks (#28); fixed iOS 16.2 pass-through without breaking iPhone 17 Pro Max iOS 26/27 Liquid Glass taps & restored 3-part symmetric Apple Music collapsed bottom bar (#25 / #30); fixed Settings Quick Hub button not responding (#27); added 1-tap Album & Playlist detail favorites (#26); added Keychain-backed **GitHub Token** for Custom Source Subscriptions to resolve HTTP 403 rate limits (#32); added Highest-Quality Priority over low-bitrate races (#29); added Export buttons for Audio Cache & Offline Downloads (#31); split local AI stem model file vs. folder importers to fix unselectable files on iOS 17–27 / LiveContainer (#34).
+
+### `v1.4.0` (2026-12-19 · Aggregate Roaming 2.0 Taste Engine, Safari Capsule Live Lyrics Fix & Full-App 120Hz ProMotion + Low-Power Smoothness Overhaul)
 - **Upgraded · Aggregate Roaming 2.0 (Multi-Lane Taste Engine inspired by [mytv-android/myMusic](https://github.com/mytv-android/myMusic))**:
   - Pick **multiple channels per platform** (NetEase Heartbeat / Personal FM / Daily / Similar Taste; Qishui Default / Familiar / Fresh / Listening Scenes; QQ & more) with independent per-lane frequency weights (**Normal 1× / More 2× / Most 3×**) where deduplicated skips never waste a lane's quota.
   - Added a local cross-platform **`UserTasteProfile`** combining Liked Songs, completion signals (`≥65%` or `≥90s`), early-skip penalties (`<18s`), 4-hour recency cooldowns, and anti-clumping artist spread — alongside real NetEase Heartbeat (`intelligenceList`) seeding and real Qishui `played_media` duration feedback.
@@ -90,7 +111,7 @@
 
 ## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **27 major feature areas / 60+ upgrades & real-device fixes** (latest release **`v1.4.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), exact entry points in the detailed tables below):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **30 major feature areas / 75+ upgrades & real-device fixes** (latest release **`v1.5.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), and searchable step-by-step guides built directly into **Settings → Feature Guide**):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
