@@ -29,6 +29,13 @@
 > 本公开仓库及 Releases 发布的 macOS / iOS 安装包均遵循与原版 Coda 一致的最高合规标准：**不含任何内置自定义音源脚本、不含任何内置第三方平台插件（`.codaplugin`）、不含任何预设第三方音源或插件仓库地址**，且代码库中无任何硬编码凭据与隐私数据。安装完成后，请根据个人需要通过「设置 → 插件 / 自定义源管理」自行导入合法来源。
 
 <p align="center">
+  <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4">
+    <img src="docs/assets/promo-v150-poster.jpg" width="88%" alt="点击观看 Coda 7obu 增强版 v1.5.0 官方 1080p60 功能宣传片">
+  </a>
+</p>
+<p align="center"><sub>🎬 <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4"><b>点击观看 / 下载 v1.5.0 全功能 1080p60 宣传片（28s · Mac & iPhone 双端实机画面）</b></a></sub></p>
+
+<p align="center">
   <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 套动态特效歌词舞台（05 · 花火）">
 </p>
 

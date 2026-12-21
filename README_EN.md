@@ -29,6 +29,13 @@
 > This public repository and all official GitHub Release builds follow the exact same strict compliance baseline as upstream Coda: **NO bundled custom audio-source scripts, NO bundled third-party platform `.codaplugin` packages, NO pre-configured third-party source/plugin repository URLs**, and zero hardcoded credentials or personal tokens. After installation, users may optionally import their own lawful plugins or custom sources via **Settings → Plugins / Custom Sources**.
 
 <p align="center">
+  <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4">
+    <img src="docs/assets/promo-v150-poster.jpg" width="88%" alt="Watch Coda 7obu Enhanced v1.5.0 1080p60 Launch Film">
+  </a>
+</p>
+<p align="center"><sub>🎬 <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4"><b>Watch / Download v1.5.0 Official 1080p60 Launch Film (28s · Real Mac & iPhone Showcase)</b></a></sub></p>
+
+<p align="center">
   <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 Kinetic Lyric Stages (05 Hanabi)">
 </p>
 
