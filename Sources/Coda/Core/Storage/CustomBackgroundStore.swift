@@ -83,6 +83,37 @@ final class CustomBackgroundStore: ObservableObject {
     private static let blurQueue = DispatchQueue(label: "wow.caicai.coda.custom-bg.blur", qos: .userInitiated)
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
+    func reloadFromDisk(restoredImageData: Data? = nil) {
+        if let restoredImageData {
+            try? restoredImageData.write(to: Self.imageFileURL, options: .atomic)
+        }
+        let defaults = UserDefaults.standard
+        let storedEnabled = defaults.object(forKey: Keys.enabled) as? Bool ?? false
+        let storedOpacity = defaults.object(forKey: Keys.opacity) as? Double ?? 0.85
+        let storedBlur = defaults.object(forKey: Keys.blurRadius) as? Double ?? 0.0
+        let storedScale = defaults.object(forKey: Keys.scale) as? Double ?? 1.0
+        let storedCX = defaults.object(forKey: Keys.centerX) as? Double ?? 0.5
+        let storedCY = defaults.object(forKey: Keys.centerY) as? Double ?? 0.5
+
+        scale = Self.clamp(storedScale, to: Self.scaleRange)
+        centerX = Self.clamp(storedCX, to: 0.0...1.0)
+        centerY = Self.clamp(storedCY, to: 0.0...1.0)
+        opacity = Self.clamp(storedOpacity, to: Self.opacityRange)
+        blurRadius = Self.clamp(storedBlur, to: Self.blurRange)
+        enabled = storedEnabled
+
+        if let data = try? Data(contentsOf: Self.imageFileURL),
+           let image = Self.decodeImage(from: data) {
+            rawImage = image
+            renderedImage = image
+            renderedBlurRadius = self.blurRadius <= 0.1 ? 0 : -1
+            imageRevision &+= 1
+            if enabled && blurRadius > 0.1 {
+                scheduleBlurRender(radius: blurRadius)
+            }
+        }
+    }
+
     var hasImage: Bool { rawImage != nil }
     var isActive: Bool { enabled && rawImage != nil }
 

@@ -383,6 +383,41 @@ final class MusicAccountManager: ObservableObject {
         return accounts.contains { $0.id == id } ? .later : .applied
     }
 
+    /// Restores accounts directly from a local backup archive without requiring
+    /// `isBootstrapped` or re-login. Adopts live sessions and enables aggregate providers.
+    @discardableResult
+    func importBackupAccounts(_ incoming: [SyncedAccount]) throws -> Int {
+        guard !incoming.isEmpty else { return 0 }
+        var next = accounts
+        var count = 0
+        for value in incoming where value.isValid {
+            let provider = value.provider
+            var item = value.account
+            let isFirst = !next.contains { $0.provider == provider }
+            if let index = next.firstIndex(where: { $0.id == item.id }) {
+                item.membership = next[index].membership
+                item.avatarURL = item.avatarURL ?? next[index].avatarURL
+                next[index] = item
+            } else {
+                next.append(item)
+            }
+            if liveUserID(of: provider) == item.userID {
+                provider.platform.adoptRenewedSession(item.credentials)
+            } else if provider != AccountStore.shared.provider {
+                try? restoreSession(of: item)
+            }
+            if isFirst { AggregateMode.shared.setEnabled(true, provider: provider) }
+            syncedChanges.insert(item.id)
+            count += 1
+        }
+        if count > 0 {
+            try persist(next)
+            finishSyncedChanges()
+            RunLog.info(.sync, "已从本地备份恢复 \(count) 个账号")
+        }
+        return count
+    }
+
     /// Puts what a sync round changed in use and checks the new logins.
     /// Loads libraries, so the sync round does not wait for it.
     func finishSyncedChanges() {

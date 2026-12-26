@@ -323,6 +323,18 @@ struct SettingsView: View {
             SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
         case .guide:
             SettingsPageLink(page: .featureGuide, title: "使用说明与功能百科", systemImage: "book.fill")
+        case .aiAssistant:
+            Button {
+                CodaAIAssistantService.shared.isSheetPresented = true
+            } label: {
+                Label("Coda AI 助手", systemImage: "sparkles")
+            }
+            .sheet(isPresented: Binding(
+                get: { CodaAIAssistantService.shared.isSheetPresented },
+                set: { CodaAIAssistantService.shared.isSheetPresented = $0 }
+            )) {
+                CodaAIAssistantSheet()
+            }
         case .sponsor:
             SettingsPageLink(page: .sponsor, title: "赞助与定制", systemImage: "heart.fill") {
                 Text("爱发电")
@@ -467,7 +479,7 @@ private struct SyncSettingsLink: View {
     @ObservedObject private var plugins = PluginManager.shared
 
     var body: some View {
-        SettingsPageLink(page: .sync, title: "iCloud 同步", systemImage: "icloud") {
+        SettingsPageLink(page: .sync, title: "本地同步", systemImage: "externaldrive.badge.timemachine") {
             if sync.errorMessage != nil || (sync.connected && !plugins.pluginsAwaitingApproval.isEmpty) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(.orange)
@@ -1202,7 +1214,7 @@ private struct SyncSettingsPage: View {
     var body: some View {
         SettingsPageForm { SyncSettingsSection() }
             .filePickerHost(fileImporter)
-            .settingsPageTitle("iCloud 同步")
+            .settingsPageTitle("本地同步")
     }
 }
 

@@ -24,6 +24,10 @@ A major cross-device quality, customization, and stability release (**strictly c
   - Async-signal-safe POSIX + `NSException` crash capture prompts users on next launch to copy the full log and open a pre-filled `91vrvd/Coda` GitHub Issue (with 24h per-fingerprint cooldown and a permanent mute toggle).
 - **3-Mode Auto-Play, Safari Bar Polish, Plugin Capability Controls & Storage Budget**:
   - Added `Off / First Launch / Every Launch` Auto-Play with 4s verification retry, Safari capsule icon & radius polish, granular plugin capability controls, storage budget limits, and local M3U/M3U8/CUE playlist import/export.
+- **Local Sync & One-Tap Backup/Restore (Zero Re-Login + Timeout Fix)**:
+  - Replaced spinning iCloud Sync UI with **Local Sync**: one-tap export/import to a local folder or `.codabackup` file (restoring accounts, settings, playlists, history, wallpaper, and plugin data, plus rescuing legacy `Devices/` sync folders), with a 15-second timeout guard on live folder sync.
+- **Home Screen Coda AI Product Assistant**:
+  - Instant 0-token offline knowledge base plus pluggable `DeepSeek-V4.1-Flash` Worker proxy (`Scripts/coda-ai-worker.js`, 7 free Q&A/day resetting 08:00 BJT, 15s cooldown) returning concise steps with one-tap deep-link buttons, GitHub Issue reporting, and author `91vrvd` profile links.
 
 ### Fixes & Reliability
 - Wired `customFallbackOfficial` into `PlaybackSourceResolver` after a full dead-toggle audit.

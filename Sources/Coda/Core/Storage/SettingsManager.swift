@@ -1928,6 +1928,42 @@ final class SettingsManager: ObservableObject {
             )
         }
     }
+    /// Reloads portable published settings after a local backup import so UI
+    /// updates immediately without requiring a cold relaunch.
+    func reloadFromDefaults(_ defaults: UserDefaults = .standard) {
+        if let v = defaults.string(forKey: Keys.wifiQuality).flatMap(PlaybackQualityLevel.init) {
+            wifiPlaybackQuality = v
+        }
+        if let v = defaults.string(forKey: Keys.cellularQuality).flatMap(PlaybackQualityLevel.init) {
+            cellularPlaybackQuality = v
+        }
+        if let v = defaults.object(forKey: Keys.preferSpatialAudio) as? Bool { preferSpatialAudio = v }
+        if let v = defaults.string(forKey: Keys.sourceMode).flatMap(PlaybackSourceMode.init) { playbackSourceMode = v }
+        if let v = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) { downloadQuality = v }
+        if let v = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) { appearance = v }
+        if let v = defaults.object(forKey: Keys.showTranslation) as? Bool { showLyricsTranslation = v }
+        if let v = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init) { lyricsAnnotation = v }
+        if let v = defaults.object(forKey: Keys.verbatimLyrics) as? Bool { verbatimLyrics = v }
+        if let v = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool { enhancedFeaturesEnabled = v }
+        if let v = defaults.object(forKey: Keys.mvFeatureEnabled) as? Bool { mvFeatureEnabled = v }
+        if let v = defaults.object(forKey: Keys.autoPlayOnLaunchEnabled) as? Bool { autoPlayOnLaunchEnabled = v }
+        if let v = defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool { gaplessPlaybackEnabled = v }
+        if let v = defaults.object(forKey: Keys.automix) as? Bool { automixEnabled = v }
+        if let v = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool { localAudioLibraryEnabled = v }
+        if let v = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool { localPlaylistsEnabled = v }
+        if let v = defaults.object(forKey: Keys.mainWindowAmbientBackground) as? Bool { showMainWindowAmbientBackground = v }
+        if let v = defaults.object(forKey: Keys.mainWindowAmbientBackgroundIntensity) as? Double {
+            mainWindowAmbientBackgroundIntensity = v
+        }
+        if let v = defaults.object(forKey: Keys.foliaKineticLyricsEnabled) as? Bool { foliaKineticLyricsEnabled = v }
+        if let v = defaults.object(forKey: Keys.chorusPreviewModeEnabled) as? Bool { chorusPreviewModeEnabled = v }
+        if let v = defaults.object(forKey: Keys.mergedCollectionEnabled) as? Bool { mergedCollectionEnabled = v }
+        if let v = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool { aggregateRoamingEnabled = v }
+        if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
+        if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
+        objectWillChange.send()
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         let storedQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh

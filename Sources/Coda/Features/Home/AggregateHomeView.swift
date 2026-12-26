@@ -106,6 +106,7 @@ struct AggregateHomeView: View {
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
     @ObservedObject private var layoutPrefs = HomeLayoutPreferences.shared
+    @ObservedObject private var aiAssistant = CodaAIAssistantService.shared
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -139,6 +140,11 @@ struct AggregateHomeView: View {
                         AggregateRoamingBannerCard()
                             .padding(.horizontal, phoneLayout.contentInset)
                             .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
+                        CodaAIHomeEntryCard {
+                            aiAssistant.isSheetPresented = true
+                        }
+                        .padding(.horizontal, phoneLayout.contentInset)
+                        .pageSection(kind: "home-ai-assistant", estimatedHeight: 58)
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
                         ForEach(AggregateSection.all(
@@ -163,6 +169,9 @@ struct AggregateHomeView: View {
         .environment(\.isRecommendationSurface, true)
         .background(CustomBackgroundPageSurface(fallback: Theme.LikedMusic.background(colorScheme), clearsOnMac: true))
         .appTabRootNavigationTitle(String(localized: "推荐"))
+        .sheet(isPresented: $aiAssistant.isSheetPresented) {
+            CodaAIAssistantSheet()
+        }
         .task(id: likedKey) {
             for home in model.homes { await home.loadSuggestions(force: false) }
         }

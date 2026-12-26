@@ -1,60 +1,277 @@
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 struct SyncSettingsSection: View {
+    @ObservedObject private var backup = LocalSyncBackupManager.shared
     @ObservedObject private var sync = SyncService.shared
     @ObservedObject private var plugins = PluginManager.shared
     @EnvironmentObject private var fileImporter: FilePicker
+    @State private var localMessage: String?
+    @State private var localError: String?
     @State private var connectionError: String?
     @State private var confirmsPlugins = false
+    @State private var showAdvancedFolderSync = false
 
     private var errorMessage: String? { connectionError ?? sync.errorMessage }
 
     var body: some View {
+        // MARK: Primary — Direct Local Export / Import (Zero Spinning)
         Section {
-            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-                Toggle("同步", isOn: Binding(
-                    get: { sync.enabled },
-                    set: { enabled in
-                        Task {
-                            connectionError = nil
-                            if enabled {
-                                do { if try await !sync.enable() { pickDirectory() } }
-                                catch is CancellationError { return }
-                                catch { connectionError = error.localizedDescription }
-                            } else { await sync.disable() }
-                        }
-                    }
-                ))
-                Text("在设备间接续播放和同步设置。开启后请选择 iCloud Drive 中的文件夹，各设备选同一个")
+            VStack(alignment: .leading, spacing: 6) {
+                Label("一键导出与导入（免重登账号）", systemImage: "externaldrive.badge.timemachine")
+                    .font(.headline)
+                Text("如果不想换机或重装后重新登录账号，可直接把本机数据导出到本地文件夹（或备份文件），再在新装的 App 里点「导入本地数据」即可一键恢复全部账号登录、设置、歌单、听歌记录与自定义壁纸，无需重登账号。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            // Shown before sync is on too, so the choice comes before the first round.
-            choice("同步账号", detail: "在一台设备上登录或退出，其他设备会跟着改变。关闭只影响本机：账号保持登录，本机上传的登录信息会从 iCloud 移除", isOn: sync.includesAccounts) { sync.setIncludesAccounts($0) }
-            choice("同步插件", detail: "在一台设备上安装、卸载或停用，其他设备会跟着改变。关闭只影响本机：已安装的插件会保留", isOn: sync.includesPlugins) { sync.setIncludesPlugins($0) }
-            if sync.connected {
-                waitingPlugins
-                manualButton("立即上传", systemImage: "icloud.and.arrow.up", activity: .upload, done: "已上传到 iCloud") {
-                    await sync.uploadNow()
+            .padding(.vertical, 2)
+
+            Button {
+                pickFolderForExport()
+            } label: {
+                HStack {
+                    Label("导出到本地文件夹", systemImage: "folder.badge.plus")
+                    Spacer()
+                    if backup.isBusy { ProgressView().controlSize(.small) }
                 }
-                manualButton("立即同步", systemImage: "arrow.triangle.2.circlepath.icloud", activity: .sync, done: "同步完成") {
-                    await sync.syncNow()
-                }
-                folderRow
-            } else if sync.enabled || errorMessage != nil {
-                Button("重新连接") { pickDirectory() }
-                #if os(macOS)
-                .controlSize(.small)
-                #endif
+                .contentShape(Rectangle())
             }
-            if let error = errorMessage {
-                Text(error).font(Theme.Typography.caption).foregroundStyle(.red)
+            .disabled(backup.isBusy)
+
+            Button {
+                exportSingleBackupFile()
+            } label: {
+                Label("导出为单个备份文件（.codabackup）", systemImage: "square.and.arrow.up")
+                    .contentShape(Rectangle())
+            }
+            .disabled(backup.isBusy)
+
+            Button {
+                pickFolderForImport()
+            } label: {
+                Label("从本地文件夹导入（含旧同步目录）", systemImage: "folder.badge.gearshape")
+                    .contentShape(Rectangle())
+            }
+            .disabled(backup.isBusy)
+
+            Button {
+                pickFileForImport()
+            } label: {
+                Label("从备份文件导入（.codabackup / .json）", systemImage: "square.and.arrow.down")
+                    .contentShape(Rectangle())
+            }
+            .disabled(backup.isBusy)
+
+            if let msg = localMessage ?? backup.lastStatusMessage {
+                Label(msg, systemImage: "checkmark.circle.fill")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.green)
+            }
+            if let err = localError {
+                Label(err, systemImage: "exclamationmark.triangle.fill")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.red)
             }
         } header: {
-            SettingsPageHeader("iCloud 同步")
+            SettingsPageHeader("本地同步")
+        } footer: {
+            Text("导出内容含：所有已登录音乐平台凭据、全部设置开关、本地歌单与自定义音源、听歌记录、自定义壁纸及插件数据；不含缓存与已下载音频文件。备份文件包含登录态，请勿发给他人。")
+        }
+
+        // MARK: Secondary — Optional Live Folder Sync (Timeout-Guarded)
+        Section {
+            DisclosureGroup("文件夹自动同步（多设备进阶）", isExpanded: $showAdvancedFolderSync) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    Toggle("启用文件夹自动同步", isOn: Binding(
+                        get: { sync.enabled },
+                        set: { enabled in
+                            Task {
+                                connectionError = nil
+                                if enabled {
+                                    do { if try await !sync.enable() { pickDirectory() } }
+                                    catch is CancellationError { return }
+                                    catch { connectionError = error.localizedDescription }
+                                } else { await sync.disable() }
+                            }
+                        }
+                    ))
+                    Text("已修复旧版在云盘文件夹无限转圈问题（单次 15 秒超时保护）。日常迁移账号与设置优先使用上方「本地导出 / 导入」，更稳更快。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                choice("同步账号", detail: "在一台设备上登录或退出，其他设备会跟着改变。", isOn: sync.includesAccounts) { sync.setIncludesAccounts($0) }
+                choice("同步插件", detail: "在一台设备上安装、卸载或停用，其他设备会跟着改变。", isOn: sync.includesPlugins) { sync.setIncludesPlugins($0) }
+                if sync.connected {
+                    waitingPlugins
+                    manualButton("立即写入同步文件夹", systemImage: "arrow.up.doc", activity: .upload, done: "已写入同步文件夹") {
+                        await sync.uploadNow()
+                    }
+                    manualButton("立即拉取合并", systemImage: "arrow.triangle.2.circlepath", activity: .sync, done: "同步完成") {
+                        await sync.syncNow()
+                    }
+                    folderRow
+                } else if sync.enabled || errorMessage != nil {
+                    Button("重新选择同步文件夹") { pickDirectory() }
+                    #if os(macOS)
+                    .controlSize(.small)
+                    #endif
+                }
+                if let error = errorMessage {
+                    Text(error).font(Theme.Typography.caption).foregroundStyle(.red)
+                }
+            }
         }
     }
+
+    // MARK: - Local Backup Pickers
+
+    private func pickFolderForExport() {
+        #if os(iOS)
+        let multi = true
+        #else
+        let multi = false
+        #endif
+        fileImporter.present([.folder], allowsMultipleSelection: multi) { result in
+            switch result {
+            case .success(let urls):
+                guard let folder = urls.first else { return }
+                guard urls.count == 1 else {
+                    localError = "只能选择一个导出文件夹"
+                    return
+                }
+                localError = nil
+                do {
+                    let summary = try backup.exportToFolder(folder)
+                    localMessage = "导出完成：\(summary.conciseMessage)"
+                    ToastCenter.shared.show("已导出到「\(summary.sourceDescription)」")
+                } catch {
+                    localError = error.localizedDescription
+                }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    localError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func exportSingleBackupFile() {
+        localError = nil
+        do {
+            let (tempURL, summary) = try backup.exportToTempFile()
+            localMessage = "已生成备份文件：\(summary.conciseMessage)"
+            #if os(iOS)
+            presentIOSShareSheet(url: tempURL)
+            #else
+            presentMacSavePanel(tempURL: tempURL)
+            #endif
+        } catch {
+            localError = error.localizedDescription
+        }
+    }
+
+    private func pickFolderForImport() {
+        #if os(iOS)
+        let multi = true
+        #else
+        let multi = false
+        #endif
+        fileImporter.present([.folder], allowsMultipleSelection: multi) { result in
+            switch result {
+            case .success(let urls):
+                guard let folder = urls.first else { return }
+                guard urls.count == 1 else {
+                    localError = "只能选择一个导入文件夹"
+                    return
+                }
+                localError = nil
+                Task {
+                    do {
+                        let summary = try await backup.importFromURL(folder)
+                        localMessage = "恢复完成：\(summary.conciseMessage)"
+                        ToastCenter.shared.show("已恢复：\(summary.conciseMessage)")
+                    } catch {
+                        localError = error.localizedDescription
+                    }
+                }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    localError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func pickFileForImport() {
+        #if os(iOS)
+        let multi = true
+        let asCopy = true
+        #else
+        let multi = false
+        let asCopy = false
+        #endif
+        fileImporter.present([.item], asCopy: asCopy, allowsMultipleSelection: multi) { result in
+            switch result {
+            case .success(let urls):
+                guard let file = urls.first else { return }
+                localError = nil
+                Task {
+                    do {
+                        let summary = try await backup.importFromURL(file)
+                        localMessage = "恢复完成：\(summary.conciseMessage)"
+                        ToastCenter.shared.show("已恢复：\(summary.conciseMessage)")
+                    } catch {
+                        localError = error.localizedDescription
+                    }
+                }
+            case .failure(let error):
+                if (error as? CocoaError)?.code != .userCancelled {
+                    localError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func presentIOSShareSheet(url: URL) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        let window = scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
+        var top = window?.rootViewController
+        while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
+        guard let presenter = top else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            popover.sourceView = presenter.view
+            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        presenter.present(sheet, animated: true)
+    }
+    #else
+    private func presentMacSavePanel(tempURL: URL) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = tempURL.lastPathComponent
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let dest = panel.url {
+            try? FileManager.default.removeItem(at: dest)
+            do {
+                try FileManager.default.copyItem(at: tempURL, to: dest)
+                ToastCenter.shared.show("已保存备份文件到 \(dest.lastPathComponent)")
+            } catch {
+                localError = error.localizedDescription
+            }
+        }
+    }
+    #endif
+
+    // MARK: - Advanced Folder Sync Helpers
 
     private func choice(_ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Bool,
                         set: @escaping (Bool) -> Void) -> some View {
@@ -121,9 +338,6 @@ struct SyncSettingsSection: View {
     }
 
     private func pickDirectory() {
-        // Multiple selection on iOS, as for sources and plugins: re-signed
-        // installs can leave a single-selection picker unresponsive. Never
-        // `asCopy`: sync needs the folder itself, not a copy of it.
         #if os(iOS)
         let allowsMultipleSelection = true
         #else

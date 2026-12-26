@@ -505,6 +505,11 @@ final class AudioStudioManager: ObservableObject {
         persistState()
     }
 
+    func reloadFromDisk() {
+        loadPersistedState()
+        objectWillChange.send()
+    }
+
     private func loadPersistedState() {
         guard let data = try? Data(contentsOf: fileURL),
               let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }

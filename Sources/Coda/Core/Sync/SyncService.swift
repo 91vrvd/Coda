@@ -207,10 +207,14 @@ final class SyncService: ObservableObject {
             let identity = try await deviceIdentity()
             guard connectionID == activeConnectionID else { return }
             revisionClock = SyncRevisionClock(defaults: defaults, deviceID: identity, deviceName: deviceName)
-            let bookmark = try await repository.connect(to: directory, connectionID: activeConnectionID)
+            let bookmark = try await withTimeout(seconds: 15) {
+                try await self.repository.connect(to: directory, connectionID: activeConnectionID)
+            }
             guard connectionID == activeConnectionID else { return }
             defaults.set(bookmark, forKey: Keys.bookmark)
-            try await activateConnection(activeConnectionID)
+            try await withTimeout(seconds: 15) {
+                try await self.activateConnection(activeConnectionID)
+            }
         } catch {
             guard connectionID == activeConnectionID else { return }
             connected = false
@@ -350,32 +354,64 @@ final class SyncService: ObservableObject {
     /// another device is lost.
     func uploadNow() async -> Bool {
         await runManually(.upload) {
-            lastPublishedPlayback = nil
-            preferencesSync.forcePublication()
-            pluginSync.forcePublication()
-            accountSync.forcePublication()
-            await synchronizeNow(refreshing: [])
+            self.lastPublishedPlayback = nil
+            self.preferencesSync.forcePublication()
+            self.pluginSync.forcePublication()
+            self.accountSync.forcePublication()
+            await self.synchronizeNow(refreshing: [])
         }
     }
 
     /// Takes in what the other devices published, then publishes this one's changes.
     func syncNow() async -> Bool {
         await runManually(.sync) {
-            pluginSync.retryRejected()
-            accountSync.retryRejected()
-            await synchronizeNow()
+            self.pluginSync.retryRejected()
+            self.accountSync.retryRejected()
+            await self.synchronizeNow()
         }
     }
 
-    private func runManually(_ activity: ManualActivity, _ work: () async -> Void) async -> Bool {
+    private func runManually(_ activity: ManualActivity, _ work: @escaping () async -> Void) async -> Bool {
         guard enabled, connected, manualActivity == nil else { return false }
         manualActivity = activity
         defer { manualActivity = nil }
         RunLog.info(.sync, activity == .upload ? "手动上传" : "手动同步")
-        await work()
+        do {
+            try await withTimeout(seconds: 15) {
+                await work()
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
         guard enabled, connected, errorMessage == nil else { return false }
         recordSuccess(always: true)
         return true
+    }
+
+    private func withTimeout<T: Sendable>(
+        seconds: TimeInterval,
+        operation: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let timeoutNanos = UInt64(max(1, seconds) * 1_000_000_000)
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            group.addTask {
+                try await operation()
+            }
+            group.addTask {
+                try await Task.sleep(nanoseconds: timeoutNanos)
+                throw NSError(
+                    domain: "CodaLocalSync",
+                    code: -1001,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "同步文件夹响应超时（可能是云盘尚未下载完成），建议改用上方「本地导出 / 导入」直接备份恢复。"
+                    ]
+                )
+            }
+            let result = try await group.next()!
+            group.cancelAll()
+            return result
+        }
     }
 
     /// At most once a minute for automatic rounds: views observe this.

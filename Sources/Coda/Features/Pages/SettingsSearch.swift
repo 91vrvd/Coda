@@ -124,10 +124,11 @@ enum SettingsTopic: String, CaseIterable {
     case sources = "自定义音源 自定义源 音源优先级 原平台优先 音源仓库 解析策略"
     case plugins = "插件 安装 权限 登录 更新 插件源"
     case storage = "下载与存储 存储空间 占用 容量 清理 清空 导出 预缓存 上限 离线"
-    case sync = "iCloud 同步 云端 设备 接续播放"
+    case sync = "本地同步 本地备份 导出 导入 恢复 换机 免登录 同步 文件夹 接续播放 iCloud"
     case power = "性能省电与运行模式 诊断 轻量 增强版 纯净原版 耗电 发热"
     case log = "运行日志 错误 排查"
     case guide = "使用说明与功能百科 教程 帮助 手势 指南"
+    case aiAssistant = "AI 助手 问答 知识库 搜索 客服 帮助"
     case sponsor = "赞助与定制 赞助支持与专属定制 爱发电"
     case about = "关于 版本 更新 开源 许可 反馈 GitHub"
     #if os(macOS)
@@ -157,7 +158,7 @@ enum SettingsTopic: String, CaseIterable {
             Group(title: "听歌与播放", tint: Theme.accent, items: [.transition, .studio, .library, .listenTogether, .devices]),
             Group(title: "外观与视频", tint: .indigo, items: appearance),
             Group(title: "音源与数据", tint: Color(red: 0.05, green: 0.56, blue: 0.55), items: library + [.storage, .sync]),
-            Group(title: "系统与支持", tint: .secondary, items: system + [.log, .guide, .sponsor, .about])
+            Group(title: "系统与支持", tint: .secondary, items: system + [.log, .guide, .aiAssistant, .sponsor, .about])
         ]
         guard !search.isEmpty else { return groups }
         return groups.compactMap { group in
