@@ -2,10 +2,10 @@
 // Keeps your real DeepSeek API key strictly server-side (never exposed inside the client app).
 // Environment variables to configure in Cloudflare Dashboard (`wrangler secret put`):
 //   - DEEPSEEK_API_KEY   (required)
-//   - DEEPSEEK_BASE_URL  (optional, default: https://api.deepseek.com/v1/chat/completions)
-//   - DEEPSEEK_MODEL     (optional, default: DeepSeek-V4.1-Flash)
+//   - DEEPSEEK_BASE_URL  (optional, default: https://api.megaseek.dev/v1/chat/completions)
+//   - DEEPSEEK_MODEL     (optional, default: deepseek-v4.1-flash)
 
-const DEFAULT_SYSTEM_PROMPT = `你是「Coda AI 助手」，Coda 音乐客户端内置的产品知识库客服。
+const DEFAULT_SYSTEM_PROMPT = `你是「7obuAI助手」，本音乐客户端内置的产品知识库客服。
 严格规则：
 1. 只回答与 Coda 音乐 App 功能、设置开关、手势、报错排查、换机同步及作者 91vrvd 开源工具生态相关的问题。
 2. 遇到与 Coda 无关的闲聊/写代码/算题/新闻问题，礼貌拒绝并引导回 App 使用问题。
@@ -71,20 +71,21 @@ export default {
       });
     }
 
-    const endpoint = env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1/chat/completions";
-    const model = env.DEEPSEEK_MODEL || "DeepSeek-V4.1-Flash";
+    const endpoint = env.DEEPSEEK_BASE_URL || "https://api.megaseek.dev/v1/chat/completions";
+    const model = env.DEEPSEEK_MODEL || "deepseek-v4.1-flash";
 
     try {
       const upstream = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "User-Agent": "Coda/1.6.0",
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
           model,
           temperature: 0.3,
-          max_tokens: 360,
+          max_tokens: 700,
           messages: [
             { role: "system", content: DEFAULT_SYSTEM_PROMPT },
             {

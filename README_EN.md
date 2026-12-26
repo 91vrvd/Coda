@@ -59,7 +59,7 @@
 - **Listening Report: All / Local / Cloud Scopes** + **Listen Together** (Bonjour LAN + WebSocket relay compatible with Windows & Android `v0.3.0`).
 - **One-Tap Crash Reporter** (24h dedupe + mute toggle, pre-filled `91vrvd/Coda` GitHub Issue), **3-Mode Auto-Play**, **Plugin Capability Controls**, **Storage Budget**, **Local Playlist M3U/CUE**, and community fixes (#33 / #35 / #36 / #37 / #38).
 - **Local Sync & One-Tap Backup/Restore**: Fixes spinning folder sync (15s timeout guard) and adds `.codabackup` / folder export & import restoring accounts, settings, playlists, and wallpaper without re-login.
-- **Home Coda AI Assistant**: 0-token offline knowledge base + pluggable `DeepSeek-V4.1-Flash` proxy (`Scripts/coda-ai-worker.js`, 7/day resetting 08:00 BJT, 15s cooldown) with one-tap deep-link action buttons.
+- **Home 7obuAI助手**: 0-token offline knowledge base + pluggable `deepseek-v4.1-flash` proxy (`Scripts/coda-ai-worker.js`, 7/day resetting 08:00 BJT, 15s cooldown) with one-tap deep-link action buttons.
 
 ### `v1.5.0` (2026-12-21 · Multi-Platform Native HD MV Cinema, Listening History Import, Searchable Feature Guide & 10 Community Fixes)
 - **New · Multi-Platform Native HD Music Video Engine (OFF by Default for Battery Safety)**:

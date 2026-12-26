@@ -128,7 +128,7 @@ enum SettingsTopic: String, CaseIterable {
     case power = "性能省电与运行模式 诊断 轻量 增强版 纯净原版 耗电 发热"
     case log = "运行日志 错误 排查"
     case guide = "使用说明与功能百科 教程 帮助 手势 指南"
-    case aiAssistant = "AI 助手 问答 知识库 搜索 客服 帮助"
+    case aiAssistant = "7obuAI助手 7obu AI 助手 问答 知识库 搜索 客服 帮助"
     case sponsor = "赞助与定制 赞助支持与专属定制 爱发电"
     case about = "关于 版本 更新 开源 许可 反馈 GitHub"
     #if os(macOS)

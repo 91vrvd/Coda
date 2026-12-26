@@ -5,25 +5,89 @@ struct CodaAIAssistantSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openDestination) private var openDestination
     @State private var inputText = ""
+    @State private var showKeyConfig = false
+    @State private var draftBaseURL = ""
+    @State private var draftAPIKey = ""
+    @State private var draftModel = ""
     @State private var ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private var statusText: String {
+        let conn = service.activeConnection
+        if conn.isCustomBYOK {
+            return "自定义 API 模式（不限次数 · \(conn.model)）"
+        }
+        if conn.endpointURL.isEmpty {
+            return "离线知识库秒答（点右上角 ⚙️ 填入 API Key 启用 AI）"
+        }
+        if conn.isUnlimited {
+            return "个人版内置 AI（不限次数 · \(conn.model)）"
+        }
+        return "免费 AI 剩余 \(service.remainingDailyQuota)/\(CodaAIConfig.dailyLimitPerUser) 次（08:00 重置 · 点 ⚙️ 可填自己 Key）"
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Quota + hot questions bar
+                // Status + optional BYOK panel + hot chips
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label(
-                            CodaAIConfig.isRemoteConfigured
-                                ? "今日 AI 剩余 \(service.remainingDailyQuota)/\(CodaAIConfig.dailyLimitPerUser) 次 · 北京 08:00 重置"
-                                : "离线知识库秒答模式（无限次 · 配置 API 后升级 AI）",
-                            systemImage: "sparkles"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        Label(statusText, systemImage: "sparkles")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
                         Spacer()
                         Button("清空") { service.clearHistory() }
                             .font(.caption)
+                    }
+
+                    if showKeyConfig {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("填入你自己的 OpenAI 兼容接口与 Key（存于系统钥匙串，不限次数、绝不随备份导出）：")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField("Base URL（如 https://api.megaseek.dev/v1）", text: $draftBaseURL)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                            SecureField(service.hasCustomAPIKey ? "已保存 Key（留空保持不变）" : "API Key（如 msk-... / sk-...）", text: $draftAPIKey)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                            TextField("模型名（默认 deepseek-v4.1-flash）", text: $draftModel)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.caption)
+                                #if os(iOS)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                #endif
+                            HStack(spacing: 8) {
+                                Button("保存并启用") {
+                                    service.saveCustomConfig(baseURL: draftBaseURL, apiKey: draftAPIKey, model: draftModel)
+                                    draftAPIKey = ""
+                                    showKeyConfig = false
+                                    ToastCenter.shared.show("已切换自定义 AI 接口（不限次数）")
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+
+                                if service.hasCustomAPIKey || !service.customBaseURL.isEmpty {
+                                    Button("恢复内置免费服务", role: .destructive) {
+                                        service.clearCustomConfig()
+                                        draftBaseURL = ""
+                                        draftAPIKey = ""
+                                        draftModel = ""
+                                        showKeyConfig = false
+                                        ToastCenter.shared.show("已恢复内置免费 7obuAI助手")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -60,7 +124,7 @@ struct CodaAIAssistantSheet: View {
                             if service.isAsking {
                                 HStack(spacing: 8) {
                                     ProgressView().controlSize(.small)
-                                    Text("Coda AI 正在查找并整理步骤…")
+                                    Text("7obuAI助手正在查找并整理步骤…")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -91,7 +155,7 @@ struct CodaAIAssistantSheet: View {
                         Button {
                             sendCurrent()
                         } label: {
-                            if service.cooldownRemaining > 0 && CodaAIConfig.isRemoteConfigured {
+                            if service.cooldownRemaining > 0 && !service.activeConnection.isUnlimited && !service.activeConnection.endpointURL.isEmpty {
                                 Text("\(service.cooldownRemaining)s")
                                     .font(.caption.monospacedDigit())
                                     .frame(width: 44, height: 32)
@@ -115,13 +179,23 @@ struct CodaAIAssistantSheet: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
             }
-            .navigationTitle("Coda AI 助手")
+            .navigationTitle("7obuAI助手")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("关闭") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        draftBaseURL = service.customBaseURL
+                        draftModel = service.customModel
+                        showKeyConfig.toggle()
+                    } label: {
+                        Image(systemName: showKeyConfig ? "gearshape.fill" : "gearshape")
+                    }
+                    .accessibilityLabel("自定义 AI API Key")
                 }
             }
             .onAppear { service.refreshQuota() }
@@ -130,7 +204,7 @@ struct CodaAIAssistantSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 460, idealWidth: 520, minHeight: 540, idealHeight: 620)
+        .frame(minWidth: 460, idealWidth: 540, minHeight: 560, idealHeight: 640)
         #endif
     }
 
@@ -275,7 +349,7 @@ struct CodaAIHomeEntryCard: View {
                     .background(Theme.accent.opacity(0.14), in: Circle())
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Coda AI 助手 · 功能问答与一键直达")
+                    Text("7obuAI助手 · 功能问答与一键直达")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                     Text("问高斯模糊 / 听歌识曲 / 锁屏封面 / 换机免重登迁移")

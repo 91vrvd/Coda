@@ -44,4 +44,26 @@ struct CodaAIAssistantTests {
         #expect(msg.isOfflineFallback)
         #expect(msg.actions.contains(.openLocalSync))
     }
+
+    @Test func endpointNormalizationAndBYOKResolutionWork() {
+        #expect(CodaAIConfig.normalizeEndpointURL("https://api.megaseek.dev/v1") == "https://api.megaseek.dev/v1/chat/completions")
+        #expect(CodaAIConfig.normalizeEndpointURL("https://api.megaseek.dev/v1/") == "https://api.megaseek.dev/v1/chat/completions")
+        #expect(CodaAIConfig.normalizeEndpointURL("https://demo.workers.dev/ask") == "https://demo.workers.dev/ask")
+
+        let builtInFree = CodaAIAssistantService.resolveConnection(
+            customBaseURL: "", customAPIKey: nil, customModel: "",
+            builtInEndpoint: "https://api.megaseek.dev/v1/chat/completions",
+            builtInKey: "placeholder", builtInModel: "deepseek-v4.1-flash", builtInUnlimited: false
+        )
+        #expect(!builtInFree.isCustomBYOK && !builtInFree.isUnlimited)
+
+        let byok = CodaAIAssistantService.resolveConnection(
+            customBaseURL: "https://api.megaseek.dev/v1", customAPIKey: "user-own-key", customModel: "",
+            builtInEndpoint: "https://api.megaseek.dev/v1/chat/completions",
+            builtInKey: "placeholder", builtInModel: "deepseek-v4.1-flash", builtInUnlimited: false
+        )
+        #expect(byok.isCustomBYOK && byok.isUnlimited)
+        #expect(byok.endpointURL == "https://api.megaseek.dev/v1/chat/completions")
+        #expect(byok.model == "deepseek-v4.1-flash")
+    }
 }

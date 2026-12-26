@@ -102,6 +102,14 @@
     <string>$(CODA_REPOSITORY)</string>
     <key>CodaDeveloperName</key>
     <string>$(CODA_DEVELOPER_NAME)</string>
+    <key>CodaAIEndpointURL</key>
+    <string>$(CODA_AI_ENDPOINT_URL)</string>
+    <key>CodaAIAPIKey</key>
+    <string>$(CODA_AI_API_KEY)</string>
+    <key>CodaAIModel</key>
+    <string>$(CODA_AI_MODEL)</string>
+    <key>CodaAIUnlimited</key>
+    <string>$(CODA_AI_UNLIMITED)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
          into a generated copy of this plist by `make configure-carplay`, because the

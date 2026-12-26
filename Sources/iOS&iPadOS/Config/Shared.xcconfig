@@ -57,5 +57,11 @@ CODA_ENTITLEMENTS_FILE = $(CODA_IOS_CONFIG_DIR)/CodaIOS.entitlements
 // add both. `#include?` is the optional form — a missing file is not an error.
 #include? "CarPlay.local.xcconfig"
 
+CODA_AI_ENDPOINT_URL =
+CODA_AI_API_KEY =
+CODA_AI_MODEL = deepseek-v4.1-flash
+CODA_AI_UNLIMITED = NO
+#include? "AI.local.xcconfig"
+
 INFOPLIST_FILE = $(CODA_INFOPLIST_FILE)
 CODE_SIGN_ENTITLEMENTS = $(CODA_ENTITLEMENTS_FILE)

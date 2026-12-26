@@ -208,6 +208,10 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>SUEnableAutomaticChecks</key><false/>
     <key>CodaReleaseRepository</key><string>$REPO</string>
     <key>CodaDeveloperName</key><string>$DEVELOPER_NAME</string>
+    <key>CodaAIEndpointURL</key><string>${CODA_AI_ENDPOINT_URL:-}</string>
+    <key>CodaAIAPIKey</key><string>${CODA_AI_API_KEY:-}</string>
+    <key>CodaAIModel</key><string>${CODA_AI_MODEL:-deepseek-v4.1-flash}</string>
+    <key>CodaAIUnlimited</key><string>${CODA_AI_UNLIMITED:-NO}</string>
 </dict>
 </plist>
 PLIST

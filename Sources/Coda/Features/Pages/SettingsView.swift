@@ -327,7 +327,7 @@ struct SettingsView: View {
             Button {
                 CodaAIAssistantService.shared.isSheetPresented = true
             } label: {
-                Label("Coda AI 助手", systemImage: "sparkles")
+                Label("7obuAI助手", systemImage: "sparkles")
             }
             .sheet(isPresented: Binding(
                 get: { CodaAIAssistantService.shared.isSheetPresented },

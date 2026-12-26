@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -6,33 +7,49 @@ import UIKit
 import AppKit
 #endif
 
-// MARK: - Single Easy-Swap AI Configuration
+// MARK: - Single Easy-Swap AI Configuration (ZERO Secrets in Git!)
 
 enum CodaAIConfig {
-    /// Set your deployed Cloudflare Worker URL (e.g. "https://coda-ai.xxx.workers.dev/ask")
-    /// OR an OpenAI-compatible endpoint (e.g. "https://api.deepseek.com/v1/chat/completions").
-    /// Also overridable via Info.plist key `CodaAIEndpointURL`.
+    /// Overridable at build time via Info.plist key `CodaAIEndpointURL` (from `AI.local.xcconfig` or env var).
     static let defaultEndpointURL = ""
-    /// Leave empty when using Cloudflare Worker proxy (recommended so your key never ships in the binary).
-    /// Also overridable via Info.plist key `CodaAIAPIKey`.
+    /// Overridable at build time via Info.plist key `CodaAIAPIKey`. Leave empty in git!
     static let defaultAPIKey = ""
-    /// Also overridable via Info.plist key `CodaAIModel`.
-    static let defaultModel = "DeepSeek-V4.1-Flash"
+    /// MegaSeek exact model ID is lowercase `deepseek-v4.1-flash`.
+    static let defaultModel = "deepseek-v4.1-flash"
+    static let megaseekBaseURL = "https://api.megaseek.dev/v1"
 
-    /// Daily AI quota per device (resets UTC 00:00 = 08:00 Beijing Time, matching free API quota reset).
+    /// Daily AI quota per device on the public free tier (resets UTC 00:00 = 08:00 BJT).
     static let dailyLimitPerUser = 7
-    /// Client cooldown between consecutive AI requests to protect the 10 RPM / concurrency 3 ceiling.
+    /// Client cooldown between consecutive free-tier AI requests to protect the 10 RPM / concurrency 3 ceiling.
     static let cooldownSeconds: TimeInterval = 15
     static let maxInputChars = 220
-    static let maxOutputTokens = 360
+    static let maxOutputTokens = 700
 
     static let issueRepository = "91vrvd/Coda"
     static let authorGitHubURL = "https://github.com/91vrvd"
 
+    static func normalizeEndpointURL(_ raw: String) -> String {
+        var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while clean.hasSuffix("/") { clean.removeLast() }
+        guard !clean.isEmpty else { return "" }
+        let lower = clean.lowercased()
+        if lower.hasSuffix("/ask") || lower.hasSuffix("/chat/completions") {
+            return clean
+        }
+        if lower.hasSuffix("/v1") {
+            return clean + "/chat/completions"
+        }
+        if lower.contains("workers.dev") {
+            return clean + "/ask"
+        }
+        return clean + "/v1/chat/completions"
+    }
+
     static var resolvedEndpointURL: String {
         let plist = (Bundle.main.infoDictionary?["CodaAIEndpointURL"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return plist.isEmpty ? defaultEndpointURL : plist
+        let raw = plist.isEmpty ? defaultEndpointURL : plist
+        return normalizeEndpointURL(raw)
     }
 
     static var resolvedAPIKey: String {
@@ -47,8 +64,75 @@ enum CodaAIConfig {
         return plist.isEmpty ? defaultModel : plist
     }
 
-    static var isRemoteConfigured: Bool {
-        !resolvedEndpointURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static var isBuiltInUnlimited: Bool {
+        if let b = Bundle.main.infoDictionary?["CodaAIUnlimited"] as? Bool { return b }
+        if let s = Bundle.main.infoDictionary?["CodaAIUnlimited"] as? String {
+            return ["yes", "true", "1"].contains(s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
+        return false
+    }
+
+    static var isBuiltInConfigured: Bool {
+        !resolvedEndpointURL.isEmpty
+    }
+}
+
+// MARK: - Keychain Storage for User BYOK API Key (Never exported in backups!)
+
+enum CodaAIKeychainStore {
+    private static let account = "custom-api-key"
+    private static var service: String { CodaIdentity.keychainService("ai-custom-key") }
+    private nonisolated(unsafe) static var testMemoryKey: String?
+
+    static func load() -> String? {
+        if CodaIdentity.isRunningUnderUnitTests { return testMemoryKey }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data,
+              let text = String(data: data, encoding: .utf8),
+              !text.isEmpty else { return nil }
+        return text
+    }
+
+    static func save(_ raw: String) {
+        let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if clean.isEmpty {
+            clear()
+            return
+        }
+        if CodaIdentity.isRunningUnderUnitTests {
+            testMemoryKey = clean
+            return
+        }
+        clear()
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: Data(clean.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func clear() {
+        if CodaIdentity.isRunningUnderUnitTests {
+            testMemoryKey = nil
+            return
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 }
 
@@ -133,7 +217,15 @@ struct CodaAIChatMessage: Identifiable, Equatable, Sendable {
     let time: Date = Date()
 }
 
-// MARK: - AI Assistant Service
+struct ResolvedAIConnection: Equatable, Sendable {
+    let endpointURL: String
+    let apiKey: String
+    let model: String
+    let isCustomBYOK: Bool
+    let isUnlimited: Bool
+}
+
+// MARK: - 7obuAI助手 Service
 
 @MainActor
 final class CodaAIAssistantService: ObservableObject {
@@ -143,6 +235,8 @@ final class CodaAIAssistantService: ObservableObject {
         static let dayKey = "coda.ai.quotaDayUTC"
         static let usedCount = "coda.ai.quotaUsed"
         static let lastAskTimestamp = "coda.ai.lastAskTimestamp"
+        static let customBaseURL = "coda.ai.customBaseURL"
+        static let customModel = "coda.ai.customModel"
     }
 
     nonisolated static let hotQuestions: [String] = [
@@ -164,7 +258,7 @@ final class CodaAIAssistantService: ObservableObject {
         CodaAIKnowledgeItem(
             id: "song-recognition",
             title: "听歌识曲",
-            answer: "有的！Coda 内置双引擎听歌识曲（网易云声纹 + Apple Shazam 并行），支持外放、哼唱与 Mac 系统音频内录。点搜索栏右侧麦克风图标或下方按钮即可立即开始识别。",
+            answer: "有的！App 内置双引擎听歌识曲（网易云声纹 + Apple Shazam 并行），支持外放、哼唱与 Mac 系统音频内录。点搜索栏右侧麦克风图标或下方按钮即可立即开始识别。",
             keywords: ["听歌识曲", "识曲", "识别歌曲", "哼唱", "shazam", "麦克风", "听音辨曲"],
             actions: [.openSongRecognition]
         ),
@@ -248,17 +342,17 @@ final class CodaAIAssistantService: ObservableObject {
         CodaAIKnowledgeItem(
             id: "author-ecosystem",
             title: "作者 91vrvd 与更多好玩工具",
-            answer: "Coda 7obu 增强版由 91vrvd 持续开源维护（基于 Wow-CaiCai/Coda）。欢迎点击下方关注作者 GitHub 主页，里面会持续更新各种好玩有趣的小工具、跨平台 App 和实用工具箱！",
+            answer: "本版本由 91vrvd 持续开源维护（基于 Wow-CaiCai/Coda）。欢迎点击下方关注作者 GitHub 主页，里面会持续更新各种好玩有趣的小工具、跨平台 App 和实用工具箱！",
             keywords: ["作者", "主页", "91vrvd", "工具", "工具箱", "其他app", "关注", "star", "开源", "项目"],
             actions: [.openAuthorGitHub, .openGitHubIssue]
         ),
     ]
 
     nonisolated static let systemPrompt: String = """
-    你是「Coda AI 助手」，Coda 音乐客户端内置的产品知识库客服。
+    你是「7obuAI助手」，本音乐客户端内置的产品知识库客服。
     严格规则：
-    1. 只回答与 Coda 音乐 App 功能、设置开关、手势、报错排查、换机同步及作者 91vrvd 开源工具生态相关的问题。
-    2. 遇到与 Coda 无关的闲聊、写代码、数学题或新闻，礼貌拒绝并引导回 App 使用问题。
+    1. 只回答与本 App 功能、设置开关、手势、报错排查、换机同步及作者 91vrvd 开源工具生态相关的问题。
+    2. 遇到无关闲聊、写代码、数学题或新闻，礼貌拒绝并引导回 App 使用问题。
     3. 回复大白话、直接给操作路径，不超过 180 个汉字。
     4. 若对应可直达页面，请在末尾附带 1～2 个标签：[ACTION:openCustomBackground] [ACTION:openSongRecognition] [ACTION:openDevices] [ACTION:openLocalSync] [ACTION:openListenTogether] [ACTION:openAudioStudio] [ACTION:openLyricsStage] [ACTION:openWidget] [ACTION:openFeatureControls] [ACTION:openPlugins] [ACTION:openCustomSources] [ACTION:openStorage] [ACTION:openListeningReport] [ACTION:openGitHubIssue] [ACTION:openAuthorGitHub]。
     5. 当用户反馈 Bug、闪退、想加新功能或询问其他工具时，教他去 GitHub Issues 提交（附 [ACTION:openGitHubIssue]），并推荐关注作者 GitHub 主页 91vrvd（附 [ACTION:openAuthorGitHub]），说明会持续更新好玩实用的小工具与工具箱。
@@ -269,22 +363,94 @@ final class CodaAIAssistantService: ObservableObject {
     @Published var isAsking = false
     @Published var remainingDailyQuota: Int = CodaAIConfig.dailyLimitPerUser
     @Published var cooldownRemaining: Int = 0
+    @Published var customBaseURL: String = ""
+    @Published var customModel: String = ""
+    @Published var hasCustomAPIKey: Bool = false
 
     private let defaults: UserDefaults
 
     private init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.customBaseURL = defaults.string(forKey: Keys.customBaseURL) ?? ""
+        self.customModel = defaults.string(forKey: Keys.customModel) ?? ""
+        self.hasCustomAPIKey = CodaAIKeychainStore.load() != nil
         self.remainingDailyQuota = Self.remainingQuota(defaults: defaults)
         if messages.isEmpty {
             messages.append(
                 CodaAIChatMessage(
                     isUser: false,
-                    text: "你好！我是 Coda AI 助手。你可以问我任何关于本 App 功能怎么开、设置在哪里找（例如：高斯模糊、听歌识曲、锁屏动态封面、换机免重登迁移），命中功能我会直接给你「一键打开」按钮！\n\n每天提供 \(CodaAIConfig.dailyLimitPerUser) 次免费 AI 深度问答（北京时间 08:00 重置），内置离线指引不限次数不耗额度。",
+                    text: "你好！我是 7obuAI助手。你可以问我本 App 任何功能怎么开、设置在哪里找（例如：高斯模糊、听歌识曲、锁屏动态封面、换机免重登迁移），命中功能我会直接给你「一键打开」按钮！\n\n点右上角 ⚙️ 还可以填入你自己的 API Key 无限畅用。",
                     isOfflineFallback: true,
                     actions: [.openAuthorGitHub]
                 )
             )
         }
+    }
+
+    // MARK: - Effective Connection Resolution (BYOK -> Built-In)
+
+    nonisolated static func resolveConnection(
+        customBaseURL: String,
+        customAPIKey: String?,
+        customModel: String,
+        builtInEndpoint: String = CodaAIConfig.resolvedEndpointURL,
+        builtInKey: String = CodaAIConfig.resolvedAPIKey,
+        builtInModel: String = CodaAIConfig.resolvedModel,
+        builtInUnlimited: Bool = CodaAIConfig.isBuiltInUnlimited
+    ) -> ResolvedAIConnection {
+        let trimmedCustomKey = customAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedCustomKey.isEmpty {
+            let normCustom = CodaAIConfig.normalizeEndpointURL(customBaseURL)
+            let fallbackURL = builtInEndpoint.isEmpty ? CodaAIConfig.normalizeEndpointURL(CodaAIConfig.megaseekBaseURL) : builtInEndpoint
+            let finalURL = normCustom.isEmpty ? fallbackURL : normCustom
+            let trimmedModel = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ResolvedAIConnection(
+                endpointURL: finalURL,
+                apiKey: trimmedCustomKey,
+                model: trimmedModel.isEmpty ? builtInModel : trimmedModel,
+                isCustomBYOK: true,
+                isUnlimited: true
+            )
+        }
+        return ResolvedAIConnection(
+            endpointURL: builtInEndpoint,
+            apiKey: builtInKey,
+            model: builtInModel,
+            isCustomBYOK: false,
+            isUnlimited: builtInUnlimited
+        )
+    }
+
+    var activeConnection: ResolvedAIConnection {
+        Self.resolveConnection(
+            customBaseURL: customBaseURL,
+            customAPIKey: CodaAIKeychainStore.load(),
+            customModel: customModel
+        )
+    }
+
+    func saveCustomConfig(baseURL: String, apiKey: String, model: String) {
+        let cleanBase = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        defaults.set(cleanBase, forKey: Keys.customBaseURL)
+        defaults.set(cleanModel, forKey: Keys.customModel)
+        customBaseURL = cleanBase
+        customModel = cleanModel
+        if !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            CodaAIKeychainStore.save(apiKey)
+        }
+        hasCustomAPIKey = CodaAIKeychainStore.load() != nil
+        refreshQuota()
+    }
+
+    func clearCustomConfig() {
+        defaults.removeObject(forKey: Keys.customBaseURL)
+        defaults.removeObject(forKey: Keys.customModel)
+        CodaAIKeychainStore.clear()
+        customBaseURL = ""
+        customModel = ""
+        hasCustomAPIKey = false
+        refreshQuota()
     }
 
     // MARK: - Pure Quota & Reset Helpers (UTC 00:00 = 08:00 BJT)
@@ -382,7 +548,7 @@ final class CodaAIAssistantService: ObservableObject {
         }
         return CodaAIChatMessage(
             isUser: false,
-            text: "我目前主要解答 Coda 的功能开关、设置位置与故障排查问题。你可以试试搜索「高斯模糊」「听歌识曲」「锁屏动态封面」「本地同步」「一起听」，或者去 GitHub 提交反馈与新功能建议（也欢迎关注作者 91vrvd 主页，持续更新好玩实用的小工具和工具箱）。",
+            text: "我主要解答本 App 的功能开关、设置位置与故障排查问题。你可以试试问「高斯模糊」「听歌识曲」「锁屏动态封面」「本地同步」「一起听」，或者去 GitHub 提交反馈与新功能建议（也欢迎关注作者 91vrvd 主页，持续更新好玩实用的小工具和工具箱）。",
             isOfflineFallback: true,
             actions: [.openFeatureControls, .openGitHubIssue, .openAuthorGitHub]
         )
@@ -392,7 +558,7 @@ final class CodaAIAssistantService: ObservableObject {
 
     func refreshQuota() {
         remainingDailyQuota = Self.remainingQuota(defaults: defaults)
-        cooldownRemaining = Self.cooldownSecondsLeft(defaults: defaults)
+        cooldownRemaining = activeConnection.isUnlimited ? 0 : Self.cooldownSecondsLeft(defaults: defaults)
     }
 
     func clearHistory() {
@@ -400,7 +566,7 @@ final class CodaAIAssistantService: ObservableObject {
         messages.append(
             CodaAIChatMessage(
                 isUser: false,
-                text: "对话已清空。请问想了解 Coda 的哪个功能或设置？",
+                text: "对话已清空。请问想了解哪个功能或设置？",
                 isOfflineFallback: true,
                 actions: []
             )
@@ -414,16 +580,17 @@ final class CodaAIAssistantService: ObservableObject {
         messages.append(CodaAIChatMessage(isUser: true, text: question, isOfflineFallback: false, actions: []))
         refreshQuota()
 
+        let conn = activeConnection
         let matches = Self.searchKnowledge(query: question, limit: 3)
-        let endpoint = CodaAIConfig.resolvedEndpointURL
-        let canCallRemote = !endpoint.isEmpty && remainingDailyQuota > 0 && cooldownRemaining == 0
+        let quotaOK = conn.isUnlimited || (remainingDailyQuota > 0 && cooldownRemaining == 0)
+        let canCallRemote = !conn.endpointURL.isEmpty && quotaOK
 
         if !canCallRemote {
             var offline = Self.buildOfflineAnswer(for: question)
-            if !endpoint.isEmpty && remainingDailyQuota == 0 {
+            if !conn.endpointURL.isEmpty && !conn.isUnlimited && remainingDailyQuota == 0 {
                 offline = CodaAIChatMessage(
                     isUser: false,
-                    text: "今日 \(CodaAIConfig.dailyLimitPerUser) 次免费 AI 深度问答已用完（北京时间 08:00 自动重置）。已为你即时匹配内置知识库：\n\n\(offline.text)",
+                    text: "今日 \(CodaAIConfig.dailyLimitPerUser) 次免费 AI 问答已用完（北京时间 08:00 重置，或点右上角 ⚙️ 填自己的 API Key 无限用）。已为你即时匹配内置知识库：\n\n\(offline.text)",
                     isOfflineFallback: true,
                     actions: offline.actions
                 )
@@ -438,22 +605,23 @@ final class CodaAIAssistantService: ObservableObject {
         do {
             let context = matches.map { "【\($0.title)】\($0.answer) 可用按钮：\($0.actions.map { "[ACTION:\($0.rawValue)]" }.joined(separator: " "))" }
                 .joined(separator: "\n")
-            let rawAnswer = try await requestRemoteAI(question: question, context: context, endpoint: endpoint)
+            let rawAnswer = try await requestRemoteAI(question: question, context: context, connection: conn)
             let parsed = Self.parseActions(from: rawAnswer)
             var actions = parsed.actions
             if actions.isEmpty, let top = matches.first {
                 actions = top.actions
             }
-            remainingDailyQuota = Self.consumeOneQuota(defaults: defaults)
-            cooldownRemaining = Int(CodaAIConfig.cooldownSeconds)
+            if !conn.isUnlimited {
+                remainingDailyQuota = Self.consumeOneQuota(defaults: defaults)
+                cooldownRemaining = Int(CodaAIConfig.cooldownSeconds)
+            }
             messages.append(CodaAIChatMessage(isUser: false, text: parsed.cleanText, isOfflineFallback: false, actions: actions))
         } catch {
-            // Do NOT deduct quota when network request fails or hits rate limit.
             let fallback = Self.buildOfflineAnswer(for: question)
             messages.append(
                 CodaAIChatMessage(
                     isUser: false,
-                    text: "（AI 暂忙，已为你切换内置知识库解答，未扣今日次数）\n\n\(fallback.text)",
+                    text: "（7obuAI助手暂忙，已为你切换内置知识库解答，未扣次数）\n\n\(fallback.text)",
                     isOfflineFallback: true,
                     actions: fallback.actions
                 )
@@ -461,11 +629,12 @@ final class CodaAIAssistantService: ObservableObject {
         }
     }
 
-    private func requestRemoteAI(question: String, context: String, endpoint: String) async throws -> String {
-        guard let url = URL(string: endpoint) else { throw URLError(.badURL) }
-        var req = URLRequest(url: url, timeoutInterval: 18)
+    private func requestRemoteAI(question: String, context: String, connection: ResolvedAIConnection) async throws -> String {
+        guard let url = URL(string: connection.endpointURL) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Coda/1.6.0", forHTTPHeaderField: "User-Agent")
 
         #if os(iOS)
         let platformName = "iOS/iPadOS"
@@ -473,7 +642,7 @@ final class CodaAIAssistantService: ObservableObject {
         let platformName = "macOS"
         #endif
 
-        let isWorkerMode = url.path.hasSuffix("/ask") || url.path == "/" || url.host?.contains("workers.dev") == true
+        let isWorkerMode = url.path.hasSuffix("/ask") || url.host?.contains("workers.dev") == true
         let payload: [String: Any]
         if isWorkerMode {
             payload = [
@@ -482,12 +651,11 @@ final class CodaAIAssistantService: ObservableObject {
                 "platform": platformName,
             ]
         } else {
-            let apiKey = CodaAIConfig.resolvedAPIKey
-            if !apiKey.isEmpty {
-                req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            if !connection.apiKey.isEmpty {
+                req.setValue("Bearer \(connection.apiKey)", forHTTPHeaderField: "Authorization")
             }
             payload = [
-                "model": CodaAIConfig.resolvedModel,
+                "model": connection.model,
                 "temperature": 0.3,
                 "max_tokens": CodaAIConfig.maxOutputTokens,
                 "messages": [
