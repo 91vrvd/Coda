@@ -375,7 +375,7 @@ final class LocalSyncBackupManager: ObservableObject {
         let restoredAccounts = (try? MusicAccountManager.shared.importBackupAccounts(archive.accounts)) ?? 0
 
         #if os(iOS)
-        WidgetSyncBridge.shared.refreshNow()
+        WidgetSyncBridge.shared.reloadNow()
         #endif
         NotificationCenter.default.post(name: .codaDidRestoreLocalBackup, object: nil)
 
