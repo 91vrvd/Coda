@@ -211,6 +211,7 @@ actor ImageCache {
             diskKeys.withLock { $0?.insert(name) }
             if let diskBytes { self.diskBytes = diskBytes - Int64(oldSize) + Int64(data.count) }
             if diskBytes.map({ $0 > maximumDiskBytes }) ?? true { try trimDisk() }
+            if directory == CodaPaths.imageCache { Task { @MainActor in StorageBudgetController.shared.requestCheck() } }
         } catch {
             // A failed disk write must not prevent displaying the fetched image.
             diskBytes = nil
@@ -339,14 +340,15 @@ actor ImageCache {
         #endif
     }
 
+    private static let variantSizes = [1024, 768, 640, 512, 384, 256, 160, 128, 120, 96, 80, 64, 48]
+
     @concurrent private nonisolated func cachedVariant(for url: URL) async -> PlatformImage? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.queryItems?.contains(where: { $0.name == "param" }) == true else { return nil }
         let otherItems = components.queryItems?.filter { $0.name != "param" } ?? []
         // Sizes used by app surfaces, including existing on-disk caches from
         // before cross-size fallback. Probe largest first without a disk scan.
-        let sizes = [1024, 768, 640, 512, 384, 256, 160, 128, 120, 96, 80, 64, 48]
-        for size in [nil] + sizes.map(Optional.some) {
+        for size in [nil] + Self.variantSizes.map(Optional.some) {
             components.queryItems = otherItems + (size.map { [URLQueryItem(name: "param", value: "\($0)y\($0)")] } ?? [])
             if components.queryItems?.isEmpty == true { components.queryItems = nil }
             guard let candidate = components.url, candidate != url else { continue }
@@ -356,6 +358,31 @@ actor ImageCache {
             if let image = await diskImage(for: key, requestedURL: url) { return image }
         }
         return nil
+    }
+
+    /// Keep downloaded artwork, the current queue's covers and in-flight requests.
+    /// OfflineMetadataStore holds independent, non-evictable offline originals.
+    func trimForBudget(bytes: Int64, sparing urls: Set<URL>) -> Bool {
+        guard let root = StorageBudgetDirectory(directory) else { return false }
+        var protected = Set(inflight.keys.compactMap { URL(string: $0) }.map { Self.cacheKey(for: $0.imageSourceURL) })
+        for url in urls {
+            guard !Task.isCancelled else { return false }
+            protected.insert(Self.cacheKey(for: url.imageSourceURL))
+            guard var parts = URLComponents(url: url.imageSourceURL, resolvingAgainstBaseURL: false) else { continue }
+            let base = parts.queryItems?.filter { $0.name != "param" } ?? []
+            for size in [0] + Self.variantSizes {
+                parts.queryItems = size == 0 ? (base.isEmpty ? nil : base)
+                    : base + [URLQueryItem(name: "param", value: "\(size)y\(size)")]
+                if let variant = parts.url { protected.insert(Self.cacheKey(for: variant)) }
+            }
+        }
+        let removed = root.trim(bytes: bytes, before: Date().addingTimeInterval(-600)) {
+            $0.count == 32 && $0.allSatisfy(\.isHexDigit) && !protected.contains($0)
+        }
+        guard !removed.isEmpty else { return false }
+        diskBytes = nil
+        diskKeys.withLock { keys in for item in removed { keys?.remove(item.name) } }
+        return true
     }
 
     func usage() throws -> CacheUsage {

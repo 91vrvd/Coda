@@ -9,6 +9,20 @@ actor SyncRepository {
         case playback, preferences, plugins, accounts
     }
 
+    /// A user-selected folder needs a persistent security scope on macOS.
+    /// Clients that already own their container can supply ordinary bookmarks.
+    struct BookmarkOptions: Sendable {
+        let creation: URL.BookmarkCreationOptions
+        let resolution: URL.BookmarkResolutionOptions
+
+        #if os(macOS)
+        static let userSelected = Self(creation: .withSecurityScope, resolution: [.withSecurityScope, .withoutUI])
+        #else
+        static let userSelected = Self(creation: .minimalBookmark, resolution: .withoutUI)
+        #endif
+    }
+
+    private let bookmarks: BookmarkOptions
     private var directory: URL?
     private var scopedURL: URL?
     private var connectionID: UUID?
@@ -37,7 +51,8 @@ actor SyncRepository {
         let schemaVersion: Int
     }
 
-    init(now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+    init(bookmarks: BookmarkOptions = .userSelected, now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.bookmarks = bookmarks
         playbackStore = PlaybackSyncStore(now: now)
     }
 
@@ -63,14 +78,9 @@ actor SyncRepository {
     func restore(bookmark: Data, connectionID: UUID) throws -> Data {
         disconnect()
         var stale = false
-        #if os(macOS)
-        let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI]
-        #else
-        let options: URL.BookmarkResolutionOptions = .withoutUI
-        #endif
         let url: URL
         do {
-            url = try URL(resolvingBookmarkData: bookmark, options: options, bookmarkDataIsStale: &stale)
+            url = try URL(resolvingBookmarkData: bookmark, options: bookmarks.resolution, bookmarkDataIsStale: &stale)
         } catch {
             let failure = error as NSError
             log.error("Could not restore directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")
@@ -93,11 +103,7 @@ actor SyncRepository {
         try validateRepository(at: root)
         let bookmark: Data
         do {
-            #if os(macOS)
-            bookmark = try root.bookmarkData(options: .withSecurityScope)
-            #else
-            bookmark = try root.bookmarkData(options: .minimalBookmark)
-            #endif
+            bookmark = try root.bookmarkData(options: bookmarks.creation)
         } catch {
             let failure = error as NSError
             log.error("Could not save directory authorization: \(failure.domain, privacy: .public) (\(failure.code)): \(failure.localizedDescription, privacy: .public)")

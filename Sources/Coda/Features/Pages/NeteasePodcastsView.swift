@@ -4,12 +4,13 @@ import SwiftUI
 
 /// Compact NetEase personal podcast shelf embedded directly inside the NetEase library area.
 struct NeteasePodcastLibraryShelf: View {
+    @AppStorage(HostFeature.podcastLibrary.key) private var podcastsEnabled = true
     @ObservedObject private var store = NeteasePodcastStore.shared
     @Environment(\.openDestination) private var openDestination
     var inset: CGFloat = Theme.Layout.contentInset
 
     var body: some View {
-        if store.isSignedIn {
+        if podcastsEnabled && store.isSignedIn {
             VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                 HStack(spacing: Theme.Spacing.small) {
                     Button {
@@ -306,6 +307,7 @@ struct NeteasePodcastsPageView: View {
 // MARK: - Podcast Episode Detail Page
 
 struct NeteasePodcastDetailView: View {
+    @AppStorage(HostFeature.podcastQueue.key) private var podcastQueue = false
     let radio: NeteasePodcastRadio
 
     @EnvironmentObject private var player: PlayerService
@@ -530,6 +532,15 @@ struct NeteasePodcastDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if podcastQueue {
+                Button {
+                    player.addToPlayNext(episode.makeTrack(radioCoverURL: radio.picURL))
+                } label: {
+                    Label("下一首播放", systemImage: "text.insert")
+                }
+            }
+        }
     }
 
     private func playEpisodes(startingAt chosen: NeteasePodcastEpisode?) {

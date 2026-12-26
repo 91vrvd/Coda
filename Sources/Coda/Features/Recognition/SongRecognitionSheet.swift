@@ -4,6 +4,34 @@ import UniformTypeIdentifiers
 import PhotosUI
 #endif
 
+/// Root-level presentation controller for Song Recognition so opening it from
+/// Settings -> QuickHub never nests 3 modal sheets deep (Issue #38: prevents
+/// iOS from auto-dismissing the sheet when returning from background).
+@MainActor
+final class SongRecognitionController: ObservableObject {
+    static let shared = SongRecognitionController()
+    @Published var isPresented = false
+
+    func open() {
+        isPresented = true
+    }
+
+    func close() {
+        isPresented = false
+    }
+}
+
+struct SongRecognitionHostModifier: ViewModifier {
+    @ObservedObject private var controller = SongRecognitionController.shared
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $controller.isPresented) {
+            SongRecognitionSheet()
+                .environmentObject(PlayerService.shared)
+        }
+    }
+}
+
 /// Native, lightweight Song Recognition ("听歌识曲") modal matching Coda's visual language.
 /// Dual-engine acoustic fingerprinting (NetEase Cloud Music + Shazam in parallel)
 /// paired with 4-platform aggregated search & instant playback (网易云 / QQ / 酷狗 / 汽水).

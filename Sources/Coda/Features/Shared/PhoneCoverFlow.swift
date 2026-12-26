@@ -767,7 +767,8 @@ struct CoverFlowOverlay: View {
 
     private func handleUserCardSettle(_ item: CoverFlowItem) {
         settleSyncTask?.cancel()
-        guard case .songs = displayed,
+        guard HostFeature.playOnSettle.enabled(), !HostFeature.returnToTrack.enabled(),
+              case .songs = displayed,
               case .track(let id) = item.target,
               let songs,
               player.currentTrack?.id != id,
@@ -776,7 +777,8 @@ struct CoverFlowOverlay: View {
         settleSyncTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(280))
             guard !Task.isCancelled else { return }
-            guard player.currentTrack?.id != track.id else { return }
+            guard HostFeature.playOnSettle.enabled(), !HostFeature.returnToTrack.enabled(),
+                  player.currentTrack?.id != track.id else { return }
             if player.isPlaying {
                 player.play(tracks: songs.tracks, source: songs.source, startAt: track, context: songs.context)
             }

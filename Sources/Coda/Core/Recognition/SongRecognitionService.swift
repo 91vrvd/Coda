@@ -200,6 +200,9 @@ final class SongRecognitionService: ObservableObject {
     private var monitorTask: Task<Void, Never>?
     private var fileTask: Task<Void, Never>?
     private var sessionToken = UUID()
+    #if os(iOS)
+    private var interruptionObserver: NSObjectProtocol?
+    #endif
     private let signatureQueue = DispatchQueue(label: "wow.caicai.coda.shazam-sig", qos: .userInitiated)
 
     private init() {}
@@ -363,6 +366,7 @@ final class SongRecognitionService: ObservableObject {
                     }
                     try audioSession.setActive(true)
                     self.didActivateAudioSession = true
+                    self.installInterruptionObserverIfNeeded()
                 } catch {
                     self.phase = .failed("无法开启录音会话：\(error.localizedDescription)")
                     return
@@ -466,6 +470,30 @@ final class SongRecognitionService: ObservableObject {
     }
 
     /// Directly recognizes the audio of the track currently playing inside Coda.
+    #if os(iOS)
+    private func installInterruptionObserverIfNeeded() {
+        guard interruptionObserver == nil else { return }
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] notification in
+            guard let info = notification.userInfo,
+                  let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            if type == .began {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if case .listening = self.phase {
+                        self.stop()
+                        self.phase = .failed("离开前台已暂停识曲，回到页面后点麦克风继续")
+                    }
+                }
+            }
+        }
+    }
+    #endif
+
     func recognizeCurrentPlayingTrack() {
         guard let track = PlayerService.shared.currentTrack else {
             phase = .failed("当前没有正在播放的歌曲")

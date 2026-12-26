@@ -100,12 +100,17 @@ final class QishuiQueueContinuation {
     }
 
     func load(_ state: QishuiFeedState, excluding tracks: [Track], played: [QishuiPlayedMedia]? = nil,
+              replacingExisting: Bool = false,
               completion: @escaping (Result<(tracks: [Track], state: QishuiFeedState), Error>) -> Void) {
         guard let feed = MusicProvider.qishui.platform as? any PlatformQishuiFeed else {
             completion(.failure(MusicProviderError.unsupported))
             return
         }
-        guard task == nil else { return }
+        if replacingExisting {
+            cancel()
+        } else if task != nil {
+            return
+        }
         let ids = Set(tracks.compactMap { track -> String? in
             guard let song = track.platformSong, song.source == .qishui else { return nil }
             return song.qishui?.trackID ?? song.platformHandle

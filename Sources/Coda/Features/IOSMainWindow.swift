@@ -946,17 +946,23 @@ public struct IOSMainWindow: View {
         rootSettings.appearance.colorScheme ?? systemColorScheme
     }
 
-    @State private var selectedTab: IOSTab = .home
+    @AppStorage(HostFeature.customNavigation.key) private var customNavigation = false
+    @AppStorage(NavigationPreferences.orderKey) private var tabOrder = NavigationPreferences.standard
+    private var orderedTabs: [GlassTabBar.Item] {
+        IOSTab.items(in: customNavigation ? tabOrder : NavigationPreferences.standard)
+    }
+    @State private var selectedTab: IOSTab = NavigationPreferences.launch()
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
-    @State private var pagerTab: IOSTab = .home
+    @State private var pagerTab: IOSTab = NavigationPreferences.launch()
     /// The tab being pushed out while the next is pushed in (iOS 16–25 tab stack).
     @State private var leavingTab: IOSTab?
     @State private var slideCount = 0
     /// The iOS 26 TabView's own selection. A plain `@State` binding, like the one 0.1.4
     /// gave it: with the computed `tabSelection` the Now Playing zoom lost the mini
     /// player as its source (see `iOS26TabInterface`).
-    @State private var nativeTab: IOSTab = .home
+    @State private var nativeTab: IOSTab = NavigationPreferences.launch()
+    @State private var exploreFocus = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLogin = false
@@ -1003,6 +1009,7 @@ public struct IOSMainWindow: View {
             .environment(\.openLogin, loginRouter.action { showLogin = true })
             .environment(\.openDestination, destinationRouter.action(openDestination))
             .modifier(PlaybackLifecycle())
+            .modifier(ReadingLayout())
             .modifier(PluginInterfaceHost())
             .modifier(PlayerChromeGate { ScreenAwake(enabled: !rootSettings.lowPowerMode && rootSettings.keepNowPlayingAwake && $0) })
             .task {
@@ -1024,6 +1031,7 @@ public struct IOSMainWindow: View {
             .modifier(IOSUpdaterSheetModifier())
             .loginSheet(isPresented: $showLogin)
             .modifier(PlayerChromeGate { QuickHubSheetModifier(enabled: !$0, player: player) })
+            .modifier(SongRecognitionHostModifier())
             .modifier(CarPlayDynamicLyricsPromptModifier(player: player))
             .background(TwoFingerLongPressHost {
                 StudioQuickHubController.shared.open()
@@ -1032,6 +1040,9 @@ public struct IOSMainWindow: View {
             .modifier(RemoteAnnouncementHost())
             .modifier(MusicVideoPresentationHost())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
+            .modifier(CrashReportPromptModifier())
+            .modifier(ListenTogetherHostModifier())
+            .background(CustomBackgroundWindowHost(isPhoneLandscape: isPhoneLandscape))
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
@@ -1169,6 +1180,9 @@ public struct IOSMainWindow: View {
                 .overlay {
                     IOSAmbientBackgroundLayer(artworkStore: artworkStore)
                 }
+                .overlay(alignment: .bottom) {
+                    CustomBackgroundFloatingAdjustPanel()
+                }
         }
     }
 
@@ -1204,6 +1218,7 @@ public struct IOSMainWindow: View {
             customTabInterface
             #endif
         }
+        .scrollContentBackground(CustomBackgroundStore.shared.isActive && !isPhoneLandscape ? .hidden : .automatic)
         .modifier(MiniPlayerAccessoryModifier(
             transitionNamespace: nowPlayingTransition,
             isEnabled: !isPhoneLandscape && !usesCustomBottomBar
@@ -1241,22 +1256,26 @@ public struct IOSMainWindow: View {
 
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
+        // Keep a plain `$nativeTab` binding so the iOS 26 Now Playing zoom
+        // keeps the mini player as its source.
         TabView(selection: $nativeTab) {
-            Tab("推荐", systemImage: "house", value: .home) {
-                tabStack(.home) { HomeView() }
-            }
-            // A regular tab: the search field lives in the page, not the bar,
-            // and the 精选 playlist shelves sit under it.
-            Tab("探索", systemImage: "safari", value: .search) {
-                tabStack(.search) { SearchView(query: "").id(accountSession.sessionRevision) }
-            }
-            Tab(value: .library) {
-                tabStack(.library) { LibraryView(showLogin: $showLogin) }
-            } label: {
-                Label {
-                    Text("音乐库")
-                } icon: {
-                    Image(uiImage: LibraryStackIcon.tabBarImage)
+            ForEach(orderedTabs) { item in
+                Tab(value: item.tab) {
+                    switch item.tab {
+                    case .home: tabStack(.home) { HomeView() }
+                    case .search:
+                        tabStack(.search) {
+                            SearchView(query: "", focusRequested: $exploreFocus).id(accountSession.sessionRevision)
+                        }
+                    case .library: tabStack(.library) { LibraryView(showLogin: $showLogin) }
+                    }
+                } label: {
+                    Label {
+                        Text(item.title)
+                    } icon: {
+                        if item.tab == .library { Image(uiImage: LibraryStackIcon.tabBarImage) }
+                        else { Image(systemName: item.icon) }
+                    }
                 }
             }
         }
@@ -1278,7 +1297,7 @@ public struct IOSMainWindow: View {
                 let width = proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(accountSession.sessionRevision) } }
+                    page(.search, width: width) { tabStack(.search) { SearchView(query: "", focusRequested: $exploreFocus).id(accountSession.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
                 }
             }
@@ -1299,12 +1318,13 @@ public struct IOSMainWindow: View {
                         onReselect: popToRoot,
                         onOpenSearch: {
                             searchPath = []
+                            exploreFocus = true
                         },
                         transitionNamespace: nowPlayingTransition
                     )
                     .padding(.bottom, 8)
                 } else {
-                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                    GlassTabBar(items: orderedTabs, selection: tabSelection, onReselect: popToRoot)
                         .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
                         .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
                         .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
@@ -1461,7 +1481,9 @@ public struct IOSMainWindow: View {
     private func popToRoot(_ tab: IOSTab) {
         switch tab {
         case .home: homePath = []
-        case .search: searchPath = []
+        case .search:
+            if searchPath.isEmpty && HostFeature.exploreFocus.enabled() { exploreFocus = true }
+            searchPath = []
         case .library: libraryPath = []
         }
     }
@@ -1488,6 +1510,7 @@ public struct IOSMainWindow: View {
             content()
                 .appDestinations()
         }
+        .modifier(CustomBackgroundNavBarModifier())
         // The title bar goes too; `landscapeBackButton` stands in for its back button.
         .environment(\.phoneLandscapeChrome, isPhoneLandscape)
     }

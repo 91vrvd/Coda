@@ -52,7 +52,14 @@
 
 ## 🆕 Release Updates & Fix Log (At a Glance)
 
-### `v1.5.0` (2026-12-21 · Latest · Multi-Platform Native HD MV Cinema, Listening History Import, Searchable Feature Guide & 10 Community Fixes)
+### `v1.6.0` (2026-12-27 · Latest · Reorganized Settings, Full-App Custom Background, Widgets, 3-Scope Report, Listen Together & Crash Reporter)
+- **Reorganized Settings & Exact Switch Search**: 4 clear sections, centralized collapsible Feature Controls page, and exact keyword search to unique live toggles.
+- **Native Full-App Custom Background (OFF by Default)**: Opacity, blur, zoom, and framing rendered cleanly behind Home, Explore, Library, Search, track lists, and nav bars.
+- **iOS / iPadOS Home Screen Widgets (Small / Medium / Large)**: Native `CodaWidget` (`group.wow.caicai.coda`) with blend/square covers, vinyl spin modes, and live lyrics.
+- **Listening Report: All / Local / Cloud Scopes** + **Listen Together** (Bonjour LAN + WebSocket relay compatible with Windows & Android `v0.3.0`).
+- **One-Tap Crash Reporter** (24h dedupe + mute toggle, pre-filled `91vrvd/Coda` GitHub Issue), **3-Mode Auto-Play**, **Plugin Capability Controls**, **Storage Budget**, **Local Playlist M3U/CUE**, and community fixes (#33 / #35 / #36 / #37 / #38).
+
+### `v1.5.0` (2026-12-21 · Multi-Platform Native HD MV Cinema, Listening History Import, Searchable Feature Guide & 10 Community Fixes)
 - **New · Multi-Platform Native HD Music Video Engine (OFF by Default for Battery Safety)**:
   - **Opt-In Master Switch & Zero-RAM Lazy Lifecycle**: Top-level **Multi-Platform MV Master Switch** in **Settings → Appearance, Lyrics & Interaction** (OFF by default; **Auto-Follow MV on Next Track** also defaults to OFF). `AVPlayer` is lazily allocated only when watching an MV and destroyed back to `nil` on close, track switch, or switch-off — zero RAM, zero prefetch, zero heat when unused.
   - **Full-Bleed Landscape / iPad / Mac Cinema MV**: Tap the borderless `MV` button for edge-to-edge full-screen MV on pure black (zero colored side bars, zero lyrics clutter) with 1-tap **Fill / Original Aspect** toggle, multi-platform switcher, quality menu, native AirPlay casting, and a 2.5s auto-hiding Liquid Glass dock.

@@ -276,18 +276,33 @@ enum PlaybackSourceResolver {
         return resolution
     }
 
-    /// Only the custom sources; the platforms are never asked.
+    /// Only the custom sources by default; if none match and user allows
+    /// fallback (Issue #37), falls back to the track's own platform so
+    /// Bilibili / YouTube / self-hosted songs remain playable.
     private static func resolveCustom(_ track: Track, excluding excluded: Set<AudioSourceID>,
                                       wanted: AudioQuality) async -> Resolution {
         var failure = PlaybackFailure()
-        guard await CustomAudioSource().isAvailable() else {
+        if await CustomAudioSource().isAvailable() {
+            let replacement = await AudioSourceResolver.resolve(track, quality: wanted, excluding: excluded)
+            failure.sources = replacement.failures
+            if let source = replacement.source {
+                return Resolution(url: source.url, external: source,
+                                  attemptedSources: replacement.attemptedSources, failure: failure)
+            }
+        } else {
             failure.sources = [.init(source: .custom, reason: CustomSourceDownload.Failure.noSource.localizedDescription)]
-            return Resolution(failure: failure)
         }
-        let replacement = await AudioSourceResolver.resolve(track, quality: wanted, excluding: excluded)
-        failure.sources = replacement.failures
-        return Resolution(url: replacement.source?.url, external: replacement.source,
-                          attemptedSources: replacement.attemptedSources, failure: failure)
+
+        if PlaybackEnhancements.allowsCustomFallbackOfficial() {
+            let ownAnswer = await Self.official(track)
+            if let ownURL = ownAnswer.data?.url.flatMap({ track.playbackURL($0) }),
+               ownAnswer.data?.freeTrialInfo == nil {
+                PlaybackDiagnostics.note("  custom miss -> fell back to official \(track.provider.rawValue)")
+                return Resolution(url: ownURL, data: ownAnswer.data,
+                                  attemptedSources: [], failure: failure, official: ownAnswer)
+            }
+        }
+        return Resolution(failure: failure)
     }
 
     private enum Candidate: @unchecked Sendable {
@@ -369,6 +384,12 @@ enum PlaybackSourceResolver {
         }
         let custom = CustomAudioSource()
         let usesCustom = excluded.contains(.custom) ? false : await custom.isAvailable()
+        let allowOfficialFallback = PlaybackEnhancements.allowsCustomFallbackOfficial()
+        let restrictToCustomOnly = usesCustom && !allowOfficialFallback && !SettingsManager.shared.preferOriginPlatformSource
+        let activeOfficialEntries = restrictToCustomOnly ? [] : officialEntries
+        let activeOtherEntries = restrictToCustomOnly ? [] : otherEntries
+        let activeAsksOwn = restrictToCustomOnly ? false : asksOwn
+        let activeOthers = restrictToCustomOnly ? [] : others
         let timings = Self.effectiveRaceTimings(
             goal: goal,
             preferHighestQuality: SettingsManager.shared.preferHighestQualityOverSpeed,
@@ -388,14 +409,14 @@ enum PlaybackSourceResolver {
                 return .failed(PlaybackFailure.describe(error), nil)
             }
         }] : []
-        let platformCount = officialEntries.count + others.count
+        let platformCount = activeOfficialEntries.count + activeOthers.count
         guard platformCount + customEntries.count > 0 else {
             return Resolution(failure: noSourceFailure)
         }
         let raceStart = Date()
-        let ids: [AudioSourceID?] = (asksOwn ? [nil] : []) + others.map(\.id) + (usesCustom ? [.custom] : [])
+        let ids: [AudioSourceID?] = (activeAsksOwn ? [nil] : []) + activeOthers.map(\.id) + (usesCustom ? [.custom] : [])
         let names = ids.map { $0?.rawValue ?? "official" }
-        let entries = officialEntries + otherEntries + customEntries
+        let entries = activeOfficialEntries + activeOtherEntries + customEntries
         let timed: [@Sendable () async -> QualityRace.Answer<Candidate>] = zip(names, entries).map { name, entry in
             {
                 let answer = await entry()

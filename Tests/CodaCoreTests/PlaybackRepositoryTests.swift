@@ -40,7 +40,7 @@ struct PlaybackRepositoryTests {
     @Test func decodedCacheDetectsReplacementInPlaceEditsDeletionAndReconnect() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-decoded-cache-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -95,7 +95,7 @@ struct PlaybackRepositoryTests {
     func progressUpdatesReuseQueueAndRestoreAllMetadata(queueSize: Int) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-progress-write-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -128,7 +128,7 @@ struct PlaybackRepositoryTests {
     @Test func writtenCacheKeepsPayloadTypesSeparate() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-cache-types-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let record = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Fixture", payload: DecodeProbe("AAAA"))
@@ -147,9 +147,9 @@ struct PlaybackRepositoryTests {
     @Test func discoveryDoesNotLoadQueuesAndSelectedSessionConvergesAfterDownload() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-pointer-order-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let writer = SyncRepository()
-        let reader = SyncRepository()
-        let freshReader = SyncRepository()
+        let writer = SyncRepository(bookmarks: .temporaryFixture)
+        let reader = SyncRepository(bookmarks: .temporaryFixture)
+        let freshReader = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         for repository in [writer, reader, freshReader] { _ = try await repository.connect(to: root, connectionID: connection) }
         let device = UUID()
@@ -196,7 +196,7 @@ struct PlaybackRepositoryTests {
     @Test func repeatChangesOnlyRewriteCheckpoint() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-repeat-write-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -226,7 +226,7 @@ struct PlaybackRepositoryTests {
     func reconnectAndRestartReuseExistingQueue(readBeforePublishing: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-reconnect-write-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -238,7 +238,7 @@ struct PlaybackRepositoryTests {
         let bytes = try Data(contentsOf: file)
         let modified = try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         await repository.disconnect(connectionID: connection)
-        let restarted = SyncRepository()
+        let restarted = SyncRepository(bookmarks: .temporaryFixture)
         for (offset, writer) in [repository, restarted].enumerated() {
             _ = try await writer.restore(bookmark: bookmark, connectionID: connection)
             if readBeforePublishing { _ = try await writer.readPlayback(connectionID: connection) }
@@ -263,8 +263,8 @@ struct PlaybackRepositoryTests {
     func missingPublishedQueueCanBeReplacedWithoutDuplicatingSubsequentWrites(changedQueue: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-replace-missing-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
-        let restarted = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
+        let restarted = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -305,7 +305,7 @@ struct PlaybackRepositoryTests {
     @Test func missingPublishedQueueDoesNotAllowInvalidLocalSnapshot() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-missing-invalid-local-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -335,7 +335,7 @@ struct PlaybackRepositoryTests {
     func reconnectDoesNotHideUnavailableOrInvalidPublishedFiles(damage: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-reconnect-invalid-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -362,7 +362,7 @@ struct PlaybackRepositoryTests {
     func splitFilesRejectInvalidOwnershipCursorAndQueueReferences(field: String) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-invalid-split-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -399,7 +399,7 @@ struct PlaybackRepositoryTests {
     @Test func unrelatedBrokenQueueDoesNotBlockDiscoveryOrSelectedDevice() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-lazy-queues-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let devices = [UUID(), UUID()]
@@ -412,7 +412,7 @@ struct PlaybackRepositoryTests {
         let file = try #require(FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first)
         try Data("broken".utf8).write(to: file, options: .atomic)
         // A fresh repository cannot satisfy discovery from a warmed queue cache.
-        let reader = SyncRepository()
+        let reader = SyncRepository(bookmarks: .temporaryFixture)
         _ = try await reader.connect(to: root, connectionID: connection)
         let offers = try await reader.readPlayback(connectionID: connection)
         #expect(offers.records.count == 2)
@@ -430,7 +430,7 @@ struct PlaybackRepositoryTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-queue-cleanup-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Mutex(ContinuousClock.now)
-        let repository = SyncRepository(now: { clock.withLock { $0 } })
+        let repository = SyncRepository(bookmarks: .temporaryFixture, now: { clock.withLock { $0 } })
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -465,7 +465,7 @@ struct PlaybackRepositoryTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-cleanup-removal-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Mutex(ContinuousClock.now)
-        let repository = SyncRepository(now: { clock.withLock { $0 } })
+        let repository = SyncRepository(bookmarks: .temporaryFixture, now: { clock.withLock { $0 } })
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -507,7 +507,7 @@ struct PlaybackRepositoryTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-cleanup-enumeration-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Mutex(ContinuousClock.now)
-        let repository = SyncRepository(now: { clock.withLock { $0 } })
+        let repository = SyncRepository(bookmarks: .temporaryFixture, now: { clock.withLock { $0 } })
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()
@@ -539,7 +539,7 @@ struct PlaybackRepositoryTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-cleanup-cadence-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
         let clock = Mutex(ContinuousClock.now)
-        let repository = SyncRepository(now: { clock.withLock { $0 } })
+        let repository = SyncRepository(bookmarks: .temporaryFixture, now: { clock.withLock { $0 } })
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let device = UUID()

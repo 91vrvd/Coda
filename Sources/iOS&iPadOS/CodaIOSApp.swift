@@ -8,10 +8,17 @@ struct CodaIOSApp: App {
         WindowGroup {
             IOSMainWindow()
                 .onOpenURL { url in
-                    guard url.scheme?.lowercased() == "coda" else { return }
+                    let scheme = url.scheme?.lowercased()
+                    if scheme == "coda-widget" {
+                        WidgetSyncBridge.shared.handleWidgetOpenURL(url)
+                        return
+                    }
+                    guard scheme == "coda" else { return }
                     let host = (url.host ?? "").lowercased()
                     if host == "nowplaying" || host == "player" {
                         SiriPlaybackBridge.shared.openNowPlayingIfActive()
+                    } else if host == "listen-together" {
+                        ListenTogetherService.shared.handleInviteURL(url)
                     }
                 }
         }
@@ -25,9 +32,11 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         // Defer hardware/scene observers past `didFinishLaunching` so sandboxed containers
         // (e.g. zContainer / LiveContainer on iOS 16–27) finish hooking UIWindowScene before activation.
         DispatchQueue.main.async {
+            CrashReportManager.shared.install()
             PerformanceMonitor.shared.start()
             ShakeOrientationController.shared.activate()
             FoliaExternalDisplayController.shared.activate()
+            WidgetSyncBridge.shared.start()
         }
         return true
     }

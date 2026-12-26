@@ -120,8 +120,13 @@ struct MainWindow: View {
     #endif
 
     @State private var compactWindowLayout = false
-    @State private var selectedTab: IOSTab = .home
-    @State private var pagerTab: IOSTab = .home
+    @AppStorage(HostFeature.customNavigation.key) private var customNavigation = false
+    @AppStorage(NavigationPreferences.orderKey) private var tabOrder = NavigationPreferences.standard
+    private var orderedTabs: [GlassTabBar.Item] {
+        IOSTab.items(in: customNavigation ? tabOrder : NavigationPreferences.standard)
+    }
+    @State private var selectedTab: IOSTab = NavigationPreferences.launch()
+    @State private var pagerTab: IOSTab = NavigationPreferences.launch()
     @State private var leavingTab: IOSTab?
     @State private var leavingTabCoveredByCoverFlow = false
     @State private var slideCount = 0
@@ -334,12 +339,17 @@ struct MainWindow: View {
         }
         #if os(iOS)
         .backgroundPreferenceValue(AppPageBackgroundKey.self) { color in
-            (color ?? Theme.LikedMusic.background(colorScheme))
+            (CustomBackgroundStore.shared.isActive
+                ? Color.clear
+                : (color ?? Theme.LikedMusic.background(colorScheme)))
                 .ignoresSafeArea(.container)
         }
         #endif
         .coordinateSpace(name: "mainWindow")
         #if os(macOS)
+        .modifier(CrashReportPromptModifier())
+        .modifier(ListenTogetherHostModifier())
+        .onAppear { CrashReportManager.shared.install() }
         .background(MainWindowConfigurator(showsNowPlaying: player.showNowPlaying,
                                            onFullScreenChange: { isFullScreen = $0 }))
         #endif
@@ -353,11 +363,13 @@ struct MainWindow: View {
             StudioQuickHubSheet()
                 .environmentObject(player)
         }
+        .modifier(SongRecognitionHostModifier())
         #endif
         .environment(\.openLogin, loginRouter.action { showLogin = true })
         .environment(\.openDestination, destinationRouter.action(openDestination))
         #if os(macOS)
         .modifier(PlaybackLifecycle())
+            .modifier(ReadingLayout())
         #endif
         .onReceive(NotificationCenter.default.publisher(for: .showDownloadedMusic)) { _ in
             openDestination(.downloaded)
@@ -467,7 +479,7 @@ struct MainWindow: View {
                     .zIndex(1)
             }
         }
-        .background(Theme.LikedMusic.background(colorScheme))
+        .background(CustomBackgroundPageSurface(fallback: Theme.LikedMusic.background(colorScheme), clearsOnMac: false))
         #endif
     }
 
@@ -671,7 +683,7 @@ struct MainWindow: View {
                 .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
                 .modifier(NowPlayingZoomSourceReporter())
             #endif
-            GlassTabBar(items: IOSTab.barItems, selection: compactTabSelection, onReselect: popToRoot)
+            GlassTabBar(items: orderedTabs, selection: compactTabSelection, onReselect: popToRoot)
                 .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
                 .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
         }

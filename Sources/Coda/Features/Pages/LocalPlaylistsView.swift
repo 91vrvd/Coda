@@ -86,6 +86,9 @@ struct LocalPlaylistsLibrarySection: View {
                     .buttonStyle(.plain)
                 }
 
+                LocalPlaylistImportButton()
+                    .font(.subheadline)
+
                 if store.playlists.isEmpty {
                     Button {
                         newName = ""
@@ -200,6 +203,7 @@ struct LocalPlaylistsManagerSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                LocalPlaylistImportButton()
                 if store.playlists.isEmpty {
                     Section {
                         VStack(spacing: 10) {
@@ -371,6 +375,7 @@ struct LocalPlaylistDetailView: View {
                     }
 
                     if !playlist.tracks.isEmpty {
+                        LocalPlaylistExportMenu(playlist: playlist)
                         Section {
                             HStack(spacing: 8) {
                                 Image(systemName: "magnifyingglass")

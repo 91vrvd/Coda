@@ -102,6 +102,7 @@ final class RunLogStore: ObservableObject {
     }
 
     func log(category: Category, level: Level = .info, message: String) {
+        guard HostFeature.diagnostics.enabled() else { return }
         let safe = Self.redactSensitive(message)
         let entry = Entry(id: UUID(), timestamp: Date(), category: category, level: level, message: safe)
         entries.insert(entry, at: 0)

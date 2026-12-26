@@ -31,6 +31,11 @@
     
 	-->
 
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.wow.caicai.coda</string>
+	</array>
+
 	<!--
 		CarPlay 音频能力需要 Apple 单独授权（提交 CarPlay 申请），未授权时真机编译会报：
 		"Entitlement com.apple.developer.carplay-audio not found and could not be included in profile"。

@@ -16,8 +16,10 @@ struct ScriptAudioSource: AudioSource, @unchecked Sendable {
     private var provider: MusicProvider { MusicProvider(rawValue: sourceID)! }
 
     func isAvailable() async -> Bool {
-        guard runtime.sourceRegistrations[sourceID]?.has("playback.audio@1", "getAudioSource") == true else { return false }
-        guard runtime.sourceRegistrations[sourceID]?.hasAvailability == true,
+        guard let registration = runtime.sourceRegistrations[sourceID],
+              registration.has("playback.audio@1", "getAudioSource") else { return false }
+        if case .platform = mode, !registration.has("search@1", "searchSongs") { return false }
+        guard registration.hasAvailability,
               let value = try? await runtime.invoke(source: sourceID, capability: "", member: "getAvailability", timeout: 5) else {
             return true
         }
@@ -68,6 +70,7 @@ struct ScriptAudioSource: AudioSource, @unchecked Sendable {
 
     private func match(_ query: AudioSourceQuery) async throws -> ProviderSong? {
         let runtime = runtime, sourceID = sourceID, provider = provider
+        guard runtime.sourceRegistrations[sourceID]?.has("search@1", "searchSongs") == true else { return nil }
         return try await AudioSourceMatchCache.shared.song(id, query) {
             let page = try await runtime.invoke(source: sourceID, capability: "search@1", member: "searchSongs",
                                                 [.string(query.keyword), 10, 0])

@@ -98,7 +98,7 @@ final class PluginInstallFlow: ObservableObject {
     }
 
     func install(_ entry: PluginIndex.Entry, from index: PluginIndex?) {
-        stage { try await PluginManager.shared.stage(remote: entry.url, expectedSHA256: entry.sha256, index: index?.name) }
+        stage { try await PluginManager.shared.stage(entry, from: index) }
     }
 
     func finish(_ staged: StagedPlugin, enabling: Bool, legacy: [String]) {
@@ -514,13 +514,51 @@ enum PluginDescriptions {
             "explore@1": String(localized: "发现"), "mutations@1": String(localized: "收藏与编辑"), "covers@1": String(localized: "封面"),
             "coda.home@1": String(localized: "首页"), "coda.charts@1": String(localized: "排行榜"), "coda.browse@1": String(localized: "浏览"),
             "coda.comments@1": String(localized: "评论"), "coda.cloud@1": String(localized: "云盘"), "coda.stats@1": String(localized: "听歌统计"),
-            "coda.settingsSync@1": String(localized: "设置同步"),
+            "coda.settingsSync@1": String(localized: "设置同步"), "media.mv@1": String(localized: "音乐视频"),
         ]
         return ids.map { names[$0] ?? $0 }.joined(separator: "、")
     }
 }
 
 // MARK: - Detail
+
+private struct PluginCapabilitySection: View {
+    let plugin: InstalledPlugin
+    let source: PluginManifest.Source
+    @ObservedObject private var manager = PluginManager.shared
+
+    var body: some View {
+        let capabilities = source.controllableCapabilities
+        if !capabilities.isEmpty {
+            Section {
+                ForEach(capabilities, id: \.self) { capability in
+                    Toggle(isOn: Binding(
+                        get: { plugin.allowsCapability(capability, source: source.id) },
+                        set: { manager.setCapability(capability, enabled: $0, source: source.id, pluginID: plugin.id) }
+                    )) {
+                        Text(PluginDescriptions.capabilities([capability]))
+                    }
+                    .toggleStyle(.switch)
+                    .disabled(!plugin.isApproved)
+                    .accessibilityIdentifier("plugin.\(plugin.id).\(source.id).\(capability)")
+                }
+            } header: {
+                Text("\(source.name.localized) · 本机功能")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    if manager.state(of: source.id) == .disabled {
+                        Text("来源已停用。重新启用后按这里的设置生效。")
+                    } else {
+                        Text("只控制 Coda 对这个来源的新请求。关闭登录会保留已有账号。")
+                    }
+                    Text("开关不更改插件权限。要停止整个插件，请停用它的所有来源。")
+                }
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
 
 struct PluginDetailView: View {
     let pluginID: String
@@ -560,7 +598,9 @@ struct PluginDetailView: View {
                         Text(statusText(plugin))
                         Spacer()
                         if plugin.isApproved {
-                            Button("重新启动") { manager.restart(plugin.id) }.buttonStyle(.borderless)
+                            Button("重新启动") { manager.restart(plugin.id) }
+                                .buttonStyle(.borderless)
+                                .disabled(!plugin.manifest.sources.contains { manager.state(of: $0.id) != .disabled })
                         }
                     }
                     if !plugin.isApproved {
@@ -600,6 +640,10 @@ struct PluginDetailView: View {
                     Text("「只用于匹配」：不作为平台显示，只在播放其他平台的歌曲时提供音源和歌词。")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
+                }
+
+                ForEach(plugin.manifest.sources, id: \.id) { source in
+                    PluginCapabilitySection(plugin: plugin, source: source)
                 }
 
                 Section("权限") {

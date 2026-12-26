@@ -1,20 +1,27 @@
 {
-  "id": "2026-12-24-coda-018-merge-preview",
+  "id": "2026-12-27-v160-unified-release",
   "enabled": true,
-  "badge": "版本融合预告",
-  "title": "官方版 Coda 0.1.8 即将发布 · 版本融合预告",
-  "message": "感谢大家一直以来的支持与陪伴！\n\n🚀 官方版 Coda 0.1.8 预计即将发布，届时增强版将第一时间跟进并完成版本融合升级，同步带来：\n• 融合官方 0.1.8 最新特性与增强版全部专属功能\n• 集中修复近期反馈的已知问题\n• 进一步优化 App 整体性能、流畅度与续航表现\n\n🛠️ 问题与建议征集\n大家在日常使用中如遇到任何 Bug、适配问题或有想加的新功能，欢迎点击下方按钮直接前往 GitHub 提交，我会逐条查看并纳入新版修复！\n\n🌟 也欢迎顺手关注我的 GitHub 账号，第一时间获取新版更新动态，给作者持续开发的动力！",
-  "ctaTitle": "前往 GitHub 提交问题",
-  "ctaURL": "https://github.com/91vrvd/Coda/issues",
-  "secondaryCTATitle": "关注我的 GitHub 账号",
-  "secondaryCTAURL": "https://github.com/91vrvd",
+  "badge": "全端大更新",
+  "title": "Coda 7obu 增强版 v1.6.0 & 跨平台版 v0.3.0 正式发布",
+  "message": "感谢大家一路以来的测试与反馈，全端同步迎来重磅升级：\n\n🍎 Apple 端 v1.6.0（Mac / iPhone / iPad）\n• 设置页全面重构 + 精准开关搜索\n• 全端原生自定义背景壁纸（首页 / 探索 / 音乐库 / 导航栏全生效）\n• 小 / 中 / 大号桌面小组件（适配 iPad）\n• 听歌报告「全部 / 本机 / 云端」三维度统计\n• 「一起听」跨端实时同步房间 & 闪退一键上报 GitHub\n• 3 档自动播放、插件权限控制、存储预算与多项社区修复\n\n🪟🤖 Windows / Android 版 v0.3.0\n• 融合 FeoEarth beta.3 跨语言匹配与音源恢复\n• 同步自定义壁纸（修复 Android 选图）、听歌报告三维度统计、3 档自动播放、设置搜索、崩溃一键上报与「一起听」房间\n\n🌟 觉得好用欢迎点个 Star 并关注作者 GitHub（91vrvd），第一时间获取更新动态！",
+  "ctaTitle": "下载 Mac / iOS v1.6.0",
+  "ctaURL": "https://github.com/91vrvd/Coda/releases/latest",
+  "secondaryCTATitle": "下载 Win / Android v0.3.0",
+  "secondaryCTAURL": "https://github.com/91vrvd/Coda-CrossPlatform/releases/latest",
   "dismissTitle": "我知道了",
   "actions": [
     {
-      "title": "前往 GitHub 提交问题",
-      "url": "https://github.com/91vrvd/Coda/issues",
-      "icon": "bubble.left.and.text.bubble.right",
+      "title": "下载 Mac / iOS v1.6.0",
+      "url": "https://github.com/91vrvd/Coda/releases/latest",
+      "icon": "arrow.down.circle.fill",
       "style": "primary",
+      "dismissOnTap": false
+    },
+    {
+      "title": "下载 Win / Android v0.3.0",
+      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/latest",
+      "icon": "desktopcomputer",
+      "style": "secondary",
       "dismissOnTap": false
     },
     {

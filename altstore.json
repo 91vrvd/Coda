@@ -10,7 +10,7 @@
     {
       "name": "Coda",
       "bundleIdentifier": "wow.caicai.coda",
-      "developerName": "Wow-CaiCai · 91vrvd",
+      "developerName": "91vrvd",
       "subtitle": "Coda 7obu 增强版 · Native music client",
       "localizedDescription": "原生播放、歌词与歌单管理。在「设置 › 插件」安装插件后接入音乐平台，可用功能由插件决定。安装前需对 IPA 签名。\n\nNative playback, lyrics and playlists. Add plugins in Settings to connect music services; available features depend on the plugin. Sign the IPA with an applicable sideloading tool before installation.",
       "iconURL": "https://raw.githubusercontent.com/91vrvd/Coda/main/docs/assets/icon.png",
@@ -18,33 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "1.5.0",
-          "buildVersion": "150",
-          "marketingVersion": "1.5.0",
-          "date": "2026-12-21",
-          "localizedDescription": "v1.5.0 更新亮点：\n• 多平台原生高清 MV 影院融合（默认关闭省电，设置一键开启）：横屏/iPad/Mac 无红边全幅铺满（支持铺满/原比例与 AirPlay 投屏），竖屏支持「MV+滚动歌词」与点 [❞] 去歌词「竖屏纯享 MV」双态，长按 MV 键切原声/换源/微调时间；懒加载 AVPlayer 零后台内存发热\n• 全平台真实听歌数据导入：一键同步网易云/汽水/酷狗最近播放与常听 Top 100（及 Spotify/CSV），自动融入「跨平台聚合漫游 2.0」推歌更准\n• 设置新增「使用说明与功能百科」（可搜关键词查 24 项功能与隐藏手势，纯静态零内存）；默认关闭 MV、歌曲过渡与启动自动续播更省电；升级 4 层高精度高潮定位\n• 落地 10 项社区修复（#4/#25–#32/#34）：锁屏/灵动岛点击返回与动态封面帧同步、AM 三段对称收缩底栏与 iPhone 17 Pro Max 触控修复、设置快捷面板修复、专辑/歌单整张收藏、GitHub Token 突破 403 限流、优先最高音质、缓存/下载一键导出、修复 AI 分轨模型导入选择器\n\n❤️ 公开鸣谢：感谢爱发电用户_741f4、童先生对Coda的支持！",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-1.5.0-iOS.ipa",
-          "size": 24599421,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "1.4.0",
-          "buildVersion": "140",
-          "marketingVersion": "1.4.0",
-          "date": "2026-12-19",
-          "localizedDescription": "v1.4.0 更新亮点：\n• 聚合漫游 2.0（参考移植 myMusic 多通道口味引擎）：支持各平台多频道自由勾选、1–3 档频次权重、并发流式首播、无缝尾部「换一批」与本地跨平台个人口味向量（红心喜欢 + 完播/快切反馈 + 4h 防腻冷却 + 网易云心动/汽水完播回传）\n• 修复 Safari 极简胶囊底栏实时同步歌词（展开态与滚动收缩态均可流畅显示），抽离独立叶子视图消除切词整栏重绘\n• 全端 120Hz ProMotion 高刷适配 + 低功耗流畅度深度重构（零删功能）：逐字歌词/水波纹/跑马灯/液态玻璃全开 120Hz（省电/发热自动降档），根治 iOS 根视图重绘风暴与首页/滚动热路径卡顿，封面缩略图后台预解码更跟手更省电",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.4.0/Coda-1.4.0-iOS.ipa",
-          "size": 23679216,
-          "minOSVersion": "16.0"
-        },
-        {
-          "version": "1.3.0",
-          "buildVersion": "130",
-          "marketingVersion": "1.3.0",
-          "date": "2026-12-18",
-          "localizedDescription": "v1.3.0 更新亮点：\n• 切歌 Metal 水波纹过渡特效（含水波纹 2.0 四参数自定义，#10）与 Vision 锁屏全屏封面框选\n• 双引擎听歌识曲（网易云 WASM 声纹 + Apple Shazam 并行）与新一代 AI 分轨伴奏引擎（本地 4 轨 CoreML + 在线分轨 + 国内镜像加速）\n• 彻底根治 iOS 麦克风 / 微信 QQ 语音与语音输入被占用打断问题（无论是否在播音乐均不再拦截，发完自动续播）\n• 专业升降调对称保真 DSP、全歌单右下角「定位当前播放（🎯）」悬浮按钮、Siri 快捷指令与 Folia 顶栏一键切下个主题（»）\n• 全面落地社区反馈（#12–#24）：全平台同步点红心、底栏实时同步歌词、锁定竖屏歌词播控栏、高潮 4 档高亮样式、隐藏首页歌单电台、账号管理折叠、修复 Safari 极简底栏 iOS 27 错位、AM 底栏切换、iPhone 横屏歌词分栏、车载全屏适配、快捷面板闪退与 iOS 16.6 音量条",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.3.0/Coda-1.3.0-iOS.ipa",
-          "size": 23520713,
+          "version": "1.6.0",
+          "buildVersion": "126",
+          "marketingVersion": "1.6.0",
+          "date": "2026-12-26",
+          "localizedDescription": "## Coda 7obu 增强版 v1.6.0（macOS Universal & iOS / iPadOS）\n\n基于上游 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)（AGPL-3.0）持续深度二次开发。本公开版严格遵循最高合规标准：**零内置第三方平台插件（`.codaplugin`）、零内置自定义音源脚本、零预设外部仓库地址**。\n\n### 核心新增\n- **设置页全面重构 & 精准开关搜索**：重构为 4 大清晰分区，新增可折叠「功能开关」集中页与精准关键词搜索，直达唯一实时开关。\n- **全端原生自定义背景壁纸（默认关闭）**：支持相册/本地选图、不透明度、模糊度、缩放与构图微调，原生穿透首页推荐、探索、音乐库、歌单详情、搜索与导航栏。\n- **iPhone / iPad 原生桌面小组件（小 / 中 / 大号）**：内置 `CodaWidget` 拓展（`group.wow.caicai.coda`），支持融色/方形封面、黑胶转动模式与实时歌词。\n- **听歌报告「全部 / 本机 / 云端」三维度统计**：清晰拆分本机时长与跨设备同步/导入云端时长，支持一键筛选。\n- **「一起听」跨端实时同步房间**：支持局域网 Bonjour 自动发现（`_coda-together._tcp`）与远程 WebSocket Relay（附 `Scripts/listen-together-worker.js`），与 Windows / Android `v0.3.0` 互通。\n- **闪退 / 异常自动捕获与一键上报 GitHub**：下次启动弹窗提示一键复制日志并打开 `91vrvd/Coda` Issue 提交页（24 小时同指纹防刷屏 + 「以后不再提示」开关）。\n- **三档自动播放、Safari 胶囊精修、插件权限控制、存储预算与本地歌单（M3U / M3U8 / CUE）导入导出**。\n\n### 稳定性与社区修复\n- 打通「自定义源未命中时回退原平台」开关到实际音源解析管线（消除无效开关）。\n- 切歌即时清理旧封面、稳定锁屏播控、修复漫游回退与 macOS 滚动后首页卡片点击失灵，并落地社区修复（#33 / #35 / #36 / #37 / #38）。\n\n### 安装提示\n- **macOS**：下载 `Coda-1.6.0-macOS-Universal.zip`（支持 Apple Silicon 与 Intel 双架构）。\n- **iOS / iPadOS**：下载 `Coda-1.6.0-iOS.ipa`（未签名，已内置 `CodaWidget.appex` 与 `group.wow.caicai.coda`；使用侧载工具签名时**请勿开启「移除 embedded / Remove extensions」**，若修改主 Bundle ID 请同步修改小组件 Bundle ID）。也可通过 AltStore / SideStore 添加本仓 `altstore.json` 自动检查更新。",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.0/Coda-1.6.0-iOS.ipa",
+          "size": 25724120,
           "minOSVersion": "16.0"
         }
       ],

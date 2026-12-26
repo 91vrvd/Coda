@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 enum ListeningReportSourceFilter: String, CaseIterable, Identifiable {
     case all = "全部"
-    case localOnly = "仅本机"
-    case importedOnly = "仅导入"
+    case localOnly = "本机"
+    case cloudOnly = "云端"
 
     var id: String { rawValue }
 }
@@ -40,27 +40,46 @@ struct ListeningReportView: View {
         log.devices.contains(where: \.isImportedSource) || importer.hasImportedData
     }
 
-    private var filteredEvents: [ListeningEvent] {
-        let base: [ListeningEvent]
-        if let id = deviceID {
-            base = log.events.filter { log.eventDevices[$0.id] == id }
-        } else {
-            switch sourceFilter {
-            case .all:
-                base = log.events
-            case .localOnly:
-                base = log.events.filter { event in
-                    guard let devID = log.eventDevices[event.id] else { return true }
-                    return !devID.hasPrefix(ListeningLog.importedDevicePrefix)
-                }
-            case .importedOnly:
-                base = log.events.filter { event in
-                    guard let devID = log.eventDevices[event.id] else { return false }
-                    return devID.hasPrefix(ListeningLog.importedDevicePrefix)
-                }
+    static func filterEvents(
+        _ events: [ListeningEvent],
+        eventDevices: [UUID: String],
+        ownDeviceID: String,
+        filter: ListeningReportSourceFilter
+    ) -> [ListeningEvent] {
+        switch filter {
+        case .all:
+            return events
+        case .localOnly:
+            return events.filter { event in
+                guard let devID = eventDevices[event.id] else { return true }
+                return devID == ownDeviceID
+            }
+        case .cloudOnly:
+            return events.filter { event in
+                guard let devID = eventDevices[event.id] else { return false }
+                return devID != ownDeviceID || devID.hasPrefix(ListeningLog.importedDevicePrefix)
             }
         }
-        return base
+    }
+
+    private var filteredEvents: [ListeningEvent] {
+        if let id = deviceID {
+            return log.events.filter { log.eventDevices[$0.id] == id }
+        }
+        return Self.filterEvents(
+            log.events,
+            eventDevices: log.eventDevices,
+            ownDeviceID: log.device.id,
+            filter: sourceFilter
+        )
+    }
+
+    private var localEvents: [ListeningEvent] {
+        Self.filterEvents(log.events, eventDevices: log.eventDevices, ownDeviceID: log.device.id, filter: .localOnly)
+    }
+
+    private var cloudEvents: [ListeningEvent] {
+        Self.filterEvents(log.events, eventDevices: log.eventDevices, ownDeviceID: log.device.id, filter: .cloudOnly)
     }
 
     private var report: ListeningReport {
@@ -109,6 +128,7 @@ struct ListeningReportView: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 if log.isLoaded {
+                    sourceDurationCards
                     quickSummaryStrip
                 }
                 if !log.isLoaded {
@@ -214,7 +234,7 @@ struct ListeningReportView: View {
             .labelsHidden()
             .frame(maxWidth: 420)
 
-            if hasImportedEvents && deviceID == nil {
+            if deviceID == nil {
                 Picker("数据来源", selection: $sourceFilter) {
                     ForEach(ListeningReportSourceFilter.allCases) { item in
                         Text(item.rawValue).tag(item)
@@ -253,6 +273,108 @@ struct ListeningReportView: View {
             return device.id == log.device.id ? String(localized: "本机播放统计") : device.name
         }
         return String(localized: "\(log.devices.count) 台设备的播放统计")
+    }
+
+    private var sourceDurationCards: some View {
+        let allRep = ListeningReport(events: log.events, tracks: log.tracks, period: period, offset: offset)
+        let localRep = ListeningReport(events: localEvents, tracks: log.tracks, period: period, offset: offset)
+        let cloudRep = ListeningReport(events: cloudEvents, tracks: log.tracks, period: period, offset: offset)
+        let columns = [GridItem(.adaptive(minimum: phoneLayout.isEnabled ? 110 : 180), spacing: 10)]
+        let cloudSubtitle: String = {
+            if cloudRep.totalSeconds > 0 {
+                let extra = importer.totalCumulativeSongs > 0 ? " · 累计 \(importer.totalCumulativeSongs) 首" : ""
+                return "\(cloudRep.plays) 次\(extra)"
+            }
+            if importer.totalCumulativeSongs > 0 {
+                return "平台累计 \(importer.totalCumulativeSongs) 首"
+            }
+            return "点此同步/导入"
+        }()
+
+        return LazyVGrid(columns: columns, spacing: 10) {
+            sourceDurationTile(
+                title: "全部听歌时长",
+                value: ListeningReport.durationText(allRep.totalSeconds),
+                subtitle: "\(allRep.plays) 次 · \(allRep.songCount) 首",
+                icon: "infinity",
+                tint: Theme.accent,
+                selected: sourceFilter == .all && deviceID == nil
+            ) {
+                deviceID = nil
+                sourceFilter = .all
+            }
+            sourceDurationTile(
+                title: "本机听歌时长",
+                value: ListeningReport.durationText(localRep.totalSeconds),
+                subtitle: "\(localRep.plays) 次 · \(localRep.songCount) 首",
+                icon: "iphone",
+                tint: .blue,
+                selected: sourceFilter == .localOnly && deviceID == nil
+            ) {
+                deviceID = nil
+                sourceFilter = .localOnly
+            }
+            sourceDurationTile(
+                title: "云端听歌时长",
+                value: ListeningReport.durationText(cloudRep.totalSeconds),
+                subtitle: cloudSubtitle,
+                icon: "icloud.fill",
+                tint: .teal,
+                selected: sourceFilter == .cloudOnly && deviceID == nil
+            ) {
+                deviceID = nil
+                if cloudRep.totalSeconds <= 0 && importer.totalCumulativeSongs <= 0 {
+                    showImportSheet = true
+                } else {
+                    sourceFilter = .cloudOnly
+                }
+            }
+        }
+    }
+
+    private func sourceDurationTile(
+        title: String,
+        value: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: icon)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(tint)
+                    Text(title)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Text(value)
+                    .font(.headline.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(
+                selected ? tint.opacity(0.14) : Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(selected ? tint.opacity(0.55) : .clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var quickSummaryStrip: some View {

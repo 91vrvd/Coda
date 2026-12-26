@@ -1,13 +1,22 @@
 import QuartzCore
 import SwiftUI
 
-enum IOSTab: Hashable {
+enum IOSTab: String, Hashable, Sendable, CaseIterable {
     case home, search, library
 }
 
 extension IOSTab {
     /// Bottom navigation order shared by iPhone and compact windows.
-    static let barItems: [GlassTabBar.Item] = [
+    static func items(in order: String) -> [GlassTabBar.Item] {
+        NavigationPreferences.tabs(order).compactMap { tab in defaultItems.first { $0.tab == tab } }
+    }
+
+    static var barItems: [GlassTabBar.Item] {
+        guard HostFeature.customNavigation.enabled() else { return defaultItems }
+        return items(in: UserDefaults.standard.string(forKey: NavigationPreferences.orderKey) ?? NavigationPreferences.standard)
+    }
+
+    private static let defaultItems: [GlassTabBar.Item] = [
         .init(tab: .home, title: "推荐", icon: "house"),
         .init(tab: .search, title: "探索", icon: "safari"),
         .init(tab: .library, title: "音乐库", icon: NavigationSymbol.library),
@@ -390,7 +399,13 @@ enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
     case library(Destination)
 
-    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.search), .tab(.library)]
+    static var leading: [LandscapeShortcut] {
+        guard HostFeature.customNavigation.enabled() else {
+            return [.tab(.home), .tab(.search), .tab(.library)]
+        }
+        let raw = UserDefaults.standard.string(forKey: NavigationPreferences.orderKey) ?? NavigationPreferences.standard
+        return NavigationPreferences.tabs(raw).map { .tab($0) }
+    }
     static let trailing: [LandscapeShortcut] = [.library(.cloud), .library(.recents), .library(.downloaded), .library(.collections)]
 
     var icon: String {
@@ -480,7 +495,14 @@ struct LandscapeChromeBar: View {
     /// The scheme each capsule's glass currently gives its content.
     @State private var leadingGlassScheme: ColorScheme?
     @State private var trailingGlassScheme: ColorScheme?
+    @AppStorage(HostFeature.customNavigation.key) private var customNavigation = false
+    @AppStorage(NavigationPreferences.orderKey) private var tabOrder = NavigationPreferences.standard
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var leadingItems: [LandscapeShortcut] {
+        guard customNavigation else { return [.tab(.home), .tab(.search), .tab(.library)] }
+        return NavigationPreferences.tabs(tabOrder).map { .tab($0) }
+    }
 
     private var shown: LandscapeShortcut? { chosen ?? current }
     private var resolvedSideInset: CGFloat { horizontalInset ?? Self.sideInset }
@@ -495,14 +517,14 @@ struct LandscapeChromeBar: View {
                 HStack(spacing: Self.spacing) {
                     #if os(macOS)
                     MacLandscapeShortcutCapsule(
-                        items: LandscapeShortcut.leading,
+                        items: leadingItems,
                         selection: shown,
                         cellWidth: cell,
                         onSelect: choose
                     )
                     #else
                     LandscapeShortcutCapsule(
-                        items: LandscapeShortcut.leading,
+                        items: leadingItems,
                         selection: shown,
                         cellWidth: cell,
                         engine: leadingEngine,

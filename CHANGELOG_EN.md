@@ -5,6 +5,32 @@
 
 ---
 
+## v1.6.0 (2026-12-27 · Reorganized Settings, Full-App Custom Background, Small/Medium/Large Widgets, 3-Scope Listening Report, Listen Together & One-Tap Crash Reporter)
+
+A major cross-device quality, customization, and stability release (**strictly compliant — zero bundled third-party plugins or audio sources**):
+
+### Major New Features
+- **Reorganized Settings Home, Collapsible Feature Controls & Exact Switch Search**:
+  - Grouped Settings into 4 clear sections with a centralized Feature Controls page and exact keyword search resolving directly to live switches.
+- **Native Full-App Custom Background (OFF by Default)**:
+  - Pick any photo with opacity, Gaussian blur, zoom, and pan framing rendered cleanly behind Home, Explore, Library, Search, track lists, and navigation bars while keeping Settings and Now Playing surfaces crisp and readable.
+- **iOS / iPadOS Home Screen Widgets (Small / Medium / Large)**:
+  - Added the native `CodaWidget` WidgetKit extension (`group.wow.caicai.coda`) with full Small, Medium, Large, and iPad support, blend/square cover modes, vinyl spin speed options, and live widget lyrics.
+- **Listening Report: All / Local / Cloud Duration Scopes**:
+  - Added dedicated **All / Local / Cloud** duration summary cards and filters to separate on-device listening history from synced and imported cloud history.
+- **Listen Together Synced Playback Rooms (LAN + Remote WebSocket)**:
+  - Direct Bonjour discovery (`_coda-together._tcp`) plus optional WebSocket relay (`Scripts/listen-together-worker.js`) compatible with Windows & Android `v0.3.0`, complete with 1.5s drift compensation, invite links, reactions, and live chat.
+- **Automatic Crash Capture & One-Tap GitHub Issue Reporter**:
+  - Async-signal-safe POSIX + `NSException` crash capture prompts users on next launch to copy the full log and open a pre-filled `91vrvd/Coda` GitHub Issue (with 24h per-fingerprint cooldown and a permanent mute toggle).
+- **3-Mode Auto-Play, Safari Bar Polish, Plugin Capability Controls & Storage Budget**:
+  - Added `Off / First Launch / Every Launch` Auto-Play with 4s verification retry, Safari capsule icon & radius polish, granular plugin capability controls, storage budget limits, and local M3U/M3U8/CUE playlist import/export.
+
+### Fixes & Reliability
+- Wired `customFallbackOfficial` into `PlaybackSourceResolver` after a full dead-toggle audit.
+- Cleared stale covers on track switch, stabilized Lock Screen controls, fixed roaming fallback and macOS post-scroll card clicks, and landed community fixes (#33 / #35 / #36 / #37 / #38).
+
+---
+
 ## v1.5.0 (2026-12-21 · Multi-Platform Native HD MV Cinema, Cross-Platform Listening History Import, Searchable Feature Guide & 10 Community Fixes)
 
 A major cross-platform release uniting native edge-to-edge MV cinema, listening-history migration into Aggregate Roaming 2.0, a zero-overhead searchable in-app Feature Guide, battery-first defaults, and 10 community fixes:

@@ -4,6 +4,7 @@ import SwiftUI
 struct DownloadSourceRequest: Identifiable {
     let id = UUID()
     let track: Track
+    var startsWithQuickQuality = false
 }
 
 /// The sheet a single-song download opens: every enabled custom source on
@@ -156,7 +157,7 @@ struct CustomSourceSections: View {
             var parts = [AudioQualityOption.unifiedTitle(quality: found.quality, bitrate: found.bitrate, estimated: true)]
             if let format = found.format { parts.append(format.rawValue.uppercased()) }
             if let size = found.byteCount { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
-            if found.elapsed > 0 { parts.append(String(format: String(localized: "%.1f 秒"), found.elapsed)) }
+            if HostFeature.customLatency.enabled(), found.elapsed > 0 { parts.append(String(format: String(localized: "%.1f 秒"), found.elapsed)) }
             if found.isEncrypted { parts.append(String(localized: "加密流")) }
             // A tier below the one asked for is told apart in red, below.
             if AudioQualityOption.isBelow(found.quality, requested) { parts.removeFirst() }

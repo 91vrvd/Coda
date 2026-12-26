@@ -90,6 +90,18 @@ struct RunLogView: View {
                 }
 
                 Section {
+                    Toggle("闪退后自动弹出上报提示", isOn: Binding(
+                        get: { !CrashReportManager.shared.promptDisabled },
+                        set: { CrashReportManager.shared.promptDisabled = !$0 }
+                    ))
+                    .tint(Theme.accent)
+                } footer: {
+                    Text("开启后，下次启动检测到意外闪退会弹窗提供一键复制并跳转 GitHub 提交页；相同闪退 24 小时内只提示一次。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
                     Picker("分类", selection: $category) {
                         Text("全部").tag(RunLog.Category?.none)
                         ForEach(RunLog.Category.allCases) { value in

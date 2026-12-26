@@ -131,6 +131,11 @@ struct StudioQuickHubSheet: View {
         case localAudio
         case localPlaylists
         case aggregateRoaming
+        case listenTogether
+        case customBackground
+        #if os(iOS)
+        case widget
+        #endif
 
         var id: String { rawValue }
     }
@@ -196,6 +201,62 @@ struct StudioQuickHubSheet: View {
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        activeModal = .customBackground
+                    } label: {
+                        HStack {
+                            Label("自定义背景", systemImage: "photo.on.rectangle.angled")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(CustomBackgroundStore.shared.isActive ? "已开启" : "已关闭")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    #if os(iOS)
+                    Button {
+                        activeModal = .widget
+                    } label: {
+                        HStack {
+                            Label("桌面小组件", systemImage: "square.grid.2x2.fill")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(WidgetSyncBridge.shared.backgroundMode.title)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    #endif
+
+                    Button {
+                        activeModal = .listenTogether
+                    } label: {
+                        HStack {
+                            Label("一起听（实时同步）", systemImage: "person.2.wave.2.fill")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(ListenTogetherService.shared.isActive ? "房间中" : "局域网/远程")
+                                .font(.caption)
+                                .foregroundStyle(ListenTogetherService.shared.isActive ? Theme.accent : .secondary)
                             Image(systemName: "chevron.right")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.tertiary)
@@ -302,7 +363,10 @@ struct StudioQuickHubSheet: View {
                             }
                         }
                         quickTile("听歌识曲", subtitle: "全平台双引擎", icon: "waveform.badge.magnifyingglass", tint: .cyan) {
-                            activeModal = .recognition
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                SongRecognitionController.shared.open()
+                            }
                         }
                         quickTile("听歌报告", subtitle: "时长统计 / 海报", icon: "chart.bar.fill", tint: .indigo) {
                             activeModal = .stats
@@ -422,6 +486,31 @@ struct StudioQuickHubSheet: View {
             case .aggregateRoaming:
                 AggregateRoamingConfigSheet()
                     .environmentObject(player)
+            case .listenTogether:
+                ListenTogetherSheet()
+            case .customBackground:
+                NavigationStack {
+                    CustomBackgroundSettingsPage()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { activeModal = nil }
+                            }
+                        }
+                }
+                #if os(macOS)
+                .frame(minWidth: 500, minHeight: 460)
+                #endif
+            #if os(iOS)
+            case .widget:
+                NavigationStack {
+                    WidgetSettingsPage()
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { activeModal = nil }
+                            }
+                        }
+                }
+            #endif
             }
         }
     }

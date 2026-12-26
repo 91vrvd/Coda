@@ -27,7 +27,7 @@ final class SyncService: ObservableObject {
     @Published private(set) var directoryName: String?
     @Published private(set) var resumingDeviceID: UUID?
 
-    private let repository = SyncRepository()
+    private let repository: SyncRepository
     private let defaults: UserDefaults
     // Exists only after the persistent device identity has been loaded.
     private var revisionClock: SyncRevisionClock?
@@ -70,6 +70,7 @@ final class SyncService: ObservableObject {
     }
 
     init(
+        repository: SyncRepository = SyncRepository(),
         defaults: UserDefaults,
         accounts: SyncSource<SyncedAccount> = .empty,
         plugins: SyncSource<SyncedPlugin> = .empty,
@@ -82,6 +83,7 @@ final class SyncService: ObservableObject {
         periodicRefreshSleep: @escaping @Sendable () async throws -> Void = {
             try await Task.sleep(for: .seconds(20))
         }) {
+        self.repository = repository
         self.defaults = defaults
         accountSync = CollectionSync(domain: .accounts, source: accounts, defaults: defaults)
         pluginSync = CollectionSync(domain: .plugins, source: plugins, defaults: defaults)

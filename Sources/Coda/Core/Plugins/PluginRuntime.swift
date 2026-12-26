@@ -30,7 +30,7 @@ struct PluginError: LocalizedError, Equatable, Sendable {
         let object = value?.object ?? [:]
         code = object["code"]?.string ?? "script"
         message = object["message"]?.string ?? String(localized: "插件出错")
-        details = object["details"].flatMap { $0 == .null ? nil : $0 }
+        details = object["details"].flatMap { $0 == .null ? Optional<JSONValue>.none : $0 }
     }
 }
 
@@ -137,7 +137,12 @@ final class PluginRuntime: @unchecked Sendable {
     private var context: JSContext?
     private var calls: [Int: (Result<JSONValue, PluginError>) -> Void] = [:]
     private var nextCall = 1
-    private let registrationsLock = OSAllocatedUnfairLock<[String: PluginSourceRegistration]>(initialState: [:])
+    private struct Sources {
+        var offered: [String: PluginSourceRegistration] = [:]
+        var visible: [String: PluginSourceRegistration] = [:]
+        var access = PluginRuntimeAccess()
+    }
+    private let registrationsLock = OSAllocatedUnfairLock(initialState: Sources())
     private var files: [String: URL] = [:]
     private var pages: [String: any PluginPage] = [:]
     private var isClosed = false
@@ -164,7 +169,26 @@ final class PluginRuntime: @unchecked Sendable {
 
     deinit { session.invalidateAndCancel() }
 
-    var sourceRegistrations: [String: PluginSourceRegistration] { registrationsLock.withLock { $0 } }
+    var sourceRegistrations: [String: PluginSourceRegistration] { registrationsLock.withLock { $0.visible } }
+
+    func isSourceOnly(_ source: String) -> Bool {
+        registrationsLock.withLock { $0.offered[source]?.isSourceOnly == true }
+    }
+
+    func updateAccess(_ access: PluginRuntimeAccess) {
+        registrationsLock.withLock { state in
+            state.access = access
+            for (id, registration) in state.offered {
+                state.visible[id] = access.exposed(registration, source: id)
+            }
+        }
+    }
+
+    private func checkAccess(_ source: String, _ capability: String, _ member: String) throws {
+        guard registrationsLock.withLock({ $0.access.permits(source, capability, member) }) else {
+            throw PluginError.host("unsupported", String(localized: "已在插件设置中停用此功能"))
+        }
+    }
 
     /// A file the app picked, as a `coda.files` handle (cloud uploads).
     func registerFile(_ url: URL) -> String {
@@ -236,11 +260,15 @@ final class PluginRuntime: @unchecked Sendable {
     func invoke(source: String, capability: String, member: String, _ arguments: [JSONValue] = [],
                 timeout: TimeInterval? = nil) async throws -> JSONValue {
         let argumentsJSON = String(decoding: (try? JSONEncoder().encode(arguments)) ?? Data("[]".utf8), as: UTF8.self)
-        return try await run(timeout: timeout ?? Self.callTimeout) { [self] id in
+        let value = try await run(timeout: timeout ?? Self.callTimeout) { [self] id in
             guard let context, !isClosed else { throw PluginError.notRunning }
+            try checkAccess(source, capability, member)
             context.objectForKeyedSubscript("__coda_invoke__")?.call(withArguments: [id, source, capability, member, argumentsJSON])
             if let error = takeException(context) { throw PluginError.host("script", error) }
         }
+        // A delayed response must not repopulate a disabled feature.
+        try checkAccess(source, capability, member)
+        return value
     }
 
     /// The time a source asked for on `playback.audio@1` (`timeoutMs`), at most `maxTimeout`.
@@ -431,8 +459,13 @@ final class PluginRuntime: @unchecked Sendable {
             }
             let registration = PluginSourceRegistration(capabilities: capabilities,
                                                         hasAvailability: object["hasAvailability"] == .bool(true))
-            registrationsLock.withLock { $0[id] = registration }
-            onRegistration?(id, registration)
+            let visible = registrationsLock.withLock { state in
+                state.offered[id] = registration
+                let current = state.access.exposed(registration, source: id)
+                state.visible[id] = current
+                return current
+            }
+            onRegistration?(id, visible)
             return JSValue(undefinedIn: context)
 
         // codec

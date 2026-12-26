@@ -121,6 +121,24 @@ actor PlaylistSnapshotStore {
         try write(snapshot, to: url)
     }
 
+    func trimForBudget(bytes: Int64) -> Int64 {
+        guard let root = StorageBudgetDirectory(directory), bytes > 0 else { return 0 }
+        let active = Set(refreshes.keys).union(foregroundRefreshes.keys)
+        let cutoff = Date().addingTimeInterval(-86_400)
+        var freed: Int64 = 0
+        for folder in root.names() where folder.count == 64 && folder.allSatisfy(\.isHexDigit) {
+            guard !Task.isCancelled, freed < bytes else { break }
+            let url = directory.appendingPathComponent(folder, isDirectory: true)
+            guard let group = StorageBudgetDirectory(url) else { continue }
+            let removed = group.trim(bytes: bytes - freed, before: cutoff) { name in
+                name.hasSuffix(".json") && Int(name.dropLast(5)) != nil
+                    && !active.contains(url.appendingPathComponent(name))
+            }
+            freed += removed.reduce(0) { $0 + $1.bytes }
+        }
+        return freed
+    }
+
     private func file(id: Int, scope: String) -> URL {
         directory.appendingPathComponent(OfflineMetadataStore.key(scope), isDirectory: true)
             .appendingPathComponent("\(id).json")

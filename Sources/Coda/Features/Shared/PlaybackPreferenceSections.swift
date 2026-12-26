@@ -43,7 +43,7 @@ struct PlaybackQualitySection: View {
     var body: some View {
         Section {
             QualitySliderRow(metered: false)
-            QualitySliderRow(metered: true)
+            if settings.splitPlaybackQuality { QualitySliderRow(metered: true) }
             Toggle(isOn: $settings.preferSpatialAudio) {
                 Label("优先全景声", systemImage: "headphones")
             }
@@ -75,10 +75,11 @@ private struct QualitySliderRow: View {
     private var isActive: Bool { settings.usesCellularQuality == metered }
 
     private var title: String {
+        if !settings.splitPlaybackQuality { return String(localized: "所有网络") }
         #if os(iOS)
-        metered ? String(localized: "蜂窝网络") : String(localized: "Wi-Fi")
+        return metered ? String(localized: "蜂窝网络") : String(localized: "Wi-Fi")
         #else
-        metered ? String(localized: "个人热点与低数据模式") : String(localized: "常规网络")
+        return metered ? String(localized: "个人热点与低数据模式") : String(localized: "常规网络")
         #endif
     }
 

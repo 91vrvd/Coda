@@ -215,6 +215,7 @@ struct LocalAudioLibraryManagerSheet: View {
                             .foregroundStyle(.tertiary)
                     }
                     #endif
+                    LocalCueImportButton()
                 } header: {
                     Text("导入与目录扫描")
                 }

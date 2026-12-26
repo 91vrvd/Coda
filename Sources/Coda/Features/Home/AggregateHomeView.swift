@@ -148,7 +148,7 @@ struct AggregateHomeView: View {
                         )) { section in
                             AggregateSectionView(section: section)
                                 .equatable()
-                                .pageSection(kind: section.kind, estimatedHeight: 260)
+                                .pageSection(kind: section.kind, estimatedHeight: section.estimatedHeight)
                         }
                     }
                     PlayerClearanceSpacer()
@@ -161,7 +161,7 @@ struct AggregateHomeView: View {
         }
         .environment(\.denseTrackRows, true)
         .environment(\.isRecommendationSurface, true)
-        .background(Theme.LikedMusic.background(colorScheme))
+        .background(CustomBackgroundPageSurface(fallback: Theme.LikedMusic.background(colorScheme), clearsOnMac: true))
         .appTabRootNavigationTitle(String(localized: "推荐"))
         .task(id: likedKey) {
             for home in model.homes { await home.loadSuggestions(force: false) }
@@ -250,6 +250,7 @@ private struct AggregateFeaturedRow: View, Equatable {
             LazyHStack(spacing: Theme.Spacing.control) {
                 ForEach(slots.prefix(visibleCount)) { slot in
                     if let feature = slot.feature {
+                        #if os(iOS)
                         AggregateFeatureCard(feature: feature, compact: false)
                             .equatable()
                             .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
@@ -274,6 +275,15 @@ private struct AggregateFeaturedRow: View, Equatable {
                             .contextMenu {
                                 featuredOrderContextMenu(for: feature)
                             }
+                        #else
+                        // On macOS, `.onDrag` intercepts subsequent clicks on cards inside a horizontal ScrollView.
+                        // Keep full reordering in the right-click context menu so every click opens reliably.
+                        AggregateFeatureCard(feature: feature, compact: false)
+                            .equatable()
+                            .contextMenu {
+                                featuredOrderContextMenu(for: feature)
+                            }
+                        #endif
                     } else {
                         SkeletonView(cornerRadius: Theme.Radius.cover)
                             .frame(width: FeaturedCard.width, height: FeaturedCard.height)
@@ -298,6 +308,7 @@ private struct AggregateFeaturedRow: View, Equatable {
         return LazyVGrid(columns: columns, spacing: 10) {
             ForEach(slots) { slot in
                 if let feature = slot.feature {
+                    #if os(iOS)
                     AggregateFeatureCard(feature: feature, compact: true)
                         .equatable()
                         .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
@@ -322,6 +333,13 @@ private struct AggregateFeaturedRow: View, Equatable {
                         .contextMenu {
                             featuredOrderContextMenu(for: feature)
                         }
+                    #else
+                    AggregateFeatureCard(feature: feature, compact: true)
+                        .equatable()
+                        .contextMenu {
+                            featuredOrderContextMenu(for: feature)
+                        }
+                    #endif
                 } else {
                     SkeletonView(cornerRadius: 15)
                         .aspectRatio(1, contentMode: .fit)
@@ -405,21 +423,15 @@ private struct AggregateFeatureCard: View, Equatable {
                                  caption: feature.caption, detail: feature.detail, hidesMark: isHovering)
                 }
             }
-            #if os(macOS)
-            // Inside the label, so the button scales with its card.
-            .overlay(alignment: .topTrailing) {
-                if !compact { playButton }
-            }
-            #endif
+            .contentShape(RoundedRectangle(cornerRadius: compact ? 15 : Theme.Radius.cover, style: .continuous))
         }
         // FeaturedCard already carries its own shared cached shadow.
         .buttonStyle(InteractiveCardStyle(showShadow: false))
-        #if os(iOS)
-        // On iOS a button inside another's label may lose its taps.
+        // Keep playButton outside the outer Button label on both macOS and iOS so
+        // hover transitions never nest buttons or break subsequent clicks.
         .overlay(alignment: .topTrailing) {
             if !compact { playButton }
         }
-        #endif
         .scrollAwareHover(perform: hover)
         .onDisappear {
             hoverExit?.cancel()
@@ -625,6 +637,15 @@ private struct AggregateSection: Identifiable, Equatable {
         case .playlists: return "home-playlists"
         case .albums: return "home-albums"
         case .artists: return "home-artists"
+        }
+    }
+
+    var estimatedHeight: CGFloat {
+        switch content {
+        case .scenes: return 498
+        case .failure: return 120
+        case .loading, .songs: return 240
+        case .playlists, .albums, .artists: return 260
         }
     }
 

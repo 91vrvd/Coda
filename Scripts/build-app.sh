@@ -177,6 +177,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
         <string>_googlecast._tcp</string>
         <string>_raop._tcp</string>
         <string>_http._tcp</string>
+        <string>_coda-together._tcp</string>
     </array>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>

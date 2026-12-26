@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 /// The active page supplies the same color to its system bar and window safe areas.
@@ -287,11 +288,23 @@ private final class NavigationGlassController: UIViewController {
     var pageBackground: UIColor?
     var dark = false
     var reduceTransparency = false
+    private var bgCancellables: Set<AnyCancellable> = []
 
     override func loadView() {
         view = UIView()
         view.isUserInteractionEnabled = false
         view.accessibilityElementsHidden = true
+        let store = CustomBackgroundStore.shared
+        Publishers.Merge(
+            store.$enabled.map { _ in () }.eraseToAnyPublisher(),
+            store.$imageRevision.map { _ in () }.eraseToAnyPublisher()
+        )
+        .sink { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.applyAppearance()
+            }
+        }
+        .store(in: &bgCancellables)
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -309,9 +322,14 @@ private final class NavigationGlassController: UIViewController {
         // appearance will apply its own environment without recoloring another tab.
         guard isViewLoaded, view.window != nil,
               let bar = navigationController?.navigationBar else { return }
+        let customBgActive = CustomBackgroundStore.shared.isActive && pageBackground == nil
         let appearance = UINavigationBarAppearance()
         appearance.configureWithTransparentBackground()
-        if reduceTransparency {
+        if customBgActive {
+            appearance.backgroundEffect = nil
+            appearance.backgroundColor = .clear
+            appearance.shadowColor = .clear
+        } else if reduceTransparency {
             appearance.backgroundColor = pageBackground ?? .systemBackground
         } else {
             appearance.backgroundEffect = UIBlurEffect(style: dark
@@ -325,8 +343,13 @@ private final class NavigationGlassController: UIViewController {
         bar.standardAppearance = appearance
         // At the scroll edge, match the page without a material tint or seam.
         let scrollEdge = UINavigationBarAppearance()
-        scrollEdge.configureWithOpaqueBackground()
-        scrollEdge.backgroundColor = pageBackground ?? .systemBackground
+        if customBgActive {
+            scrollEdge.configureWithTransparentBackground()
+            scrollEdge.backgroundColor = .clear
+        } else {
+            scrollEdge.configureWithOpaqueBackground()
+            scrollEdge.backgroundColor = pageBackground ?? .systemBackground
+        }
         scrollEdge.shadowColor = .clear
         bar.scrollEdgeAppearance = scrollEdge
         bar.compactAppearance = appearance

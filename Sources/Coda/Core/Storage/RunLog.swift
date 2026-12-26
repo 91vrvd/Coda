@@ -59,6 +59,7 @@ public enum RunLog {
     static func error(_ category: Category, _ message: String) { write(.error, category, message) }
 
     static func write(_ level: Level, _ category: Category, _ message: String) {
+        guard HostFeature.diagnostics.enabled() else { return }
         switch level {
         case .info: log.log("[\(category.rawValue, privacy: .public)] \(message, privacy: .public)")
         case .warning: log.warning("[\(category.rawValue, privacy: .public)] \(message, privacy: .public)")
@@ -66,6 +67,7 @@ public enum RunLog {
         }
         let date = Date()
         queue.async {
+            guard HostFeature.diagnostics.enabled() else { return }
             let marker = level == .info ? "" : "[\(level.rawValue)]"
             // One record per line, so filtering and trimming stay line-based.
             let body = message.replacingOccurrences(of: "\n", with: " ⏎ ")
@@ -141,6 +143,20 @@ public enum RunLog {
             queue.async {
                 let data = (try? Data(contentsOf: fileURL)) ?? Data()
                 continuation.resume(returning: String(decoding: data, as: UTF8.self))
+            }
+        }
+    }
+
+    /// Respect the log writer's serialization even during automatic cleanup.
+    static func trimForBudget() async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return await withCheckedContinuation { continuation in
+            queue.async {
+                let directory = StorageBudgetDirectory(fileURL.deletingLastPathComponent())
+                let removed = directory?.trim(bytes: 1, before: Date().addingTimeInterval(-86_400)) {
+                    $0 == "run.log"
+                }
+                continuation.resume(returning: removed?.isEmpty == false)
             }
         }
     }

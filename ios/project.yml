@@ -34,6 +34,8 @@ targets:
     dependencies:
       - package: Coda
         product: CodaCore
+      - target: CodaWidget
+        embed: true
     settings:
       base:
         # CODE_SIGN_ENTITLEMENTS is deliberately NOT set here. Target-level build
@@ -41,6 +43,34 @@ targets:
         # silently defeat the CarPlay overlay in Config/Shared.xcconfig. The
         # setting lives there instead, behind $(CODA_ENTITLEMENTS_FILE).
         ENABLE_PREVIEWS: YES
+      configs:
+        Debug:
+          DEVELOPMENT_TEAM: 9ZGVJ862WJ
+        Release:
+          DEVELOPMENT_TEAM: M2DXV97G43
+  CodaWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: CodaWidget
+        excludes:
+          - Info.plist
+          - CodaWidget.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: CodaWidget
+        PRODUCT_BUNDLE_IDENTIFIER: $(CODA_BUNDLE_IDENTIFIER).widget
+        INFOPLIST_FILE: CodaWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: CodaWidget/CodaWidget.entitlements
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        MARKETING_VERSION: 0.1.7
+        CURRENT_PROJECT_VERSION: 19
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: 5.0
+        GENERATE_INFOPLIST_FILE: NO
       configs:
         Debug:
           DEVELOPMENT_TEAM: 9ZGVJ862WJ

@@ -101,7 +101,7 @@ struct NowPlayingArtworkStoreTests {
         #expect(store.trackID == 1)
     }
 
-    @Test func keepsVisibleArtworkWhenReplacementFailsAndClearsWhenQueueStops() async {
+    @Test func clearsArtworkWhenReplacementHasNoURLOrFailsAndWhenQueueStops() async {
         let previous = artwork(color: .systemRed)
         let calls = ImageLoaderCallSignal()
         let (response, continuation) = AsyncStream<Void>.makeStream()
@@ -118,16 +118,25 @@ struct NowPlayingArtworkStoreTests {
         store.setArtworkNeeded(true)
         store.update(trackID: 1, artworkURL: "https://example.com/first.jpg")
         await calls.waitForCall()
-        let previousColors = store.colors
-
-        store.update(trackID: 2, artworkURL: "https://example.com/second.jpg")
         #expect(store.artwork === previous)
-        #expect(store.colors == previousColors)
-        continuation.yield(())
-        // Let the replacement load fail without exposing the fallback tint.
+
+        // Switching to a track with a nil artworkURL immediately clears the old cover.
+        store.update(trackID: 2, artworkURL: nil)
+        #expect(store.trackID == 2)
+        #expect(store.artwork == nil)
+        #expect(store.colors == .fallback)
+
+        // Load Track 1 again, then switch to Track 3 whose image loader fails -> clears old cover.
+        store.update(trackID: 1, artworkURL: "https://example.com/first.jpg")
         for _ in 0..<10 { await Task.yield() }
         #expect(store.artwork === previous)
-        #expect(store.colors == previousColors)
+
+        store.update(trackID: 3, artworkURL: "https://example.com/third.jpg")
+        continuation.yield(())
+        for _ in 0..<20 { await Task.yield() }
+        #expect(store.trackID == 3)
+        #expect(store.artwork == nil)
+        #expect(store.colors == .fallback)
 
         store.update(trackID: nil, artworkURL: nil)
         #expect(store.artwork == nil)

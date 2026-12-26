@@ -77,7 +77,7 @@ struct CollectionsView: View {
 
     var body: some View {
         wall
-        .background(trackLayout.background)
+        .background(CustomBackgroundPageSurface(fallback: trackLayout.background, clearsOnMac: true))
         .musicLibraryNavigationTitle(String(localized: "我的收藏"), enabled: false)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

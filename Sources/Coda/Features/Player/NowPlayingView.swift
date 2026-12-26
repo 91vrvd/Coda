@@ -130,6 +130,7 @@ struct NowPlayingView: View {
     @State private var displayedArtworkTrackID: Int?
     @State private var activeRippleTransition: RippleCoverTransition?
     @State private var ripplePendingCover: RipplePendingCover?
+    @State private var artworkTransitionTask: Task<Void, Never>?
     @State private var aiStemsPillOffset: CGSize = .zero
     @State private var aiStemsPillDragDelta: CGSize = .zero
     @ObservedObject private var fullScreenStage = FoliaStageFullScreenController.shared
@@ -360,7 +361,7 @@ struct NowPlayingView: View {
         .modifier(MeteredDownloadAlert(enabled: player.showNowPlaying))
         #endif
         #if os(iOS)
-        .task(id: currentArtworkURL) {
+        .task(id: ArtworkLoadKey(trackID: player.currentTrack?.id, url: currentArtworkURL)) {
             await loadArtwork()
         }
         // Pre-warm the Metal ripple pipeline once when enabled so the first song change is zero-hitch.
@@ -376,11 +377,14 @@ struct NowPlayingView: View {
             guard let transition = activeRippleTransition else { return }
             try? await Task.sleep(nanoseconds: UInt64(transition.tuning.revealDuration * 1_000_000_000))
             guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
-            if player.currentTrack?.id == transition.toTrackID {
-                displayedArtworkImage = transition.toImage
-                displayedArtworkSourceKey = transition.sourceKey
-                displayedArtworkTrackID = transition.toTrackID
+            guard player.currentTrack?.id == transition.toTrackID else {
+                activeRippleTransition = nil
+                ripplePendingCover = nil
+                return
             }
+            displayedArtworkImage = transition.toImage
+            displayedArtworkSourceKey = transition.sourceKey
+            displayedArtworkTrackID = transition.toTrackID
             let remaining = transition.tuning.rippleDuration - transition.tuning.revealDuration
             if remaining > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
@@ -389,9 +393,30 @@ struct NowPlayingView: View {
             activeRippleTransition = nil
             if let pending = ripplePendingCover {
                 ripplePendingCover = nil
-                guard player.currentTrack?.id == pending.trackID else { return }
-                await adoptRippleArtwork(pending.image, sourceKey: pending.sourceKey, trackID: pending.trackID)
+                guard player.currentTrack?.id == pending.trackID,
+                      let pendingURL = currentArtworkURL else { return }
+                await adoptRippleArtwork(pending.image, for: pendingURL, sourceKey: pending.sourceKey, trackID: pending.trackID)
             }
+        }
+        .onChange(of: player.currentTrack?.id) { newID in
+            artworkTransitionTask?.cancel()
+            artworkTransitionTask = nil
+            if activeRippleTransition?.toTrackID != newID {
+                activeRippleTransition = nil
+                ripplePendingCover = nil
+            }
+        }
+        .onDisappear {
+            artworkTransitionTask?.cancel()
+            artworkTransitionTask = nil
+            if let transition = activeRippleTransition,
+               player.currentTrack?.id == transition.toTrackID {
+                displayedArtworkImage = transition.toImage
+                displayedArtworkSourceKey = transition.sourceKey
+                displayedArtworkTrackID = transition.toTrackID
+            }
+            activeRippleTransition = nil
+            ripplePendingCover = nil
         }
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
@@ -713,11 +738,22 @@ struct NowPlayingView: View {
         motionCover.isReady(for: player.currentTrack) && portraitShowsArtwork && usesPortraitLayout(size: size)
     }
 
+    private struct ArtworkLoadKey: Equatable {
+        let trackID: Int?
+        let url: URL?
+    }
+
     private var currentArtworkURL: URL? {
         player.currentTrack?.album.picUrl?.resizedImageURL(1536)
     }
 
     private func loadArtwork() async {
+        artworkTransitionTask?.cancel()
+        artworkTransitionTask = nil
+        if activeRippleTransition?.toTrackID != player.currentTrack?.id {
+            activeRippleTransition = nil
+            ripplePendingCover = nil
+        }
         loadedArtworkColors = .fallback
         guard let track = player.currentTrack,
               let urlString = track.album.picUrl,
@@ -726,6 +762,8 @@ struct NowPlayingView: View {
             displayedArtworkImage = nil
             displayedArtworkSourceKey = nil
             displayedArtworkTrackID = nil
+            activeRippleTransition = nil
+            ripplePendingCover = nil
             return
         }
         let trackID = track.id
@@ -733,8 +771,21 @@ struct NowPlayingView: View {
         let image = await ImageCache.shared.image(for: url) { preview in
             applyArtwork(preview, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: false)
         }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         if let image {
             applyArtwork(image, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: true)
+        } else if let preview = loadedArtwork.image(for: url) {
+            displayedArtworkImage = preview
+            displayedArtworkSourceKey = urlString
+            displayedArtworkTrackID = trackID
+            activeRippleTransition = nil
+            ripplePendingCover = nil
+        } else {
+            displayedArtworkImage = nil
+            displayedArtworkSourceKey = nil
+            displayedArtworkTrackID = nil
+            activeRippleTransition = nil
+            ripplePendingCover = nil
         }
     }
 
@@ -745,35 +796,45 @@ struct NowPlayingView: View {
         trackID: Int,
         triggerRipple: Bool
     ) {
-        guard !Task.isCancelled, currentArtworkURL == url else { return }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         loadedArtwork.finish(image, for: url)
         loadedArtworkColors = ArtworkPalette.extract(from: image, cacheKey: cacheKey)
+        let rippleEnabled = settings.enhancedFeaturesEnabled
+            && settings.coverTransitionStyle != .normal
+            && !settings.lowPowerMode
+            && !reducePlayerMotion
         if !triggerRipple {
-            // Only populate initial placeholder if no cover is on screen yet; never clobber the
-            // outgoing cover before the full image triggers the Heartbeat ripple transition.
-            if displayedArtworkImage == nil {
+            // Only populate initial placeholder if no cover is on screen yet (or ripples are off);
+            // never clobber the outgoing cover before the full image triggers the ripple transition.
+            if displayedArtworkImage == nil || !rippleEnabled {
                 displayedArtworkImage = image
                 displayedArtworkSourceKey = cacheKey
                 displayedArtworkTrackID = trackID
+                activeRippleTransition = nil
+                ripplePendingCover = nil
             }
             return
         }
-        Task { @MainActor in
-            await adoptRippleArtwork(image, sourceKey: cacheKey, trackID: trackID)
+        artworkTransitionTask?.cancel()
+        artworkTransitionTask = Task { @MainActor in
+            await adoptRippleArtwork(image, for: url, sourceKey: cacheKey, trackID: trackID)
         }
     }
 
-    private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+    private func adoptRippleArtwork(_ image: PlatformImage, for url: URL, sourceKey: String?, trackID: Int) async {
         guard settings.enhancedFeaturesEnabled,
               settings.coverTransitionStyle != .normal,
               !settings.lowPowerMode else {
+            guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
             displayedArtworkImage = image
             displayedArtworkSourceKey = sourceKey
             displayedArtworkTrackID = trackID
+            activeRippleTransition = nil
+            ripplePendingCover = nil
             return
         }
         let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         guard !reducePlayerMotion,
               let current = displayedArtworkImage,
               current !== image,

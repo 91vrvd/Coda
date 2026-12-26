@@ -14,6 +14,8 @@ final class AudioStudioManager: ObservableObject {
 
     private struct PersistedState: Codable {
         var fxEnabled: Bool = false
+        var equalizerEnabled = true
+        var simpleEqualizer = false
         var selectedPresetID: String = AudioEffectPreset.flat.id
         var eqGains: [Float] = [Float](repeating: 0, count: 10)
         var preampDB: Float = 0
@@ -36,6 +38,8 @@ final class AudioStudioManager: ObservableObject {
 
         init(
             fxEnabled: Bool = false,
+            equalizerEnabled: Bool = true,
+            simpleEqualizer: Bool = false,
             selectedPresetID: String = AudioEffectPreset.flat.id,
             eqGains: [Float] = [Float](repeating: 0, count: 10),
             preampDB: Float = 0,
@@ -57,6 +61,8 @@ final class AudioStudioManager: ObservableObject {
             customTuningPresets: [ProTuningPreset] = []
         ) {
             self.fxEnabled = fxEnabled
+            self.equalizerEnabled = equalizerEnabled
+            self.simpleEqualizer = simpleEqualizer
             self.selectedPresetID = selectedPresetID
             self.eqGains = eqGains
             self.preampDB = preampDB
@@ -81,6 +87,8 @@ final class AudioStudioManager: ObservableObject {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             fxEnabled = try c.decodeIfPresent(Bool.self, forKey: .fxEnabled) ?? false
+            equalizerEnabled = try c.decodeIfPresent(Bool.self, forKey: .equalizerEnabled) ?? true
+            simpleEqualizer = try c.decodeIfPresent(Bool.self, forKey: .simpleEqualizer) ?? false
             selectedPresetID = try c.decodeIfPresent(String.self, forKey: .selectedPresetID) ?? AudioEffectPreset.flat.id
             eqGains = try c.decodeIfPresent([Float].self, forKey: .eqGains) ?? [Float](repeating: 0, count: 10)
             preampDB = try c.decodeIfPresent(Float.self, forKey: .preampDB) ?? 0
@@ -108,6 +116,8 @@ final class AudioStudioManager: ObservableObject {
     // MARK: - Published FX State
 
     @Published var fxEnabled: Bool = false { didSet { persistAndBroadcast() } }
+    @Published var equalizerEnabled = true { didSet { persistAndBroadcast() } }
+    @Published var simpleEqualizer = false { didSet { if !isBatchUpdating { persistState() } } }
     @Published var selectedPresetID: String = AudioEffectPreset.flat.id
     @Published var eqGains: [Float] = [Float](repeating: 0, count: 10) { didSet { persistAndBroadcast() } }
     @Published var preampDB: Float = 0 { didSet { persistAndBroadcast() } }
@@ -192,20 +202,22 @@ final class AudioStudioManager: ObservableObject {
             )
         }
         let useFX = fxEnabled
+        // Bypassing the equalizer leaves the other effects and their stored controls intact.
+        let useEQ = useFX && equalizerEnabled
         // Combine active preset EQ + Device Optimization compensation smoothly.
         var combinedEQ = [Float](repeating: 0, count: 10)
         let devOffsets = deviceProfile.eqOffsets
         var maxPositiveBoost: Float = 0
         for i in 0..<10 {
-            let base = useFX && i < eqGains.count ? eqGains[i] : 0
-            let dev = useFX ? devOffsets[i] : 0
+            let base = useEQ && i < eqGains.count ? eqGains[i] : 0
+            let dev = useEQ ? devOffsets[i] : 0
             let sum = min(max(base + dev, -12), 12)
             combinedEQ[i] = sum
             if sum > maxPositiveBoost { maxPositiveBoost = sum }
         }
         // Automatic headroom guard when EQ boosts stack with device optimization.
         let autoHeadroom: Float = maxPositiveBoost > 4.0 ? -(maxPositiveBoost - 4.0) * 0.45 : 0
-        let totalPreamp = useFX ? min(max(preampDB + autoHeadroom, -12), 6) : 0
+        let totalPreamp = useEQ ? min(max(preampDB + autoHeadroom, -12), 6) : 0
 
         let combinedWidth: Float = {
             let fxW = useFX ? (effectStereoWidth + deviceProfile.stereoWidthBoost) : 1.0
@@ -262,7 +274,7 @@ final class AudioStudioManager: ObservableObject {
         isBatchUpdating = true
         selectedPresetID = preset.id
         fxEnabled = preset.id != AudioEffectPreset.flat.id
-        eqGains = preset.eqGains
+        eqGains = preset.eqGains.count == 10 ? preset.eqGains : [Float](repeating: 0, count: 10)
         preampDB = preset.preampDB
         reverbKind = preset.reverbKind
         reverbWetMix = preset.reverbWetMix
@@ -498,6 +510,8 @@ final class AudioStudioManager: ObservableObject {
               let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         isBatchUpdating = true
         fxEnabled = saved.fxEnabled
+        equalizerEnabled = saved.equalizerEnabled
+        simpleEqualizer = saved.simpleEqualizer
         selectedPresetID = saved.selectedPresetID
         eqGains = saved.eqGains.count == 10 ? saved.eqGains : [Float](repeating: 0, count: 10)
         preampDB = saved.preampDB
@@ -523,6 +537,8 @@ final class AudioStudioManager: ObservableObject {
     private func persistState() {
         let state = PersistedState(
             fxEnabled: fxEnabled,
+            equalizerEnabled: equalizerEnabled,
+            simpleEqualizer: simpleEqualizer,
             selectedPresetID: selectedPresetID,
             eqGains: eqGains,
             preampDB: preampDB,

@@ -7,7 +7,9 @@ struct LibraryView: View {
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var showSettings = false
+    @AppStorage(HostFeature.podcastLibrary.key) private var podcastsEnabled = true
 
     var phoneLayout = PhonePageLayout()
     private var isPhone: Bool { phoneLayout.isEnabled }
@@ -57,6 +59,9 @@ struct LibraryView: View {
                 showSettings = false
                 openDestination(destination)
             })
+            .onReceive(NotificationCenter.default.publisher(for: .codaDismissSettingsForBackgroundAdjust)) { _ in
+                showSettings = false
+            }
         }
     }
 
@@ -126,7 +131,7 @@ struct LibraryView: View {
                 openPhoneShortcut(.playRanking)
             })
         }
-        if account.isLoggedIn(on: .netease) {
+        if podcastsEnabled && account.isLoggedIn(on: .netease) {
             extras.append(LibraryShortcut(title: String(localized: "网易云播客"), icon: "dot.radiowaves.left.and.right") {
                 openPhoneShortcut(.neteasePodcasts, requiresLogin: false)
             })

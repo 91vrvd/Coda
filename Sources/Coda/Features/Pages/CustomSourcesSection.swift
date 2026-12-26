@@ -108,6 +108,8 @@ final class CustomSourcesPresentation: ObservableObject {
 /// format. Coda ships none. Enabled scripts are listed first, disabled ones
 /// after them; the order is kept automatically and cannot be changed by hand.
 struct CustomSourcesSection: View {
+    @AppStorage(HostFeature.customLatency.key) private var showLatency = true
+    @AppStorage(HostFeature.sourceRename.key) private var allowRename = true
     @ObservedObject private var store = CustomSourceStore.shared
     @ObservedObject var presentation: CustomSourcesPresentation
     @EnvironmentObject private var fileImporter: FilePicker
@@ -127,7 +129,7 @@ struct CustomSourcesSection: View {
                 offsets.map { store.sources[$0] }.forEach { store.remove($0.id) }
             }
 
-            if store.hasEnabledSources {
+            if showLatency && store.hasEnabledSources {
                 Button { store.measureLatenciesAndSort() } label: {
                     actionLabel(
                         store.isMeasuringLatency ? "正在测速并按延迟排序…" : "检测延迟并按速度优先排序",
@@ -189,7 +191,7 @@ struct CustomSourcesSection: View {
                         HStack(spacing: 6) {
                             availabilityDot(source)
                             Text(source.name)
-                            latency(source)
+                            if showLatency { latency(source) }
                         }
                         if let detail = Self.detail(source) {
                             Text(detail)
@@ -215,18 +217,20 @@ struct CustomSourcesSection: View {
             }
         }
         .contextMenu {
-            Button {
-                presentation.renameText = source.name
-                presentation.pendingRename = source
-            } label: {
-                Label("重命名", systemImage: "pencil")
+            if allowRename {
+                Button {
+                    presentation.renameText = source.name
+                    presentation.pendingRename = source
+                } label: {
+                    Label("重命名", systemImage: "pencil")
+                }
             }
             Button {
                 Task { await store.reload(source.id) }
             } label: {
                 Label("重新加载", systemImage: "arrow.clockwise")
             }
-            if source.isEnabled {
+            if showLatency && source.isEnabled {
                 Button {
                     store.measureLatency(source.id)
                 } label: {
@@ -254,13 +258,15 @@ struct CustomSourcesSection: View {
             } label: {
                 Label("删除", systemImage: "trash")
             }
-            Button {
-                presentation.renameText = source.name
-                presentation.pendingRename = source
-            } label: {
-                Label("重命名", systemImage: "pencil")
+            if allowRename {
+                Button {
+                    presentation.renameText = source.name
+                    presentation.pendingRename = source
+                } label: {
+                    Label("重命名", systemImage: "pencil")
+                }
+                .tint(.blue)
             }
-            .tint(.blue)
         }
         #endif
     }

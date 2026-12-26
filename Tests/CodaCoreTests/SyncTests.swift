@@ -6,6 +6,13 @@ import Synchronization
 import Testing
 @testable import CodaCore
 
+extension SyncRepository.BookmarkOptions {
+    // The command-line runner owns its temporary folders and has no app
+    // entitlement for security-scoped bookmarks. Still exercise Foundation's
+    // bookmark creation/resolution and the repository's actual disk checks.
+    static let temporaryFixture = Self(creation: .minimalBookmark, resolution: .withoutUI)
+}
+
 private final class CountingSyncDefaults: UserDefaults, @unchecked Sendable {
     let writeCountsByKey = Mutex<[String: Int]>([:])
 
@@ -78,7 +85,7 @@ struct SyncTests {
         let device = UUID()
         let remote = UUID()
         let connection = UUID()
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         _ = try await repository.connect(to: root, connectionID: connection)
         let incoming = SyncedPreferences(fields: [
             SettingsManager.Keys.showTranslation: .init(value: .boolean(true), revision: .init(counter: 100, deviceID: remote)),
@@ -192,7 +199,7 @@ struct SyncTests {
         let suite = "coda-restore-error-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let bookmark = try await repository.connect(to: root, connectionID: connection)
         await repository.disconnect(connectionID: connection)
@@ -204,7 +211,7 @@ struct SyncTests {
         default: try Data("invalid JSON".utf8).write(to: folder.appendingPathComponent("repository.json"))
         }
         defaults.set(saved, forKey: "sync.directoryBookmark")
-        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (nil, nil) })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (nil, nil) })
         await #expect(throws: SyncError.self) { try await service.enable() }
         #expect(!service.connected && !service.enabled)
         #expect(defaults.data(forKey: "sync.directoryBookmark") == saved)
@@ -226,7 +233,7 @@ struct SyncTests {
         let suite = "coda-directory-loss-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let remote = UUID()
@@ -237,7 +244,7 @@ struct SyncTests {
         try await repository.writePlayback(SyncRecord(revision: .init(counter: 1, deviceID: remote),
                                                        deviceName: "Fixture", payload: session), connectionID: connection)
         await repository.disconnect(connectionID: connection)
-        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (session, 42) })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { UUID() }, playbackContext: { (session, 42) })
         await service.connect(to: root)
         #expect(service.sessions.count == 1)
         let bookmark = defaults.data(forKey: "sync.directoryBookmark")
@@ -274,7 +281,7 @@ struct SyncTests {
                                       currentIndex: 0, currentTrack: track, playNext: [], source: .none,
                                       repeatMode: "off", shuffled: false, automaticOrder: false, isFM: false, progress: 20)
         var currentAccount = accountID
-        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: { (session, currentAccount) })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { device }, playbackContext: { (session, currentAccount) })
         await service.connect(to: root)
         #expect(service.connected)
         let file = root.appendingPathComponent("Coda/Devices/\(device.uuidString)/playback.json")
@@ -314,7 +321,7 @@ struct SyncTests {
         let suite = "coda-withdraw-missing-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let local = UUID()
@@ -332,7 +339,7 @@ struct SyncTests {
         try FileManager.default.removeItem(at: queue)
         let remoteFile = root.appendingPathComponent("Coda/Devices/\(remote.uuidString)/playback.json")
         let remoteBytes = try Data(contentsOf: remoteFile)
-        let service = SyncService(defaults: defaults, deviceIdentity: { local }, playbackContext: { (nil, nil) })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { local }, playbackContext: { (nil, nil) })
         await service.connect(to: root)
         let records = try await repository.read(.playback, as: PlaybackCheckpoint.self, connectionID: connection)
         let withdrawn = try #require(records.first { $0.id == local })
@@ -369,7 +376,7 @@ struct SyncTests {
     @Test @MainActor func reinstallReusesItsDeviceAndExcludesItsOwnPlayback() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-reinstall-\(UUID())")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let identity = UUID()
@@ -386,7 +393,7 @@ struct SyncTests {
         let suite = "coda-reinstall-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let service = SyncService(defaults: defaults, deviceIdentity: { identity })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { identity })
         await service.connect(to: root)
         #expect(service.connected)
         #expect(service.sessions.map(\.id) == [remote])
@@ -401,7 +408,7 @@ struct SyncTests {
         let suite = "coda-identity-error-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let service = SyncService(defaults: defaults, deviceIdentity: { throw SyncError.unavailable })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { throw SyncError.unavailable })
         await service.connect(to: root)
         #expect(!service.connected)
         #expect(service.errorMessage != nil)
@@ -419,7 +426,7 @@ struct SyncTests {
             settings.showLyricsTranslation = original
             defaults.removePersistentDomain(forName: suite)
         }
-        let service = SyncService(defaults: defaults)
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults)
         await service.start()
         settings.showLyricsTranslation.toggle()
         await service.setForeground(false)
@@ -434,7 +441,7 @@ struct SyncTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let ready = AsyncStream<Void>.makeStream()
         let identities = AsyncStream<UUID>.makeStream()
-        let service = SyncService(defaults: defaults, deviceIdentity: {
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: {
             ready.continuation.yield(())
             for await identity in identities.stream { return identity }
             throw CancellationError()
@@ -456,7 +463,7 @@ struct SyncTests {
         let suite = "coda-domain-failure-defaults-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let local = UUID()
@@ -477,7 +484,7 @@ struct SyncTests {
         let accounts = FakeList<SyncedAccount>()
         let brokenFile = root.appendingPathComponent("Coda/Devices/\(remote.uuidString)/\(domain.rawValue).json")
         try Data("invalid JSON".utf8).write(to: brokenFile, options: .atomic)
-        let service = SyncService(defaults: defaults, accounts: accounts.source, deviceIdentity: { local })
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, accounts: accounts.source, deviceIdentity: { local })
         await service.connect(to: root)
         #expect(service.connected)
         #expect(service.errorMessage != nil)
@@ -508,7 +515,7 @@ struct SyncTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let device = UUID()
         var playbackReads = 0
-        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: {
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { device }, playbackContext: {
             playbackReads += 1
             return (nil, nil)
         })
@@ -536,7 +543,7 @@ struct SyncTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let identities = AsyncStream<CheckedContinuation<UUID, Error>>.makeStream()
-        let service = SyncService(defaults: defaults, deviceIdentity: {
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: {
             try await withCheckedThrowingContinuation { identities.continuation.yield($0) }
         }, playbackContext: { (nil, nil) })
         var iterator = identities.stream.makeAsyncIterator()
@@ -570,7 +577,7 @@ struct SyncTests {
                                       currentTrack: track, playNext: [], source: .none, repeatMode: "off",
                                       shuffled: false, automaticOrder: false, isFM: false, progress: 20)
         var playbackReads = 0
-        let service = SyncService(defaults: defaults, deviceIdentity: { device }, playbackContext: {
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { device }, playbackContext: {
             playbackReads += 1
             return (session, 42)
         })
@@ -596,7 +603,7 @@ struct SyncTests {
         defer { clock.waits.continuation.finish() }
         var waits = clock.waits.stream.makeAsyncIterator()
         var playbackReads = 0
-        let service = SyncService(defaults: defaults, deviceIdentity: { UUID() }, playbackContext: {
+        let service = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { UUID() }, playbackContext: {
             playbackReads += 1
             return (nil, nil)
         }, periodicRefreshSleep: { await clock.sleep() })
@@ -646,7 +653,7 @@ struct SyncTests {
         let clock = SyncPeriodicClock()
         defer { clock.waits.continuation.finish() }
         var waits = clock.waits.stream.makeAsyncIterator()
-        var service: SyncService? = SyncService(defaults: defaults, deviceIdentity: { UUID() },
+        var service: SyncService? = SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: defaults, deviceIdentity: { UUID() },
                                                playbackContext: { (nil, nil) },
                                                periodicRefreshSleep: { await clock.sleep() })
         await service?.connect(to: root)
@@ -731,7 +738,7 @@ struct SyncTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-sync-\(UUID())", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         _ = try await repository.connect(to: root, connectionID: connection)
         let first = SyncRecord(revision: .init(counter: 1, deviceID: UUID()), deviceName: "Mac", payload: SyncedPreferences())
@@ -770,7 +777,7 @@ struct SyncTests {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("coda-sync-rename-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let firstConnection = UUID()
         _ = try await repository.connect(to: root, connectionID: firstConnection)
         let record = SyncRecord(revision: .init(counter: 5, deviceID: UUID()), deviceName: "Mac", payload: SyncedPreferences())

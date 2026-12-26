@@ -139,6 +139,77 @@ struct AudioStudioSheet: View {
         }
     }
 
+    private var equalizerControls: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            Toggle("均衡器与前级增益", isOn: $studio.equalizerEnabled)
+                .font(Theme.Typography.cardTitle)
+                .tint(Theme.accent)
+                .accessibilityIdentifier("studioEqualizerEnabled")
+            if studio.equalizerEnabled {
+                Picker("均衡器模式", selection: $studio.simpleEqualizer) {
+                    Text("3 段").tag(true)
+                    Text("10 段").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("studioEqualizerMode")
+                if studio.simpleEqualizer {
+                    ForEach(StudioToneBand.allCases, id: \.rawValue) { band in
+                        studioSliderRow(
+                            title: band.title,
+                            valueText: String(format: "%+.1f dB", band.level(in: studio.eqGains)),
+                            value: Binding(get: { Double(band.level(in: studio.eqGains)) }, set: { value in
+                                if !studio.fxEnabled { studio.fxEnabled = true }
+                                studio.eqGains = band.adjusting(studio.eqGains, to: Float(value))
+                            }),
+                            range: -12...12)
+                    }
+                    Text("三段滑块按频段成组调整，同步到十段曲线。").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(0..<10, id: \.self) { idx in
+                            VStack(spacing: 6) {
+                                Text(String(format: "%+.0f", studio.eqGains[idx]))
+                                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(abs(studio.eqGains[idx]) >= 0.5 ? Theme.accent : .secondary)
+
+                                VerticalGainSlider(value: Binding(
+                                    get: { studio.eqGains[idx] },
+                                    set: { newVal in
+                                        if !studio.fxEnabled { studio.fxEnabled = true }
+                                        studio.eqGains[idx] = newVal
+                                    }
+                                ), range: -12...12)
+                                .frame(height: 112)
+
+                                Text(AudioEffectPreset.bandLabels[idx])
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+
+                studioSliderRow(
+                    title: "前级增益 (Preamp)",
+                    valueText: String(format: "%+.1f dB", studio.preampDB),
+                    value: Binding(get: { Double(studio.preampDB) }, set: {
+                        if !studio.fxEnabled { studio.fxEnabled = true }
+                        studio.preampDB = Float($0)
+                    }),
+                    range: -12...6
+                )
+                Button("保存为预设") { showSavePresetAlert = true }
+                    .font(Theme.Typography.caption.weight(.medium))
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+            } else {
+                Text("已暂停均衡器、设备频响补偿与前级增益。其他音效和原曲线保持不变。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     // MARK: - Tab 1: Professional Audio FX
 
     private var effectsContent: some View {
@@ -253,56 +324,7 @@ struct AudioStudioSheet: View {
                 }
             }
 
-            // 10-Band Professional Equalizer
-            studioCard {
-                VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-                    HStack {
-                        Text("10 段专业均衡器 (EQ)")
-                            .font(Theme.Typography.cardTitle)
-                        Spacer()
-                        Button("保存为预设") {
-                            showSavePresetAlert = true
-                        }
-                        .font(Theme.Typography.caption.weight(.medium))
-                        .foregroundStyle(Theme.accent)
-                        .buttonStyle(.plain)
-                    }
-
-                    HStack(spacing: 4) {
-                        ForEach(0..<10, id: \.self) { idx in
-                            VStack(spacing: 6) {
-                                Text(String(format: "%+.0f", studio.eqGains[idx]))
-                                    .font(.system(size: 9, weight: .medium).monospacedDigit())
-                                    .foregroundStyle(abs(studio.eqGains[idx]) >= 0.5 ? Theme.accent : .secondary)
-
-                                VerticalGainSlider(value: Binding(
-                                    get: { studio.eqGains[idx] },
-                                    set: { newVal in
-                                        if !studio.fxEnabled { studio.fxEnabled = true }
-                                        studio.eqGains[idx] = newVal
-                                    }
-                                ), range: -12...12)
-                                .frame(height: 112)
-
-                                Text(AudioEffectPreset.bandLabels[idx])
-                                    .font(.system(size: 9))
-                                    .foregroundStyle(.secondary)
-                            }
-                            .frame(maxWidth: .infinity)
-                        }
-                    }
-
-                    studioSliderRow(
-                        title: "前级增益 (Preamp)",
-                        valueText: String(format: "%+.1f dB", studio.preampDB),
-                        value: Binding(get: { Double(studio.preampDB) }, set: {
-                            if !studio.fxEnabled { studio.fxEnabled = true }
-                            studio.preampDB = Float($0)
-                        }),
-                        range: -12...6
-                    )
-                }
-            }
+            studioCard { equalizerControls }
 
             // Spatial, Environment, Bass, Tube Warmth & Mastering Clarity Fine Controls
             studioCard {

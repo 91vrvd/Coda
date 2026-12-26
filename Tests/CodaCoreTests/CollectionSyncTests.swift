@@ -10,7 +10,7 @@ private final class Household<Value: SyncedItem> {
     final class Device {
         let id: UUID
         let list = FakeList<Value>()
-        let repository = SyncRepository()
+        let repository = SyncRepository(bookmarks: .temporaryFixture)
         let connection = UUID()
         let suite = "coda-collection-\(UUID())"
         let defaults: UserDefaults
@@ -308,7 +308,7 @@ struct CollectionSyncTests {
         let identities = [UUID(), UUID()]
         func service(_ index: Int) throws -> SyncService {
             let identity = identities[index]
-            return SyncService(defaults: try #require(UserDefaults(suiteName: suites[index])), accounts: accounts[index].source,
+            return SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: try #require(UserDefaults(suiteName: suites[index])), accounts: accounts[index].source,
                                plugins: plugins[index].source, deviceIdentity: { identity }, playbackContext: { (nil, nil) })
         }
         let mac = try service(0), phone = try service(1)
@@ -360,7 +360,7 @@ struct CollectionSyncTests {
         let lists = [FakeList<SyncedAccount>(), FakeList<SyncedAccount>()]
         let identities = [UUID(), UUID()]
         let services = try zip(suites, zip(lists, identities)).map { suite, rest in
-            SyncService(defaults: try #require(UserDefaults(suiteName: suite)), accounts: rest.0.source,
+            SyncService(repository: .init(bookmarks: .temporaryFixture), defaults: try #require(UserDefaults(suiteName: suite)), accounts: rest.0.source,
                         deviceIdentity: { rest.1 }, playbackContext: { (nil, nil) })
         }
         #expect(await !services[0].uploadNow())

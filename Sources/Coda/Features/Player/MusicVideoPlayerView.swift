@@ -638,7 +638,9 @@ struct MusicVideoPlayerSheet: View {
             let s = CMTimeGetSeconds(t)
             return s.isFinite && s > 0.5 ? s : nil
         }()
+        statusObservation?.invalidate()
         statusObservation = nil
+        timeControlObservation?.invalidate()
         timeControlObservation = nil
         avPlayer?.isMuted = true
         avPlayer?.volume = 0
@@ -747,6 +749,10 @@ struct MusicVideoPlayerSheet: View {
         let item = makePlayerItem(for: variant)
         isBuffering = true
 
+        statusObservation?.invalidate()
+        statusObservation = nil
+        timeControlObservation?.invalidate()
+        timeControlObservation = nil
         let targetPlayer: AVPlayer
         if let existing = avPlayer {
             existing.replaceCurrentItem(with: item)
@@ -799,6 +805,8 @@ struct MusicVideoPlayerSheet: View {
         let wasPlaying = (avPlayer?.rate ?? 0) > 0
         selectedVariant = variant
         isBuffering = true
+        statusObservation?.invalidate()
+        statusObservation = nil
         let item = makePlayerItem(for: variant)
         avPlayer?.replaceCurrentItem(with: item)
         if currentTime.isValid && currentTime.seconds > 0.5 {
@@ -1644,6 +1652,7 @@ private struct NativeMVPlayerContainer: UIViewControllerRepresentable {
         controller.showsPlaybackControls = true
         controller.allowsPictureInPicturePlayback = true
         controller.canStartPictureInPictureAutomaticallyFromInline = true
+        controller.updatesNowPlayingInfoCenter = false
         controller.videoGravity = .resizeAspect
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
         tap.cancelsTouchesInView = false
@@ -1656,6 +1665,14 @@ private struct NativeMVPlayerContainer: UIViewControllerRepresentable {
         context.coordinator.onUserTap = onUserTap
         if uiViewController.player !== player {
             uiViewController.player = player
+        }
+    }
+
+    static func dismantleUIViewController(_ uiViewController: AVPlayerViewController, coordinator: Coordinator) {
+        uiViewController.player = nil
+        NowPlayingManager.shared.reassertRemoteCommands()
+        if PlayerService.shared.hasCurrentTrack {
+            NowPlayingManager.shared.forceRefresh(player: PlayerService.shared)
         }
     }
 }

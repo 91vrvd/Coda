@@ -952,6 +952,7 @@ final class DownloadManager: ObservableObject {
             guard current(job), let i = index(job.id) else { return }
             let isSingleDownload = catalog.jobs[i].owners.contains { $0.hasPrefix("single:") }
             fetchMetadata(catalog.jobs[i])
+            if !CodaIdentity.isRunningUnderUnitTests, store === OfflineStore.shared { StorageBudgetController.shared.requestCheck() }
             if workers[job.id]?.attempt == job.attempt { workers[job.id] = nil }
             if notifyToast && isSingleDownload {
                 ToastCenter.shared.show(String(localized: "《\(job.track.name)》下载成功"))
@@ -1165,6 +1166,20 @@ final class DownloadManager: ObservableObject {
         if moved > 0 { RunLog.info(.download, "已将 \(moved) 首已下载歌曲移到“文件”中的下载文件夹") }
     }
 
+    /// Builds a clean UTF-8 `.lrc` sidecar string from a `LyricResponse` for
+    /// offline players (Issue #33). Prefers standard LRC lines and appends
+    /// translation when available.
+    static func formatSidecarLRC(_ response: LyricResponse) -> String? {
+        let main = [response.lrc?.lyric, response.yrc?.lyric]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty }
+        guard let main else { return nil }
+        if let trans = response.tlyric?.lyric?.trimmingCharacters(in: .whitespacesAndNewlines), !trans.isEmpty {
+            return main + "\n\n" + trans + "\n"
+        }
+        return main + "\n"
+    }
+
     private func fetchMetadata(_ job: DownloadJob) {
         guard !job.owners.isEmpty, network.permits(job), displayWorkers[job.id] == nil else { return }
         let workerID = UUID()
@@ -1172,6 +1187,18 @@ final class DownloadManager: ObservableObject {
             defer { if displayWorkers[job.id]?.id == workerID { displayWorkers[job.id] = nil } }
             guard !Task.isCancelled else { return }
             await metadataFetcher(job.track, scope)
+            if PlaybackEnhancements.downloadsLyricsWithSong(),
+               let publicDir = store.publicDirectory,
+               let assetID = job.assetID ?? job.descriptor?.identity.id,
+               let record = try? await store.record(id: assetID),
+               let fileName = record.fileName {
+                let lrcURL = publicDir.appendingPathComponent(fileName).deletingPathExtension().appendingPathExtension("lrc")
+                if !FileManager.default.fileExists(atPath: lrcURL.path),
+                   let response = try? await MusicLibrary.lyric(id: job.track.id),
+                   let text = Self.formatSidecarLRC(response) {
+                    try? Data(text.utf8).write(to: lrcURL, options: .atomic)
+                }
+            }
             guard !Task.isCancelled, displayWorkers[job.id]?.id == workerID else { return }
             let available = await metadata.hasDisplayData(track: job.track, scope: scope)
             guard !Task.isCancelled, displayWorkers[job.id]?.id == workerID else { return }

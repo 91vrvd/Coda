@@ -49,11 +49,10 @@ final class NowPlayingArtworkStore: ObservableObject {
         cancelArtworkLoad()
         self.trackID = trackID
         self.artworkURL = artworkURL
-        // Keep the visible artwork and tint until its replacement is ready.
-        // Clearing a stopped queue still releases the previous track's assets.
-        if trackID == nil {
+        if trackID == nil || artworkURL == nil || artworkURL?.resizedImageURL(1536) == nil {
             artwork = nil
             colors = .fallback
+            return
         }
 
         loadArtworkForCurrentTrack()
@@ -78,6 +77,8 @@ final class NowPlayingArtworkStore: ObservableObject {
         guard let trackID,
               let artworkURL,
               let imageURL = artworkURL.resizedImageURL(1536) else {
+            artwork = nil
+            colors = .fallback
             return
         }
 
@@ -101,7 +102,11 @@ final class NowPlayingArtworkStore: ObservableObject {
             }
 
             self.loadTask = nil
-            guard let image else { return }
+            guard let image else {
+                self.artwork = nil
+                self.colors = .fallback
+                return
+            }
             self.artwork = image
             self.colors = ArtworkPalette.extract(from: image, cacheKey: request.artworkURL)
         }

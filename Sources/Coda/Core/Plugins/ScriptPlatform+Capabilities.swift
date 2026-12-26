@@ -651,7 +651,8 @@ extension ScriptPlatform: PlatformHomeFeed, PlatformExplore, PlatformQishuiFeed 
     }
 
     var exploreShelves: [ExploreShelf] {
-        dynamicExploreShelves ?? Self.mapShelves(registration.value("explore@1", "shelves")?.array ?? [])
+        guard registration.has("explore@1") else { return [] }
+        return dynamicExploreShelves ?? Self.mapShelves(registration.value("explore@1", "shelves")?.array ?? [])
     }
 
     func refreshExploreShelves() async -> Bool? {

@@ -248,8 +248,7 @@ struct DetailArtworkBackground: ViewModifier {
                     }
                     .ignoresSafeArea().accessibilityHidden(true)
                 } else {
-                    Theme.LikedMusic.background(systemScheme)
-                        .ignoresSafeArea()
+                    CustomBackgroundPageSurface(fallback: Theme.LikedMusic.background(systemScheme), clearsOnMac: true)
                 }
             }
             .preference(key: AppPageBackgroundKey.self,

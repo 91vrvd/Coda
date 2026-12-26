@@ -24,15 +24,19 @@ final class SearchHistoryStore: ObservableObject {
     let didChangeLocally = PassthroughSubject<Void, Never>()
 
     private let fileURL: URL
+    private let defaults: UserDefaults
 
     var queries: [String] { entries.map(\.query) }
 
-    init(fileURL: URL = CodaPaths.applicationSupport.appendingPathComponent("search-history.json")) {
+    init(fileURL: URL = CodaPaths.applicationSupport.appendingPathComponent("search-history.json"),
+         defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         self.fileURL = fileURL
         load()
     }
 
     func record(_ rawQuery: String) {
+        guard HostFeature.searchHistory.enabled(in: defaults) else { return }
         let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 120 else { return }
         let normalized = trimmed.lowercased()
@@ -62,6 +66,7 @@ final class SearchHistoryStore: ObservableObject {
     }
 
     func applySyncedQueries(_ synced: [String]) {
+        guard HostFeature.searchHistory.enabled(in: defaults) else { return }
         var seen = Set<String>()
         var next: [SearchHistoryEntry] = []
         let baseTime = Date()

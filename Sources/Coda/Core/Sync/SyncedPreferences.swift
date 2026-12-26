@@ -93,8 +93,8 @@ extension SettingsManager {
                 if let annotation = LyricsAnnotation(rawValue: value) { lyricsAnnotation = annotation }
             case (Keys.showTranslation, .boolean(let value)): showLyricsTranslation = value
             case (Keys.preferSpatialAudio, .boolean(let value)): preferSpatialAudio = value
-            case (Keys.verbatimLyrics, .boolean): break // Word-by-word lyrics are always enabled.
-            case (Keys.mainWindowAmbientBackground, .boolean): break // Main interface tint has been removed.
+            case (Keys.verbatimLyrics, .boolean): break // Device-local. Older clients always publish true.
+            case (Keys.mainWindowAmbientBackground, .boolean): break // Device-local. Older clients always publish false.
             case (Keys.mainWindowAmbientBackgroundIntensity, .number(let value)): mainWindowAmbientBackgroundIntensity = value
             default: break
             }

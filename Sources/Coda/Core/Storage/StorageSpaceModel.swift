@@ -41,7 +41,7 @@ final class StorageSpaceModel: ObservableObject {
         let temporary: [AppDataLocation] = []
         #endif
         return temporary
-            + at(.library, support, "playlists", "platform-catalog.json")
+            + at(.library, support, "playlists", "LibraryCache", "platform-catalog.json")
             + at(.networkCache, network, "Cache.db", "Cache.db-shm", "Cache.db-wal", "fsCachedData")
             + at(.analysis, support, "Analysis")
             + at(.models, support, "Models")
@@ -114,6 +114,11 @@ final class StorageSpaceModel: ObservableObject {
             if isDirectory.boolValue { empty(url) } else { delete(url) }
         }
         return failed
+    }
+
+    func acceptBudgetMeasurement(_ value: StorageUsageSnapshot) {
+        guard !isClearing, !isLoading, value.measuredAt > (snapshot?.measuredAt ?? .distantPast) else { return }
+        snapshot = value
     }
 
     func reload(clearMessage: Bool = true) async {

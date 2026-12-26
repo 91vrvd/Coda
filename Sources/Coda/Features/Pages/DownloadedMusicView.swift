@@ -3,6 +3,7 @@ import SwiftUI
 /// A music-library page, sharing the liked songs panel on iPad.
 /// Only explicitly retained downloads belong here; automatic caches stay private.
 struct DownloadedMusicView: View {
+    @AppStorage(DownloadControlKeys.batchManagement) private var batchManagement = true
     @State private var refreshGate = PanelRefreshGate()
     var collectionID: String?
     @ObservedObject private var downloads = DownloadManager.shared
@@ -46,10 +47,10 @@ struct DownloadedMusicView: View {
                 } else {
                     MusicLibraryHeader(title: collection?.name ?? String(localized: "已下载"),
                                        icon: "arrow.down.circle.fill", tracks: tracks,
-                                       filter: $filter, sort: $sort, selectDownloads: {
+                                       filter: $filter, sort: $sort, selectDownloads: batchManagement ? {
                                            selectedIDs = []
                                            isSelecting = true
-                                       }, downloadTaskCount: pendingCount, openDownloadTasks: {
+                                       } : nil, downloadTaskCount: pendingCount, openDownloadTasks: {
                                            openDestination(.downloadTasks)
                                        }, showSearch: $showSearch) {
                         player.play(tracks: displayed, source: .none)
@@ -85,6 +86,14 @@ struct DownloadedMusicView: View {
             }
         }
         .id(phoneLayout.isEnabled ? isSelecting : false)
+        .onChange(of: batchManagement) { enabled in
+            if !enabled {
+                isSelecting = false
+                confirmRemoval = false
+                selectedIDs = []
+                pendingRemoval = []
+            }
+        }
         .onChange(of: sort) { newSort in
             UserDefaults.standard.set(newSort.rawValue, forKey: Self.sortStorageKey(for: collectionID))
         }
@@ -120,7 +129,7 @@ struct DownloadedMusicView: View {
             refreshGate.finish(ticket, success: true)
         }
         .toolbar {
-            if !trackLayout.usesPanel || isSelecting {
+            if batchManagement && (!trackLayout.usesPanel || isSelecting) {
                 ToolbarItem(placement: .primaryAction) {
                     Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
                         selectedIDs = []
@@ -252,6 +261,7 @@ struct DownloadedMusicView: View {
 
 /// Secondary download controls follow the music pages' spacing and row styling.
 struct DownloadTasksView: View {
+    @AppStorage(DownloadControlKeys.batchManagement) private var batchManagement = true
     @ObservedObject private var downloads = DownloadManager.shared
     @State private var confirmCancelAll = false
 
@@ -270,35 +280,38 @@ struct DownloadTasksView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     Spacer(minLength: 4)
-                    taskButton("全部暂停", icon: "pause.fill", enabled: pending.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
-                        Task { await downloads.pauseAll() }
-                    }
-                    taskButton("继续全部", icon: "play.fill", enabled: pending.contains { $0.status.canResume }) {
-                        let count = pending.filter { $0.status.canResume }.count
-                        MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                            Task { await downloads.resumeAll(allowsMetered: metered) }
+                    if batchManagement {
+                        taskButton("全部暂停", icon: "pause.fill", enabled: pending.contains { [.queued, .resolving, .downloading, .waitingNetwork].contains($0.status) }) {
+                            Task { await downloads.pauseAll() }
                         }
-                    }
-                    Menu {
-                        Button("重试失败任务") {
-                            let count = pending.filter { [.failed, .unavailable].contains($0.status) }.count
+                        taskButton("继续全部", icon: "play.fill", enabled: pending.contains { $0.status.canResume }) {
+                            let count = pending.filter { $0.status.canResume }.count
                             MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
-                                Task { await downloads.resumeAll(failedOnly: true, allowsMetered: metered) }
+                                Task { await downloads.resumeAll(allowsMetered: metered) }
                             }
                         }
-                        Button("取消未完成任务", role: .destructive) { confirmCancelAll = true }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(Theme.Typography.body.weight(.semibold))
-                            .frame(width: 30, height: 30)
-                            .background(.primary.opacity(0.06), in: Circle())
+                        Menu {
+                            Button("重试失败任务") {
+                                let count = pending.filter { [.failed, .unavailable].contains($0.status) }.count
+                                MeteredDownloadCenter.shared.request(bulk: true, count: count, network: downloads.network) { metered in
+                                    Task { await downloads.resumeAll(failedOnly: true, allowsMetered: metered) }
+                                }
+                            }
+                            Button("取消未完成任务", role: .destructive) { confirmCancelAll = true }
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(Theme.Typography.body.weight(.semibold))
+                                .frame(width: 30, height: 30)
+                                .background(.primary.opacity(0.06), in: Circle())
+                                .contentShape(Circle())
+                        }
+                        #if os(macOS)
+                        .menuStyle(.borderlessButton)
+                        #endif
+                        .fixedSize()
+                        .accessibilityLabel("更多下载操作")
+                        .disabled(pending.isEmpty)
                     }
-                    #if os(macOS)
-                    .menuStyle(.borderlessButton)
-                    #endif
-                    .fixedSize()
-                    .accessibilityLabel("更多下载操作")
-                    .disabled(pending.isEmpty)
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
                 .pageHeaderTopPadding(Theme.Spacing.control)
@@ -318,6 +331,7 @@ struct DownloadTasksView: View {
             }
         }
         .navigationTitle("下载任务")
+        .onChange(of: batchManagement) { if !$0 { confirmCancelAll = false } }
         .task { await downloads.start() }
         .alert("取消未完成的下载？", isPresented: $confirmCancelAll) {
             Button("取消下载", role: .destructive) {
@@ -339,6 +353,7 @@ struct DownloadTasksView: View {
             .padding(.horizontal, 10)
             .frame(height: 30)
             .background(.primary.opacity(0.06), in: Capsule())
+            .contentShape(Capsule())
             .fixedSize()
         }
         .buttonStyle(.pressable)
@@ -572,6 +587,8 @@ private struct CollectionDownloadProgressIcon: View {
 }
 
 struct DownloadCollectionButton: View {
+    @AppStorage(DownloadControlKeys.collectionDownload) private var collectionDownload = true
+    @AppStorage(DownloadControlKeys.batchManagement) private var batchManagement = true
     let tracks: [Track]
     let owner: String
     let name: String
@@ -584,6 +601,7 @@ struct DownloadCollectionButton: View {
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
     @State private var isRemoving = false
+    @State private var showMultiSelect = false
 
     private var collectionJobs: [DownloadJob] { downloads.jobs.filter { $0.owners.contains(owner) } }
     private var uniqueTrackIDs: Set<Int> { Set(tracks.map(\.id)) }
@@ -610,7 +628,7 @@ struct DownloadCollectionButton: View {
     }
 
     var body: some View {
-        if !tracks.contains(where: { $0.platformSong?.kugou?.cloud != nil }) { downloadBody }
+        if collectionDownload && !tracks.contains(where: { $0.platformSong?.kugou?.cloud != nil }) { downloadBody }
     }
 
     /// A fresh download, where a tier can be chosen; stop, resume and remove stay plain actions.
@@ -623,10 +641,22 @@ struct DownloadCollectionButton: View {
             if menuPresentation && offersQualityChoice {
                 DownloadQualityMenu(title: "下载全部") { activate(quality: $0) }
                     .accessibilityIdentifier("collection-download-\(owner)")
+                if batchManagement && tracks.count > 1 {
+                    Button {
+                        showMultiSelect = true
+                    } label: {
+                        Label("多选歌曲下载…", systemImage: "checklist")
+                    }
+                    .accessibilityIdentifier("collection-multiselect-download-\(owner)")
+                }
             } else {
                 actionButton
             }
             if menuPresentation { auxiliaryActions }
+        }
+        .sheet(isPresented: $showMultiSelect) {
+            TrackSelectionDownloadSheet(tracks: tracks, owner: owner, name: name)
+                .environmentObject(settings)
         }
     }
 
@@ -751,6 +781,104 @@ struct DownloadCollectionButton: View {
             let succeeded = await downloads.deleteLocalAudio(trackIDs: ids)
             pendingRemoval = []
             if !succeeded { ToastCenter.shared.show(String(localized: "部分下载未能移除，请重试")) }
+        }
+    }
+}
+
+/// Safe modal multi-select downloader shared by Playlist, Album, Artist, and Daily pages (Issue #33).
+private struct TrackSelectionDownloadSheet: View {
+    let tracks: [Track]
+    let owner: String
+    let name: String
+
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var downloads = DownloadManager.shared
+    @State private var selectedIDs: Set<Int> = []
+    @State private var selectedQuality: AudioQuality = SettingsManager.shared.preferredDownloadQuality
+
+    private var chosenTracks: [Track] {
+        tracks.filter { selectedIDs.contains($0.id) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Picker("下载音质", selection: $selectedQuality) {
+                        ForEach([AudioQuality.standard, .higher, .exhigh, .lossless, .hires, .jymaster], id: \.self) { tier in
+                            Text(AudioQualityOption.unifiedTitle(quality: tier)).tag(tier)
+                        }
+                    }
+                    Toggle("同时保存同名 .lrc 歌词", isOn: Binding(
+                        get: { UserDefaults.standard.bool(forKey: PlaybackEnhancements.downloadLyrics) },
+                        set: { UserDefaults.standard.set($0, forKey: PlaybackEnhancements.downloadLyrics) }
+                    ))
+                }
+                Section {
+                    ForEach(tracks) { track in
+                        let picked = selectedIDs.contains(track.id)
+                        Button {
+                            if picked { selectedIDs.remove(track.id) }
+                            else { selectedIDs.insert(track.id) }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(picked ? Theme.accent : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(track.name).foregroundStyle(.primary).lineLimit(1)
+                                    Text(track.artistNames).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                if downloads.downloadedTrackIDs.contains(track.id) {
+                                    Text("已下载").font(.caption2).foregroundStyle(.secondary)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } header: {
+                    HStack {
+                        Text("\(name)（已选 \(selectedIDs.count) / \(tracks.count)）")
+                        Spacer()
+                        Button(selectedIDs.count == tracks.count ? "全不选" : "全选") {
+                            selectedIDs = selectedIDs.count == tracks.count ? [] : Set(tracks.map(\.id))
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+            .navigationTitle("多选下载")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("下载 (\(chosenTracks.count))") {
+                        let list = chosenTracks
+                        guard !list.isEmpty else { return }
+                        let level = selectedQuality.rawValue
+                        dismiss()
+                        MeteredDownloadCenter.shared.request(bulk: list.count > 1, count: list.count, network: downloads.network) { metered in
+                            Task {
+                                await downloads.enqueue(tracks: list, owner: owner, name: name,
+                                                        quality: level, allowsMetered: metered)
+                            }
+                        }
+                    }
+                    .disabled(chosenTracks.isEmpty)
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 500, idealHeight: 600)
+        #endif
+        .onAppear {
+            selectedQuality = settings.preferredDownloadQuality
         }
     }
 }

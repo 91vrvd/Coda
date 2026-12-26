@@ -394,7 +394,7 @@ struct AppleMusicCollapsibleTabBar: View {
                 }
 
                 // Horizontal swipe skips track.
-                guard player.hasCurrentTrack, abs(dx) >= 42, abs(dx) > abs(dy) else { return }
+                guard HostFeature.swipeToSkip.enabled(), player.hasCurrentTrack, abs(dx) >= 42, abs(dx) > abs(dy) else { return }
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 if dx < 0 {
                     player.next()

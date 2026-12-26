@@ -423,9 +423,9 @@ struct SafariCompactBottomBar: View {
                 if let track = player.currentTrack {
                     CachedAsyncImage(url: track.album.picUrl?.resizedImageURL(120), animated: false)
                         .frame(width: thumbSize, height: thumbSize)
-                        .clipShape(RoundedRectangle(cornerRadius: isCollapsed ? 7 : 9, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: isCollapsed ? 7 : 10, style: .continuous))
                 } else {
-                    RoundedRectangle(cornerRadius: isCollapsed ? 7 : 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: isCollapsed ? 7 : 10, style: .continuous)
                         .fill(Color.primary.opacity(0.08))
                         .frame(width: thumbSize, height: thumbSize)
                         .overlay(
@@ -464,7 +464,7 @@ struct SafariCompactBottomBar: View {
                 }
             } label: {
                 Image(systemName: player.hasCurrentTrack ? (player.isPlaying ? "pause.fill" : "play.fill") : "magnifyingglass")
-                    .font(.system(size: isCollapsed ? 14 : 17, weight: .bold))
+                    .font(.system(size: isCollapsed ? 13 : 14.5, weight: .bold))
                     .foregroundStyle(.primary)
                     .frame(width: isCollapsed ? 28 : 36, height: isCollapsed ? 28 : 36)
                     .contentShape(Circle())
@@ -520,7 +520,7 @@ struct SafariCompactBottomBar: View {
                     } else {
                         activeSwipeHint = "上划进入探索"
                     }
-                } else if abs(dx) > abs(dy) {
+                } else if HostFeature.swipeToSkip.enabled() && abs(dx) > abs(dy) {
                     dragOffset = CGSize(width: max(-26, min(26, dx * 0.32)), height: 0)
                     if dx < -24 {
                         activeSwipeHint = "下一首"
@@ -545,7 +545,7 @@ struct SafariCompactBottomBar: View {
                     } else {
                         selectedTab = .search
                     }
-                } else if abs(dx) > 36 && abs(dx) > abs(dy) {
+                } else if HostFeature.swipeToSkip.enabled() && abs(dx) > 36 && abs(dx) > abs(dy) {
                     guard player.hasCurrentTrack else { return }
                     let impact = UIImpactFeedbackGenerator(style: .medium)
                     impact.impactOccurred()

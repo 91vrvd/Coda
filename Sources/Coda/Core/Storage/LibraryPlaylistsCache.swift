@@ -89,6 +89,18 @@ final class LibraryPlaylistsCache: @unchecked Sendable {
         }
     }
 
+    func trimForBudget(bytes: Int64) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        return await withCheckedContinuation { continuation in
+            writeQueue.async { [directory] in
+                let removed = StorageBudgetDirectory(directory)?.trim(
+                    bytes: bytes, before: Date().addingTimeInterval(-86_400)
+                ) { $0.contains("_") && $0.hasSuffix(".json") }
+                continuation.resume(returning: removed?.isEmpty == false)
+            }
+        }
+    }
+
     private func fileURL(provider: MusicProvider, userID: String) -> URL {
         directory.appendingPathComponent("\(sanitized(provider.rawValue))_\(sanitized(userID)).json")
     }

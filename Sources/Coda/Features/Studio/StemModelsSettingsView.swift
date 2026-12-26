@@ -555,7 +555,7 @@ struct PlaybackConvenienceSettingsSection: View {
             Toggle(isOn: $settings.lockScreenCoverLyricsEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("锁屏封面三行歌词（独立可选）")
-                    Text("默认关闭以保持灵动岛封面稳定不刷新且更省电；开启后会在锁屏封面底部实时绘制三行同步歌词")
+                    Text("默认关闭以保持灵动岛封面稳定不刷新且更省电；在 iOS 26+ 上开启时会自动关闭「锁屏全屏动态封面」（两者互斥，避免控制栏冲突）")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

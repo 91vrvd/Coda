@@ -74,7 +74,9 @@ struct NowPlayingQualityControl: View {
         // 音源优选 through it mid-hand-over.
         guard let track = player.currentTrack, !player.isSwitchingAudioQuality,
               !player.autoMixStatus.isActive else { return }
-        MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
+        MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(
+            track: track, startsWithQuickQuality: SettingsManager.shared.enhancedFeaturesEnabled
+                && UserDefaults.standard.bool(forKey: PlaybackEnhancements.quickQuality))
     }
 
     private var qualityButton: some View {

@@ -16,7 +16,12 @@ struct AudioTagMetadata: Sendable {
 
     init(track: Track, artworkData: Data?) {
         self.title = track.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let joinedArtists = track.artistNames.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artistList = track.artists
+            .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let joinedArtists = artistList.isEmpty
+            ? track.artistNames.trimmingCharacters(in: .whitespacesAndNewlines)
+            : artistList.joined(separator: " / ")
         self.artist = joinedArtists
         self.album = track.album.name.trimmingCharacters(in: .whitespacesAndNewlines)
         self.albumArtist = joinedArtists

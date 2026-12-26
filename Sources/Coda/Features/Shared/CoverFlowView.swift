@@ -109,6 +109,8 @@ struct CoverFlowView: View {
     let onPlay: (CoverFlowItem) -> Void
     let onOpen: (CoverFlowItem) -> Void
 
+    @AppStorage(HostFeature.returnToTrack.key) private var returnsToTrack = false
+    @State private var returnRequest: UUID?
     @State private var selection: String?
     @State private var selectedIndex = 0
     @GestureState private var isTouching = false
@@ -151,7 +153,15 @@ struct CoverFlowView: View {
             isVisible = true
             place()
         }
-        .onDisappear { isVisible = false }
+        .onDisappear { isVisible = false; returnRequest = nil }
+        .task(id: returnRequest) {
+            guard let request = returnRequest, returnsToTrack, let id = syncedFocusID else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard request == returnRequest, !Task.isCancelled, isVisible, showsControls,
+                  returnsToTrack, !isTouching, dragOrigin == nil, id == syncedFocusID,
+                  let index = items.firstIndex(where: { $0.id == id }) else { return }
+            move(to: CGFloat(index))
+        }
         .onChange(of: isTouching) { touching in
             // A cancelled touch never reports its end.
             guard !touching, dragOrigin != nil else { return }
@@ -161,8 +171,9 @@ struct CoverFlowView: View {
                 settle(velocity: 0)
             }
         }
-        .onChange(of: items) { _ in place() }
+        .onChange(of: items) { _ in returnRequest = nil; place() }
         .onChange(of: syncedFocusID) { nextID in
+            returnRequest = nil
             guard let nextID, dragOrigin == nil, nextID != selection,
                   let idx = items.firstIndex(where: { $0.id == nextID }) else { return }
             move(to: CGFloat(idx), userInitiated: false)
@@ -255,7 +266,7 @@ struct CoverFlowView: View {
         publish(target)
     }
 
-    private func scroll(by delta: CGFloat) { follow(motion.presented - delta) }
+    private func scroll(by delta: CGFloat) { returnRequest = nil; follow(motion.presented - delta) }
 
     /// Coasts to the cover the release speed reaches.
     private func settle(velocity: CGFloat) {
@@ -270,6 +281,7 @@ struct CoverFlowView: View {
         publish(target)
         let targetIdx = Int(target.rounded())
         if userInitiated, items.indices.contains(targetIdx) {
+            returnRequest = returnsToTrack && syncedFocusID != nil ? UUID() : nil
             onUserSettle?(items[targetIdx])
         }
         if reduceMotion {

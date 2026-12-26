@@ -11,6 +11,7 @@ struct IOSInlinePlaybackQueueView: View {
     @EnvironmentObject private var player: PlayerService
     @Environment(\.nowPlayingFlushPanelEdges) private var flushPanelEdges
     @ObservedObject private var history = LocalPlaybackHistory.shared
+    @AppStorage(HostFeature.queueEditing.key) private var queueEditing = true
     @State private var selectedTab: QueueTab = .upcoming
     @State private var rows: [InlineQueueItem] = []
 
@@ -95,11 +96,13 @@ struct IOSInlinePlaybackQueueView: View {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                 inlineRow(item.track, upcomingIndex: index)
                     .id(item.id)
+                    .moveDisabled(!queueEditing)
                     .listRowInsets(EdgeInsets(top: 7, leading: flushPanelEdges ? 0 : 8, bottom: 7, trailing: flushPanelEdges ? 0 : 8))
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
             }
             .onMove { offsets, destination in
+                guard queueEditing else { return }
                 if player.moveUpcoming(from: offsets, to: destination, matching: rows.map { $0.track.id }) {
                     rows.move(fromOffsets: offsets, toOffset: destination)
                 } else {
@@ -122,7 +125,7 @@ struct IOSInlinePlaybackQueueView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         #if os(iOS)
-        .environment(\.editMode, .constant(.active))
+        .environment(\.editMode, .constant(queueEditing ? .active : .inactive))
         #endif
         .mask {
             LinearGradient(stops: [
@@ -263,6 +266,7 @@ struct IOSInlinePlaybackQueueView: View {
     }
 
     private func moveRow(at index: Int, to destination: Int) {
+        guard queueEditing else { return }
         let offsets = IndexSet(integer: index)
         if player.moveUpcoming(from: offsets, to: destination, matching: rows.map { $0.track.id }) {
             withAnimation(.easeInOut(duration: 0.2)) {

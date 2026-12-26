@@ -934,6 +934,22 @@ final class AggregateRoamingService: ObservableObject {
         }
     }
 
+    // MARK: - Resilient Lane Fallback Helper (Unit-Testable)
+
+    enum Fallback {
+        /// Runs each candidate recommendation step in order, ignoring individual
+        /// failures or empty results, and returns the first non-empty batch.
+        @MainActor
+        static func firstNonEmpty(_ steps: [@MainActor () async -> [Track]]) async -> [Track] {
+            for step in steps {
+                if Task.isCancelled { return [] }
+                let tracks = await step()
+                if !tracks.isEmpty { return tracks }
+            }
+            return []
+        }
+    }
+
     private func fetchLaneTracks(
         lane: AggregateRoamingLane,
         taste: UserTasteProfile,
@@ -974,30 +990,33 @@ final class AggregateRoamingService: ObservableObject {
             return try PlatformCatalogStore.shared.tracks(page.songs)
         }
 
-        // 2. NetEase Heartbeat mode (`intelligenceList`) seeded from the user's real Liked Song + Liked Playlist!
-        if modeID == "heartbeat", provider.supports(.intelligenceList) {
-            let likedPlaylists = AggregateMode.shared.playlists(of: provider)
-            let likedPlaylistID = likedPlaylists.first(where: \.isLikedSongsList)?.id
-                ?? (provider == AccountStore.shared.provider ? AccountStore.shared.likedSongsPlaylist?.id : nil)
-            let likedIDs = AggregateMode.shared.likedIDs(of: provider)
-            if let playlistID = likedPlaylistID, let seedID = pickSeedSongID(for: provider, likedIDs: likedIDs, taste: taste) {
-                let tracks = try await MusicProviderContext.scope(provider) {
-                    try await MusicLibrary.intelligenceList(songID: seedID, playlistID: playlistID)
-                }
-                if !tracks.isEmpty { return tracks }
-            }
-            // Fall back to personal FM if Heartbeat couldn't resolve a liked playlist yet.
-            if provider.supports(.personalFM) {
-                return try await MusicProviderContext.scope(provider) {
-                    try await MusicLibrary.personalFM()
-                }
-            }
-            return []
+        // Shared resilient candidate loaders (each isolates its own error so a
+        // flaky QQ / Kugou endpoint never zeroes out the entire roaming lane).
+        let fetchRecommended: @MainActor () async -> [Track] = {
+            guard provider.supports(.recommendedSongs) else { return [] }
+            return (try? await MusicProviderContext.scope(provider) {
+                try await MusicLibrary.capability((any PlatformRecommendedSongs).self).recommendedSongs()
+            }) ?? []
         }
 
-        // 3. Similar-taste expansion lane seeded from the user's real favorite / high-completion songs on this platform!
-        if modeID == "similar", provider.supports(.personalizedSuggestions) {
-            let seeds = pickMultipleSeedSongIDs(for: provider, taste: taste, limit: 3)
+        let fetchPersonalFM: @MainActor () async -> [Track] = {
+            guard provider.supports(.personalFM) else { return [] }
+            return (try? await MusicProviderContext.scope(provider) {
+                try await MusicLibrary.personalFM()
+            }) ?? []
+        }
+
+        let fetchDaily: @MainActor () async -> [Track] = {
+            guard provider.supports(.dailySongs) else { return [] }
+            if let home, !home.daily.isEmpty { return home.daily }
+            return (try? await MusicProviderContext.scope(provider) {
+                try await MusicLibrary.dailyRecommendSongs()
+            }) ?? []
+        }
+
+        let fetchSimilar: @MainActor () async -> [Track] = { [weak self] in
+            guard let self, provider.supports(.personalizedSuggestions) else { return [] }
+            let seeds = self.pickMultipleSeedSongIDs(for: provider, taste: taste, limit: 3)
             var gathered: [Track] = []
             for seedID in seeds {
                 if let batch = try? await MusicProviderContext.scope(provider, {
@@ -1006,54 +1025,108 @@ final class AggregateRoamingService: ObservableObject {
                     gathered.append(contentsOf: batch)
                 }
             }
-            if !gathered.isEmpty { return gathered }
+            return gathered
         }
 
-        // 4. Personal FM / SuixinTing
-        if modeID == "fm:default", provider.supports(.personalFM) {
-            let fm = try await MusicProviderContext.scope(provider) {
-                try await MusicLibrary.personalFM()
-            }
-            if !fm.isEmpty { return fm }
-        }
-
-        // 5. Daily personalized songs
-        if modeID == "daily", provider.supports(.dailySongs) {
-            if let home, !home.daily.isEmpty {
-                return home.daily
-            }
-            let daily = try await MusicProviderContext.scope(provider) {
-                try await MusicLibrary.dailyRecommendSongs()
-            }
-            if !daily.isEmpty { return daily }
-        }
-
-        // 6. Recommended / Guess You Like / Home personalized song shelves
-        var fallback: [Track] = []
-        if provider.supports(.recommendedSongs),
-           let recs = try? await MusicProviderContext.scope(provider, {
-               try await MusicLibrary.capability((any PlatformRecommendedSongs).self).recommendedSongs()
-           }), !recs.isEmpty {
-            fallback.append(contentsOf: recs)
-        }
-        if let home {
-            for slot in home.songSlots {
-                if case .songs(let tracks) = home.discovery.contents[slot] {
-                    fallback.append(contentsOf: tracks.prefix(20))
+        let fetchHomeSongs: @MainActor () async -> [Track] = {
+            var collected: [Track] = []
+            if let home {
+                for slot in home.songSlots {
+                    if case .songs(let tracks) = home.discovery.contents[slot] {
+                        collected.append(contentsOf: tracks.prefix(20))
+                    }
                 }
             }
-        }
-        if fallback.isEmpty,
-           let feed = try? await MusicProviderContext.scope(provider, {
-               try await MusicLibrary.homeDiscovery(refresh: false)
-           }) {
-            for (_, value) in feed {
-                if case .songs(let tracks) = value {
-                    fallback.append(contentsOf: tracks.prefix(20))
+            if collected.isEmpty,
+               let feed = try? await MusicProviderContext.scope(provider, {
+                   try await MusicLibrary.homeDiscovery(refresh: false)
+               }) {
+                for (_, value) in feed {
+                    if case .songs(let tracks) = value {
+                        collected.append(contentsOf: tracks.prefix(20))
+                    }
                 }
             }
+            return collected
         }
-        return fallback
+
+        let fetchHomePlaylistTracks: @MainActor () async -> [Track] = {
+            var playlists: [PlaylistSummary] = []
+            if let home {
+                for (_, value) in home.discovery.contents {
+                    if case .playlists(let list) = value { playlists.append(contentsOf: list) }
+                }
+            }
+            if playlists.isEmpty,
+               let feed = try? await MusicProviderContext.scope(provider, {
+                   try await MusicLibrary.homeDiscovery(refresh: false)
+               }) {
+                for (_, value) in feed {
+                    if case .playlists(let list) = value { playlists.append(contentsOf: list) }
+                }
+            }
+            var gathered: [Track] = []
+            for playlist in playlists.shuffled().prefix(2) {
+                if let detail = try? await MusicProviderContext.scope(provider, {
+                    try await MusicLibrary.playlistDetail(id: playlist.id)
+                }), !detail.playlist.tracks.isEmpty {
+                    gathered.append(contentsOf: detail.playlist.tracks.shuffled().prefix(20))
+                }
+            }
+            return gathered
+        }
+
+        let fetchLikedShuffle: @MainActor () async -> [Track] = {
+            guard let liked = AggregateMode.shared.likedPlaylist(of: provider) else { return [] }
+            guard let detail = try? await MusicProviderContext.scope(provider, {
+                try await MusicLibrary.playlistDetail(id: liked.id)
+            }) else { return [] }
+            return Array(detail.playlist.tracks.shuffled().prefix(25))
+        }
+
+        // 2. NetEase Heartbeat mode (`intelligenceList`) seeded from real Liked Songs.
+        if modeID == "heartbeat", provider.supports(.intelligenceList) {
+            let likedPlaylists = AggregateMode.shared.playlists(of: provider)
+            let likedPlaylistID = likedPlaylists.first(where: \.isLikedSongsList)?.id
+                ?? (provider == AccountStore.shared.provider ? AccountStore.shared.likedSongsPlaylist?.id : nil)
+            let likedIDs = AggregateMode.shared.likedIDs(of: provider)
+            let fetchHeartbeat: @MainActor () async -> [Track] = { [weak self] in
+                guard let self, let playlistID = likedPlaylistID,
+                      let seedID = self.pickSeedSongID(for: provider, likedIDs: likedIDs, taste: taste) else {
+                    return []
+                }
+                return (try? await MusicProviderContext.scope(provider) {
+                    try await MusicLibrary.intelligenceList(songID: seedID, playlistID: playlistID)
+                }) ?? []
+            }
+            return await Fallback.firstNonEmpty([
+                fetchHeartbeat, fetchPersonalFM, fetchDaily, fetchRecommended,
+                fetchHomeSongs, fetchHomePlaylistTracks, fetchLikedShuffle
+            ])
+        }
+
+        switch modeID {
+        case "similar":
+            return await Fallback.firstNonEmpty([
+                fetchSimilar, fetchPersonalFM, fetchRecommended, fetchDaily,
+                fetchHomeSongs, fetchHomePlaylistTracks, fetchLikedShuffle
+            ])
+        case "fm:default":
+            return await Fallback.firstNonEmpty([
+                fetchPersonalFM, fetchRecommended, fetchDaily,
+                fetchHomeSongs, fetchHomePlaylistTracks, fetchSimilar, fetchLikedShuffle
+            ])
+        case "daily":
+            return await Fallback.firstNonEmpty([
+                fetchDaily, fetchPersonalFM, fetchRecommended,
+                fetchHomeSongs, fetchHomePlaylistTracks, fetchSimilar, fetchLikedShuffle
+            ])
+        default: // "recommended" (including QQ 猜你喜欢) and any other channel
+            return await Fallback.firstNonEmpty([
+                fetchRecommended, fetchPersonalFM, fetchDaily,
+                fetchHomeSongs, fetchHomePlaylistTracks, fetchSimilar, fetchLikedShuffle
+            ])
+        }
     }
 
     private func pickSeedSongID(for provider: MusicProvider, likedIDs: Set<Int>, taste: UserTasteProfile) -> Int? {

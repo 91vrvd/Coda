@@ -199,6 +199,20 @@ final class LocalAudioLibraryStore: ObservableObject {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// The file exchange tools never open a path provided by a playlist.
+    /// Resolve active folder grants again and omit stale or indirect entries.
+    func fileExchangeItems() async -> [LocalAudioItem] {
+        resolveBookmarkedFolders()
+        let roots = [managedMusicDirectory] + Array(activeSecurityScopedURLs.values)
+        let snapshot = items
+        return await Task.detached(priority: .utility) {
+            let localRoots = roots.filter {
+                (try? $0.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true
+            }.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+            return snapshot.filter { LocalPlaylistFiles.isAuthorized($0, roots: localRoots) }
+        }.value
+    }
+
     /// Auto-loads a sibling `.lrc` file beside the local audio file if present.
     func sidecarLyrics(for trackID: Int) -> String? {
         guard let audioURL = playableFileURL(for: trackID) else { return nil }

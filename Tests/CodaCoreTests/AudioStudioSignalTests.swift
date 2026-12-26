@@ -74,26 +74,12 @@ struct AudioStudioSignalTests {
         #expect(!stats.shouldDefer(scriptID, platform: platform))
     }
 
-    @Test func allEightBundledPluginsAndStudioSourcesExist() async throws {
+    @Test func publicBuildShipsNoBundledPluginsOrStudioSources() async throws {
         let (urls, sourcesURL) = await MainActor.run {
             (PluginManager.bundledPluginURLs, CustomSourceStore.bundledStudioSourcesURL)
         }
-        let ids = Set(urls.map { $0.deletingPathExtension().lastPathComponent })
-        let expected: Set<String> = [
-            "bodian", "kugou", "kuwo", "netease", "qishui", "qq", "spotify", "youtube-music"
-        ]
-        #expect(urls.count == 8)
-        #expect(ids == expected)
-        for url in urls {
-            let data = try Data(contentsOf: url)
-            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("plugin-check-\(UUID())", isDirectory: true)
-            defer { try? FileManager.default.removeItem(at: staging) }
-            try PluginArchive.extract(data, to: staging)
-            let manifestData = try Data(contentsOf: staging.appendingPathComponent("plugin.json"))
-            let manifest = try JSONDecoder().decode(PluginManifest.self, from: manifestData)
-            try manifest.validate(hostVersion: "0.1.7")
-        }
-        #expect(sourcesURL != nil)
+        #expect(urls.isEmpty)
+        #expect(sourcesURL == nil)
     }
 
     @Test func qualityProbeRejectsInvalidAndHonorsTimeout() async {
