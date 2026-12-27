@@ -74,6 +74,30 @@ enum PlaybackQueuePlan {
         return Array(queue.prefix(currentIndex + 1)) + reordered
     }
 
+    /// Builds a fresh deduplicated shuffle cycle. When starting a new cycle automatically
+    /// after finishing the previous one, `avoidingFirstID` guarantees the new first track
+    /// does not immediately repeat the song that just ended (when more than one song exists).
+    static func reshuffledCycle(
+        from queue: [Track],
+        avoidingFirstID: Int? = nil,
+        keepingFirst: Track? = nil
+    ) -> [Track] {
+        var seen = Set<Int>()
+        let unique = queue.filter { seen.insert($0.id).inserted }
+        guard !unique.isEmpty else { return [] }
+        if let keepingFirst {
+            var rest = unique.filter { $0.id != keepingFirst.id }
+            rest.shuffle()
+            return [keepingFirst] + rest
+        }
+        var shuffled = unique.shuffled()
+        if let avoidingFirstID, shuffled.count > 1, shuffled[0].id == avoidingFirstID {
+            let swapIndex = Int.random(in: 1..<shuffled.count)
+            shuffled.swapAt(0, swapIndex)
+        }
+        return shuffled
+    }
+
     /// One bounded pass through the actual order. The original queue is never
     /// sorted or filtered to produce an offline view of it.
     static func next(queue: [Track], currentIndex: Int, inserted: [Track], fm: [Track],
@@ -212,6 +236,23 @@ enum PlaybackAdvancePlan {
         /// Past the last song with nothing to wrap to.
         case endOfQueue
         case idle
+    }
+
+    /// Unified 7-mode advancing decision. Honors `.stopAfterCurrent` on natural track end
+    /// while still allowing manual "Next" taps to move forward in the queue.
+    static func next(queueCount: Int, currentIndex: Int, hasPlayNext: Bool, isFM: Bool,
+                     offlineHasCandidates: Bool, playbackMode: PlaybackMode,
+                     userInitiated: Bool, qishuiFeed: QishuiFeedState?,
+                     isLoadingQishuiFeed: Bool) -> Next {
+        if playbackMode == .stopAfterCurrent && !userInitiated {
+            return .endOfQueue
+        }
+        return next(queueCount: queueCount, currentIndex: currentIndex,
+                    hasPlayNext: hasPlayNext, isFM: isFM,
+                    offlineHasCandidates: offlineHasCandidates,
+                    repeatMode: playbackMode.legacyRepeatMode,
+                    qishuiFeed: qishuiFeed,
+                    isLoadingQishuiFeed: isLoadingQishuiFeed)
     }
 
     /// - Parameter offlineHasCandidates: offline, and some upcoming song exists

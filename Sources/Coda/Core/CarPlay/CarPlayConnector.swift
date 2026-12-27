@@ -86,18 +86,8 @@ public final class CarPlayConnector: NSObject {
             }
             .store(in: &cancellables)
 
-        // Shuffle / repeat changes → rebuild those two buttons so their icons reflect the new mode.
-        // They can be toggled from the phone, the App UI or CarPlay itself, so CarPlay can't assume
-        // it is the only mutator and has to follow the published state.
-        PlayerService.shared.$shuffleEnabled
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.refreshNowPlayingButtons()
-            }
-            .store(in: &cancellables)
-
-        PlayerService.shared.$repeatMode
+        // Unified PlaybackMode changes → rebuild Now Playing mode button.
+        PlayerService.shared.$playbackMode
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] _ in
@@ -290,17 +280,108 @@ public final class CarPlayConnector: NSObject {
         dislikeButton.isEnabled = isFMMode
 
         var buttons: [CPNowPlayingButton] = [likeButton]
+        buttons.append(makePlaylistSwitchButton())
         if isFMMode {
             buttons.append(dislikeButton)
         } else {
-            buttons.append(makeShuffleButton(enabled: player.shuffleEnabled))
-            buttons.append(makeRepeatButton(mode: player.repeatMode))
+            buttons.append(makePlaybackModeButton(mode: player.playbackMode))
         }
         if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
             buttons.append(makeLyricsButton())
         }
 
         CPNowPlayingTemplate.shared.updateNowPlayingButtons(buttons)
+    }
+
+    private func makePlaylistSwitchButton() -> CPNowPlayingImageButton {
+        let image = nowPlayingGlyph("music.note.list", active: PlayerService.shared.pendingPlaylistSwitch != nil)
+        return CPNowPlayingImageButton(image: image) { [weak self] _ in
+            self?.showQuickPlaylistSwitcher()
+        }
+    }
+
+    private func makePlaybackModeButton(mode: PlaybackMode) -> CPNowPlayingImageButton {
+        let image = nowPlayingGlyph(mode.symbolName, active: mode.isHighlighted)
+        return CPNowPlayingImageButton(image: image) { [weak self] _ in
+            self?.showPlaybackModePicker()
+        }
+    }
+
+    private func showPlaybackModePicker() {
+        let current = PlayerService.shared.playbackMode
+        let items: [CPListItem] = PlaybackMode.allCases.map { mode in
+            let item = CPListItem(text: mode.displayName, detailText: mode.subtitle)
+            item.isPlaying = (mode == current)
+            item.setImage(nowPlayingGlyph(mode.symbolName, active: mode == current))
+            item.handler = { [weak self] _, completion in
+                PlayerService.shared.setPlaybackMode(mode, triggeredByUser: true)
+                self?.interfaceController?.popTemplate(animated: true, completion: nil)
+                completion()
+            }
+            return item
+        }
+        let template = CPListTemplate(title: "播放模式", sections: [CPListSection(items: items)])
+        interfaceController?.pushTemplate(template, animated: true, completion: nil)
+    }
+
+    private func showQuickPlaylistSwitcher() {
+        let player = PlayerService.shared
+        var items: [CPListItem] = []
+
+        let roamItem = CPListItem(text: "音乐漫游", detailText: "智能续播相似好歌")
+        roamItem.isPlaying = (player.playbackMode == .roaming)
+        roamItem.setImage(nowPlayingGlyph("dot.radiowaves.left.and.right", active: player.playbackMode == .roaming))
+        roamItem.handler = { [weak self] _, completion in
+            player.setPlaybackMode(.roaming, triggeredByUser: true)
+            self?.interfaceController?.popTemplate(animated: true, completion: nil)
+            completion()
+        }
+        items.append(roamItem)
+
+        let recentTracks = LocalPlaybackHistory.shared.tracks
+        let recentItem = CPListItem(text: "最近播放", detailText: "\(recentTracks.count) 首")
+        recentItem.setImage(nowPlayingGlyph("clock.fill", active: player.activePlaylist?.kind == .recent))
+        recentItem.handler = { [weak self] _, completion in
+            player.switchPlaylist(descriptor: .recent(count: recentTracks.count), tracks: recentTracks, source: .none, context: .recents, timing: .immediate)
+            self?.interfaceController?.popTemplate(animated: true, completion: nil)
+            completion()
+        }
+        items.append(recentItem)
+
+        let merged = MergedCollectionStore.shared.tracks
+        if !merged.isEmpty {
+            let favItem = CPListItem(text: "我的收藏", detailText: "\(merged.count) 首")
+            favItem.setImage(nowPlayingGlyph("heart.fill", active: player.activePlaylist?.kind == .favorites))
+            favItem.handler = { [weak self] _, completion in
+                player.switchPlaylist(descriptor: .favorites(count: merged.count), tracks: merged, source: .none, timing: .immediate)
+                self?.interfaceController?.popTemplate(animated: true, completion: nil)
+                completion()
+            }
+            items.append(favItem)
+        }
+
+        for pl in AccountStore.shared.userPlaylists.prefix(15) {
+            let item = CPListItem(text: pl.name, detailText: "\(pl.trackCount) 首")
+            item.isPlaying = (player.activePlaylist?.playlistNumericID == pl.id)
+            item.handler = { [weak self] _, completion in
+                Task { @MainActor in
+                    let ctx = PlayContext.playlist(id: pl.id, name: pl.name)
+                    if let resolved = try? await OfflineContextResolver.resolve(ctx, offline: !DownloadManager.shared.network.connected, online: {
+                        let resp = try await MusicLibrary.playlistDetail(id: pl.id)
+                        return (resp.playlist.tracks, .playlist(pl.id))
+                    }), !resolved.tracks.isEmpty {
+                        let desc = ActivePlaylistDescriptor(id: "playlist:\(pl.id)", kind: .userPlaylist, title: pl.name, trackCount: resolved.tracks.count, playlistNumericID: pl.id)
+                        player.switchPlaylist(descriptor: desc, tracks: resolved.tracks, source: resolved.source, context: ctx, timing: .immediate)
+                    }
+                    self?.interfaceController?.popTemplate(animated: true, completion: nil)
+                    completion()
+                }
+            }
+            items.append(item)
+        }
+
+        let template = CPListTemplate(title: "切换歌单", sections: [CPListSection(items: items)])
+        interfaceController?.pushTemplate(template, animated: true, completion: nil)
     }
 
     private func makeLyricsButton() -> CPNowPlayingImageButton {

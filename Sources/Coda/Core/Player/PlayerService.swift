@@ -238,8 +238,43 @@ final class PlayerService: ObservableObject {
         get { clock.progress }
         set { clock.progress = newValue }
     }
+    @Published private(set) var playbackMode: PlaybackMode = .listLoop
+
+    @Published private(set) var activePlaylist: ActivePlaylistDescriptor? {
+        didSet {
+            if let activePlaylist, let data = try? JSONEncoder().encode(activePlaylist) {
+                UserDefaults.standard.set(data, forKey: "player.activePlaylist")
+            } else if activePlaylist == nil {
+                UserDefaults.standard.removeObject(forKey: "player.activePlaylist")
+            }
+        }
+    }
+
+    @Published private(set) var pendingPlaylistSwitch: PendingPlaylistSwitch?
+    @Published var playlistSwitcherPresentationToken = UUID()
+    @Published var playbackModeSheetPresentationToken = UUID()
+
+    private var isSyncingPlaybackMode = false
+    private var suppressAutoActivePlaylistUpdate = false
+
+    func requestOpenPlaylistSwitcher() {
+        playlistSwitcherPresentationToken = UUID()
+    }
+
+    func requestOpenPlaybackModeSheet() {
+        playbackModeSheetPresentationToken = UUID()
+    }
+
+    var canGoPrevious: Bool {
+        guard hasCurrentTrack else { return false }
+        if isFMMode { return !activeQueue.isEmpty && currentIndex > 0 }
+        return !activeQueue.isEmpty && (currentIndex > 0 || playbackMode == .listLoop || playbackMode.usesShuffledOrder || hasCurrentTrack)
+    }
+
     @Published var repeatMode: RepeatMode = .off {
-        didSet { UserDefaults.standard.set(repeatMode.rawValue, forKey: "player.repeat") }
+        didSet {
+            UserDefaults.standard.set(repeatMode.rawValue, forKey: "player.repeat")
+        }
     }
 
     @Published private(set) var shuffleEnabled = false {
@@ -251,8 +286,11 @@ final class PlayerService: ObservableObject {
     func cycleQueueOrder() { toggleShuffle() }
 
     func setQueueOrder(_ order: QueueOrder) {
-        guard (order == .shuffled) != shuffleEnabled else { return }
-        toggleShuffle()
+        if order == .shuffled {
+            setPlaybackMode(.shuffle, triggeredByUser: true)
+        } else if playbackMode.usesShuffledOrder {
+            setPlaybackMode(.listLoop, triggeredByUser: true)
+        }
     }
     @Published var volume: Float = 1 {
         didSet {
@@ -474,8 +512,20 @@ final class PlayerService: ObservableObject {
             self?.engine.applyStudioConfiguration(config)
         }
         AudioStudioManager.shared.broadcast()
-        repeatMode = UserDefaults.standard.string(forKey: "player.repeat")
+        let legacyRepeat = UserDefaults.standard.string(forKey: "player.repeat")
             .flatMap(RepeatMode.init) ?? .off
+        if let savedRaw = UserDefaults.standard.string(forKey: "player.playbackMode"),
+           let savedMode = PlaybackMode(rawValue: savedRaw) {
+            playbackMode = savedMode
+        } else {
+            playbackMode = PlaybackMode(migratingRepeat: legacyRepeat, shuffled: false, isFM: false)
+        }
+        repeatMode = playbackMode.legacyRepeatMode
+        shuffleEnabled = playbackMode.usesShuffledOrder
+        if let data = UserDefaults.standard.data(forKey: "player.activePlaylist"),
+           let decoded = try? JSONDecoder().decode(ActivePlaylistDescriptor.self, from: data) {
+            activePlaylist = decoded
+        }
 
         #if os(iOS)
         BluetoothAudioMonitor.shared.refreshRoute()
@@ -1388,6 +1438,10 @@ final class PlayerService: ObservableObject {
         self.source = source
         playNextList.removeAll()
         let startTrack = track ?? tracks[0]
+        if !suppressAutoActivePlaylistUpdate {
+            pendingPlaylistSwitch = nil
+            activePlaylist = Self.inferActivePlaylist(source: source, context: context, count: tracks.count)
+        }
         if shuffleEnabled {
             reshuffle(keeping: startTrack)
             currentIndex = 0
@@ -1396,6 +1450,277 @@ final class PlayerService: ObservableObject {
         }
         startPlaying(activeQueue[currentIndex])
         qishuiContinuation.reset()
+    }
+
+    // MARK: - Unified 7-Mode Control & Playlist Switching
+
+    func setPlaybackMode(_ mode: PlaybackMode, triggeredByUser: Bool = true) {
+        guard !isSyncingPlaybackMode else { return }
+        let previous = playbackMode
+        isSyncingPlaybackMode = true
+        defer { isSyncingPlaybackMode = false }
+
+        playbackMode = mode
+        UserDefaults.standard.set(mode.rawValue, forKey: "player.playbackMode")
+        repeatMode = mode.legacyRepeatMode
+        let wantsShuffle = mode.usesShuffledOrder
+        if shuffleEnabled != wantsShuffle {
+            shuffleEnabled = wantsShuffle
+        }
+
+        if triggeredByUser {
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+        }
+
+        RunLog.info(.playback, "播放模式切换：\(previous.displayName) → \(mode.displayName)")
+
+        if previous == .roaming && mode != .roaming {
+            AggregateRoamingService.shared.stopSession(keepQueue: true)
+            isFMMode = false
+        }
+
+        switch mode {
+        case .shuffle:
+            isFMMode = false
+            if let current = currentTrack {
+                shuffledQueue = PlaybackQueuePlan.reshuffledCycle(from: queue.isEmpty ? [current] : queue, keepingFirst: current)
+                if !queue.contains(where: { $0.id == current.id }) { queue = shuffledQueue }
+                currentIndex = 0
+            } else if !queue.isEmpty {
+                shuffledQueue = PlaybackQueuePlan.reshuffledCycle(from: queue)
+                currentIndex = 0
+            }
+
+        case .libraryShuffle:
+            isFMMode = false
+            let current = currentTrack
+            let snapshotQueue = queue
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let allTracks = await MusicRoamingEngine.shared.collectAllUniqueLibraryTracks(including: snapshotQueue)
+                guard self.playbackMode == .libraryShuffle else { return }
+                if allTracks.isEmpty {
+                    if let current {
+                        self.queue = [current]
+                        self.shuffledQueue = [current]
+                        self.currentIndex = 0
+                        self.activePlaylist = .libraryShuffle(count: 1)
+                    } else {
+                        ToastCenter.shared.show("曲库暂无可随机播放的歌曲")
+                    }
+                    return
+                }
+                if let current = self.currentTrack ?? current {
+                    let combined = allTracks.contains(where: { $0.id == current.id }) ? allTracks : ([current] + allTracks)
+                    self.queue = combined
+                    self.shuffledQueue = PlaybackQueuePlan.reshuffledCycle(from: combined, keepingFirst: current)
+                    self.currentIndex = 0
+                    self.activePlaylist = .libraryShuffle(count: combined.count)
+                } else {
+                    self.queue = allTracks
+                    self.shuffledQueue = PlaybackQueuePlan.reshuffledCycle(from: allTracks)
+                    self.currentIndex = 0
+                    self.activePlaylist = .libraryShuffle(count: allTracks.count)
+                    self.startPlaying(self.shuffledQueue[0])
+                }
+                self.persistState()
+            }
+
+        case .roaming:
+            isFMMode = false
+            isRecommendationPlayback = true
+            activePlaylist = .roaming
+            MusicRoamingEngine.shared.activateSeamlessRoaming(in: self, interruptCurrent: currentTrack == nil)
+
+        case .sequential, .listLoop, .singleLoop, .stopAfterCurrent:
+            isFMMode = false
+            if previous.usesShuffledOrder, let current = currentTrack {
+                if let idx = queue.firstIndex(where: { $0.id == current.id }) {
+                    currentIndex = idx
+                }
+            }
+            if mode == .stopAfterCurrent {
+                cancelAutoMixPreparation()
+            }
+        }
+
+        if triggeredByUser {
+            ToastCenter.shared.show("播放模式：\(mode.displayName)")
+        }
+        persistState()
+    }
+
+    func cyclePlaybackModeForExternalControl() {
+        setPlaybackMode(playbackMode.nextExternalCycle, triggeredByUser: true)
+    }
+
+    func applyExternalShuffle(_ enabled: Bool) {
+        if enabled {
+            setPlaybackMode(.shuffle, triggeredByUser: false)
+        } else if playbackMode.usesShuffledOrder {
+            setPlaybackMode(.listLoop, triggeredByUser: false)
+        }
+    }
+
+    func applyExternalRepeat(_ mode: RepeatMode) {
+        switch mode {
+        case .one: setPlaybackMode(.singleLoop, triggeredByUser: false)
+        case .all: setPlaybackMode(.listLoop, triggeredByUser: false)
+        case .off: setPlaybackMode(.sequential, triggeredByUser: false)
+        }
+    }
+
+    func switchPlaylist(
+        descriptor: ActivePlaylistDescriptor,
+        tracks: [Track],
+        source: PlaySource,
+        context: PlayContext? = nil,
+        timing: PlaylistSwitchTiming,
+        isRoamingTarget: Bool = false
+    ) {
+        if timing == .afterCurrentTrack, hasCurrentTrack {
+            pendingPlaylistSwitch = PendingPlaylistSwitch(
+                descriptor: descriptor,
+                tracks: tracks,
+                source: source,
+                context: context,
+                isRoamingTarget: isRoamingTarget
+            )
+            let songName = currentTrack?.name ?? "当前歌曲"
+            ToastCenter.shared.show("将在《\(songName)》播完后切换到「\(descriptor.title)」")
+            #if os(iOS)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            #endif
+            return
+        }
+
+        pendingPlaylistSwitch = nil
+        if isRoamingTarget {
+            activePlaylist = .roaming
+            setPlaybackMode(.roaming, triggeredByUser: true)
+            return
+        }
+        guard !tracks.isEmpty else {
+            ToastCenter.shared.show("「\(descriptor.title)」暂无可播放歌曲")
+            return
+        }
+        activePlaylist = ActivePlaylistDescriptor(
+            id: descriptor.id,
+            kind: descriptor.kind,
+            title: descriptor.title,
+            trackCount: tracks.count,
+            providerRaw: descriptor.providerRaw,
+            playlistNumericID: descriptor.playlistNumericID,
+            localPlaylistUUID: descriptor.localPlaylistUUID
+        )
+        if playbackMode == .roaming {
+            setPlaybackMode(.listLoop, triggeredByUser: false)
+        }
+        suppressAutoActivePlaylistUpdate = true
+        play(tracks: tracks, source: source, context: context, isRecommendation: descriptor.kind == .roaming)
+        suppressAutoActivePlaylistUpdate = false
+        #if os(iOS)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        #endif
+        ToastCenter.shared.show("已切换到「\(descriptor.title)」（\(tracks.count) 首）")
+    }
+
+    func cancelPendingPlaylistSwitch() {
+        pendingPlaylistSwitch = nil
+        ToastCenter.shared.show("已取消播完切换")
+    }
+
+    /// Replaces only upcoming tracks for seamless roaming without interrupting current playback.
+    func replaceUpcomingQueueForRoaming(keeping current: Track, upcoming: [Track]) {
+        upcoming.forEach { PlatformCatalogStore.shared.restore($0) }
+        var seen: Set<Int> = [current.id]
+        let filtered = upcoming.filter { seen.insert($0.id).inserted }
+        queue = [current] + filtered
+        if shuffleEnabled {
+            shuffledQueue = queue
+        }
+        currentIndex = 0
+        playNextList.removeAll()
+        isRecommendationPlayback = true
+        persistState()
+    }
+
+    func startRoamingQueue(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        tracks.forEach { PlatformCatalogStore.shared.restore($0) }
+        isFMMode = false
+        isRecommendationPlayback = true
+        activePlaylist = .roaming
+        queue = tracks
+        shuffledQueue = []
+        playNextList.removeAll()
+        source = .daily
+        currentIndex = 0
+        startPlaying(tracks[0])
+        persistState()
+    }
+
+    func appendRoamingTracks(_ tracks: [Track]) {
+        guard !tracks.isEmpty else { return }
+        tracks.forEach { PlatformCatalogStore.shared.restore($0) }
+        let existing = Set(queue.map(\.id))
+        let fresh = tracks.filter { !existing.contains($0.id) }
+        guard !fresh.isEmpty else { return }
+        queue.append(contentsOf: fresh)
+        if shuffleEnabled {
+            shuffledQueue.append(contentsOf: fresh)
+        }
+    }
+
+    private static func inferActivePlaylist(source: PlaySource, context: PlayContext?, count: Int) -> ActivePlaylistDescriptor {
+        if let context {
+            switch context.kind {
+            case .playlist:
+                let isLiked = AccountStore.shared.likedSongsPlaylist?.id == context.id
+                return ActivePlaylistDescriptor(
+                    id: isLiked ? "builtin:favorites" : "playlist:\(context.id)",
+                    kind: isLiked ? .favorites : .userPlaylist,
+                    title: context.name,
+                    trackCount: count,
+                    playlistNumericID: context.id
+                )
+            case .recents:
+                return .recent(count: count)
+            case .fm, .heartbeat, .daily:
+                return ActivePlaylistDescriptor(
+                    id: "builtin:\(context.kind.rawValue)",
+                    kind: context.kind == .fm ? .roaming : .other,
+                    title: context.name,
+                    trackCount: count
+                )
+            default:
+                return ActivePlaylistDescriptor(
+                    id: "\(context.kind.rawValue):\(context.id)",
+                    kind: .other,
+                    title: context.name,
+                    trackCount: count
+                )
+            }
+        }
+        switch source {
+        case .playlist(let id):
+            let name = AccountStore.shared.userPlaylists.first(where: { $0.id == id })?.name ?? "歌单 #\(id)"
+            return ActivePlaylistDescriptor(
+                id: "playlist:\(id)",
+                kind: .userPlaylist,
+                title: name,
+                trackCount: count,
+                playlistNumericID: id
+            )
+        case .daily:
+            return ActivePlaylistDescriptor(id: "builtin:daily", kind: .other, title: "每日推荐", trackCount: count)
+        case .cloud:
+            return ActivePlaylistDescriptor(id: "builtin:cloud", kind: .other, title: "音乐云盘", trackCount: count)
+        default:
+            return .currentQueue(count: count)
+        }
     }
 
     func playQishuiScene(_ scene: QishuiListeningScene) {
@@ -2320,22 +2645,21 @@ final class PlayerService: ObservableObject {
     }
 
     func toggleShuffle() {
-        guard !isFMMode else { return }
-        shuffleEnabled.toggle()
-        RunLog.info(.playback, "随机播放：\(shuffleEnabled ? "开" : "关")")
-        guard let current = currentTrack else { return }
-        if shuffleEnabled {
-            reshuffle(keeping: current)
-            currentIndex = 0
+        if playbackMode.usesShuffledOrder {
+            setPlaybackMode(.listLoop, triggeredByUser: true)
         } else {
-            currentIndex = queue.firstIndex(where: { $0.id == current.id }) ?? 0
+            setPlaybackMode(.shuffle, triggeredByUser: true)
         }
     }
 
     func cycleRepeatMode() {
-        guard !isFMMode else { return }
-        repeatMode = repeatMode.next
-        RunLog.info(.playback, "循环模式：\(repeatMode.rawValue)")
+        switch playbackMode {
+        case .sequential: setPlaybackMode(.listLoop, triggeredByUser: true)
+        case .listLoop: setPlaybackMode(.singleLoop, triggeredByUser: true)
+        case .singleLoop: setPlaybackMode(.stopAfterCurrent, triggeredByUser: true)
+        case .stopAfterCurrent: setPlaybackMode(.sequential, triggeredByUser: true)
+        case .shuffle, .roaming, .libraryShuffle: setPlaybackMode(.singleLoop, triggeredByUser: true)
+        }
     }
 
     /// Jump to a track in the upcoming list (queue panel click).
@@ -2533,8 +2857,8 @@ final class PlayerService: ObservableObject {
             queueCount: activeQueue.count, currentIndex: currentIndex,
             hasPlayNext: !playNextList.isEmpty, isFM: isFMMode,
             offlineHasCandidates: usesOfflineQueue && !nextCandidates().isEmpty,
-            repeatMode: repeatMode, qishuiFeed: source.qishuiFeed,
-            isLoadingQishuiFeed: isLoadingQishuiFeed)
+            playbackMode: playbackMode, userInitiated: userInitiated,
+            qishuiFeed: source.qishuiFeed, isLoadingQishuiFeed: isLoadingQishuiFeed)
         switch step {
         case .offline:
             pendingAutoAdvance = !userInitiated
@@ -2546,6 +2870,14 @@ final class PlayerService: ObservableObject {
             pendingAutoAdvance = !userInitiated
             startPlaying(track)
         case .queue(let idx):
+            if idx == 0 && playbackMode.usesShuffledOrder && queue.count > 1 {
+                // Start a fresh shuffle cycle without immediately repeating the song that just ended.
+                shuffledQueue = PlaybackQueuePlan.reshuffledCycle(
+                    from: queue,
+                    avoidingFirstID: outgoingTrack?.id,
+                    keepingFirst: nil
+                )
+            }
             currentIndex = idx
             pendingAutoAdvance = !userInitiated
             startPlaying(activeQueue[idx])
@@ -2561,12 +2893,20 @@ final class PlayerService: ObservableObject {
         case .waitForQishui, .idle:
             break
         }
+        MusicRoamingEngine.shared.recordTransition(
+            finishedTrack: outgoingTrack,
+            listenedSeconds: outgoingSeconds,
+            userSkipped: userInitiated
+        )
         AggregateRoamingService.shared.recordTrackTransition(
             finishedTrack: outgoingTrack,
             listenedSeconds: outgoingSeconds,
             userSkipped: userInitiated,
             in: self
         )
+        if playbackMode == .roaming {
+            MusicRoamingEngine.shared.replenishIfNeeded(in: self)
+        }
     }
 
     private func loadMoreQishui(_ state: QishuiFeedState, userInitiated: Bool) {
@@ -2602,6 +2942,11 @@ final class PlayerService: ObservableObject {
     private func handleItemEnded() {
         PlaybackDiagnostics.note("ended \(currentTrack?.id ?? 0) at=\(Int(progress)) playing=\(isPlaying) app=\(Self.appStateName)")
         scrobbleIfNeeded(completed: true)
+        MusicRoamingEngine.shared.recordTransition(
+            finishedTrack: currentTrack,
+            listenedSeconds: max(duration, progress),
+            userSkipped: false
+        )
 
         if sleepTimer.consumeEndOfCurrentTrack() {
             progress = duration
@@ -2617,7 +2962,29 @@ final class PlayerService: ObservableObject {
         beginBackgroundTransitionTask(reason: "track-ended")
         #endif
 
-        if repeatMode == .one, !isFMMode {
+        if let pending = pendingPlaylistSwitch {
+            pendingPlaylistSwitch = nil
+            switchPlaylist(
+                descriptor: pending.descriptor,
+                tracks: pending.tracks,
+                source: pending.source,
+                context: pending.context,
+                timing: .immediate,
+                isRoamingTarget: pending.isRoamingTarget
+            )
+            return
+        }
+
+        if playbackMode == .stopAfterCurrent {
+            progress = duration
+            updateLyricsCursor(at: duration)
+            pause()
+            NowPlayingManager.shared.updateElapsed(duration, rate: 0)
+            ToastCenter.shared.show("当前歌曲已播完，已自动停止")
+            return
+        }
+
+        if playbackMode == .singleLoop, !isFMMode {
             for reporter in platformReporters { reporter.restart() }
             seek(to: 0)
             engine.play()
@@ -3584,13 +3951,17 @@ final class PlayerService: ObservableObject {
     /// is possible: not a trial, a repeated song, the offline queue, personal
     /// FM (fetched on demand) or the end of a Qishui feed.
     private func autoMixTarget() -> Track? {
-        guard !isTrial, repeatMode != .one, !isFMMode, !usesOfflineQueue, pendingQishuiScene == nil,
+        guard !isTrial,
+              playbackMode != .singleLoop,
+              playbackMode != .stopAfterCurrent,
+              pendingPlaylistSwitch == nil,
+              !isFMMode, !usesOfflineQueue, pendingQishuiScene == nil,
               sleepTimer.state != .endOfCurrentTrack else { return nil }
         if let next = playNextList.first { return next }
         guard !activeQueue.isEmpty, currentIndex >= 0 else { return nil }
         let index = currentIndex + 1
         if index < activeQueue.count { return activeQueue[index] }
-        return repeatMode == .all && source.qishuiFeed == nil ? activeQueue.first : nil
+        return playbackMode.legacyRepeatMode == .all && source.qishuiFeed == nil ? activeQueue.first : nil
     }
 
     private func prepareAutoMixIfNeeded() {
@@ -4100,10 +4471,7 @@ final class PlayerService: ObservableObject {
     // MARK: - Shuffle helpers
 
     private func reshuffle(keeping first: Track) {
-        var rest = queue
-        if let index = rest.firstIndex(where: { $0.id == first.id }) { rest.remove(at: index) }
-        rest.shuffle()
-        shuffledQueue = [first] + rest
+        shuffledQueue = PlaybackQueuePlan.reshuffledCycle(from: queue, keepingFirst: first)
     }
 
     // MARK: - Persistence
@@ -4199,7 +4567,10 @@ final class PlayerService: ObservableObject {
         return PlaybackSession(accountID: playbackAccountID, queue: queue, orderedQueue: activeQueue,
                                currentIndex: currentIndex, currentTrack: currentTrack, playNext: playNextList,
                                source: source, repeatMode: repeatMode.rawValue, shuffled: shuffleEnabled,
-                               automaticOrder: false, isFM: isFMMode, progress: progress)
+                               automaticOrder: false, isFM: isFMMode, progress: progress,
+                               playbackMode: playbackMode.rawValue,
+                               activePlaylistTitle: activePlaylist?.title,
+                               activePlaylistID: activePlaylist?.id)
     }
 
     func resume(_ session: PlaybackSession) throws {
@@ -4224,6 +4595,23 @@ final class PlayerService: ObservableObject {
         qishuiFeedDrained = false
         source = PlatformCatalogStore.shared.restoredPlaySource(session.source)
         if let mode = RepeatMode(rawValue: session.repeatMode) { repeatMode = mode }
+        if let rawPM = session.playbackMode, let pm = PlaybackMode(rawValue: rawPM) {
+            playbackMode = pm
+            repeatMode = pm.legacyRepeatMode
+            shuffleEnabled = pm.usesShuffledOrder
+            UserDefaults.standard.set(pm.rawValue, forKey: "player.playbackMode")
+        } else {
+            let migrated = PlaybackMode(migratingRepeat: repeatMode, shuffled: session.shuffled, isFM: session.isFM)
+            playbackMode = migrated
+        }
+        if let title = session.activePlaylistTitle, !title.isEmpty, activePlaylist == nil {
+            activePlaylist = ActivePlaylistDescriptor(
+                id: session.activePlaylistID ?? "restored:\(title)",
+                kind: playbackMode == .roaming ? .roaming : (playbackMode == .libraryShuffle ? .libraryShuffle : .other),
+                title: title,
+                trackCount: session.queue.count
+            )
+        }
         isFMMode = session.isFM
         fmUpcoming = []
         progress = session.progress

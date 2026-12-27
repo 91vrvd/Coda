@@ -42,7 +42,7 @@ struct WidgetSettingsPage: View {
             } header: {
                 Text("外观与交互")
             } footer: {
-                Text("支持小号、中号与大号（含 iPad 尺寸适配）；播放时时间两侧提供 ＜ ＞ 切歌按钮。")
+                Text("支持桌面小 / 中 / 大 / 超大号（iPad ExtraLarge）以及锁屏矩形 / 圆形 / 行内小组件；播放时支持切歌、切换 7 态播放模式、收藏红心与一键直达快捷歌单。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
             }
@@ -63,6 +63,14 @@ struct WidgetSettingsPage: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                }
+
+                HStack {
+                    Text("共享容器状态")
+                    Spacer()
+                    Text(bridge.isAppGroupContainerAccessible ? "正常可读写" : "未就绪（请检查签名权限）")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(bridge.isAppGroupContainerAccessible ? Color.green : Color.orange)
                 }
 
                 Toggle("小组件日志", isOn: $bridge.logEnabled)

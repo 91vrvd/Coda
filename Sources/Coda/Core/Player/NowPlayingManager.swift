@@ -317,7 +317,7 @@ final class NowPlayingManager {
             guard let player,
                   let event = event as? MPChangeShuffleModeCommandEvent else { return .commandFailed }
             let wantOn = event.shuffleType != .off
-            if player.shuffleEnabled != wantOn { player.toggleShuffle() }
+            player.applyExternalShuffle(wantOn)
             return .success
         }
         center.changeRepeatModeCommand.addTarget { [weak player] event in
@@ -329,38 +329,40 @@ final class NowPlayingManager {
             case .all: .all
             default: nil
             }
-            if let target, player.repeatMode != target { player.repeatMode = target }
+            if let target { player.applyExternalRepeat(target) }
             return .success
         }
     }
 
     private func bindPlayerObservers(player: PlayerService, center: MPRemoteCommandCenter) {
         playbackStateCancellables.removeAll()
-        #if os(macOS)
-        player.$queueOrder
-            .map { $0 == .shuffled }
-            .removeDuplicates()
-            .sink { enabled in
-                center.changeShuffleModeCommand.currentShuffleType = enabled ? .items : .off
-            }
-            .store(in: &playbackStateCancellables)
-        #else
-        player.$shuffleEnabled
-            .removeDuplicates()
-            .sink { enabled in
-                center.changeShuffleModeCommand.currentShuffleType = enabled ? .items : .off
-            }
-            .store(in: &playbackStateCancellables)
-        #endif
-
-        player.$repeatMode
+        player.$playbackMode
             .removeDuplicates()
             .sink { mode in
-                center.changeRepeatModeCommand.currentRepeatType = switch mode {
-                case .off: .off
-                case .one: .one
-                case .all: .all
+                switch mode {
+                case .shuffle:
+                    center.changeShuffleModeCommand.currentShuffleType = .items
+                    center.changeRepeatModeCommand.currentRepeatType = .all
+                case .libraryShuffle:
+                    center.changeShuffleModeCommand.currentShuffleType = .collections
+                    center.changeRepeatModeCommand.currentRepeatType = .all
+                case .singleLoop:
+                    center.changeShuffleModeCommand.currentShuffleType = .off
+                    center.changeRepeatModeCommand.currentRepeatType = .one
+                case .listLoop:
+                    center.changeShuffleModeCommand.currentShuffleType = .off
+                    center.changeRepeatModeCommand.currentRepeatType = .all
+                case .sequential, .roaming, .stopAfterCurrent:
+                    center.changeShuffleModeCommand.currentShuffleType = .off
+                    center.changeRepeatModeCommand.currentRepeatType = .off
                 }
+            }
+            .store(in: &playbackStateCancellables)
+
+        AccountStore.shared.$likedTrackIDs
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.refreshLikeState()
             }
             .store(in: &playbackStateCancellables)
 

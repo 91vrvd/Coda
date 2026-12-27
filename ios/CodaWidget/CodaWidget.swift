@@ -230,6 +230,59 @@ struct NextTrackIntent:AudioPlaybackIntent{
  func perform()async throws->some IntentResult{ await performSkip(next:true); return .result() }
 }
 
+// Unified 7-mode catalog mirrored inside Widget extension (no host target import needed).
+let codaWidgetModes:[(raw:String,short:String,symbol:String)]=[
+ ("sequential","顺序","arrow.right.to.line"),
+ ("listLoop","循环","repeat"),
+ ("singleLoop","单曲","repeat.1"),
+ ("shuffle","随机","shuffle"),
+ ("roaming","漫游","dot.radiowaves.left.and.right"),
+ ("libraryShuffle","全库","shuffle.circle.fill"),
+ ("stopAfterCurrent","播完停","stop.circle")
+]
+func nextWidgetMode(from raw:String)->(raw:String,short:String,symbol:String){
+ guard let idx=codaWidgetModes.firstIndex(where:{$0.raw==raw}) else{ return codaWidgetModes[1] }
+ return codaWidgetModes[(idx+1)%codaWidgetModes.count]
+}
+struct CyclePlaybackModeIntent:AudioPlaybackIntent{
+ static var title:LocalizedStringResource="切换播放模式"
+ static var isDiscoverable=false
+ func perform()async throws->some IntentResult{
+  let stamp=Date().timeIntervalSince1970
+  let dir=FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:groupID)
+  let d=UserDefaults(suiteName:groupID)
+  let next=nextWidgetMode(from:d?.string(forKey:"playbackMode") ?? "listLoop")
+  d?.set(next.raw,forKey:"playbackMode")
+  d?.set(next.short,forKey:"playbackModeTitle")
+  d?.set(next.symbol,forKey:"playbackModeSymbol")
+  d?.set(stamp,forKey:"commandStamp")
+  d?.synchronize()
+  if let dir=dir{ try? "\(stamp) cycle-mode".write(to:dir.appendingPathComponent("command.txt"),atomically:true,encoding:.utf8) }
+  CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),CFNotificationName("coda.widget.toggle" as CFString),nil,nil,true)
+  WidgetCenter.shared.reloadTimelines(ofKind:"CodaPlayerWidget")
+  wlog("intent cycle-mode next=\(next.raw) stamp=\(stamp)")
+  return .result()
+ }
+}
+struct ToggleLikeIntent:AudioPlaybackIntent{
+ static var title:LocalizedStringResource="收藏当前歌曲"
+ static var isDiscoverable=false
+ func perform()async throws->some IntentResult{
+  let stamp=Date().timeIntervalSince1970
+  let dir=FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:groupID)
+  let d=UserDefaults(suiteName:groupID)
+  let nextLiked = !(d?.bool(forKey:"liked") ?? false)
+  d?.set(nextLiked,forKey:"liked")
+  d?.set(stamp,forKey:"commandStamp")
+  d?.synchronize()
+  if let dir=dir{ try? "\(stamp) toggle-like".write(to:dir.appendingPathComponent("command.txt"),atomically:true,encoding:.utf8) }
+  CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),CFNotificationName("coda.widget.toggle" as CFString),nil,nil,true)
+  WidgetCenter.shared.reloadTimelines(ofKind:"CodaPlayerWidget")
+  wlog("intent toggle-like liked=\(nextLiked) stamp=\(stamp)")
+  return .result()
+ }
+}
+
 // bridge26: paused-state tap is a system Link to coda-widget://open?play=1.
 // bridge25 device log: openAppWhenRun intent produced NO intent log at
 // all on paused tap (system never ran it), joining continueInForeground
@@ -241,14 +294,15 @@ struct NextTrackIntent:AudioPlaybackIntent{
 // no误播. Scheme stays coda-widget (already registered in host
 // Info.plist); if original-ID and changed-ID copies coexist, the
 // system may open either registrant -- known tradeoff, logged.
-struct Entry:TimelineEntry{let date:Date;var relevance:TimelineEntryRelevance?{TimelineEntryRelevance(score:100)};let title:String;let artist:String;let album:String;let elapsed:Double;let duration:Double;let playing:Bool;let cover:UIImage?;var tapLink:Bool=false;var bgMode:Int=3;var spinMode:Int=2;var lyric:String="";var showLyrics:Bool=false;var lyricOffset:Double=0;var tapLyricSkip:Bool=false;var mediumSpinMode:Int=0;var squareCover:Bool=true;var largeSpinMode:Int=2
+struct Entry:TimelineEntry{let date:Date;var relevance:TimelineEntryRelevance?{TimelineEntryRelevance(score:100)};let title:String;let artist:String;let album:String;let elapsed:Double;let duration:Double;let playing:Bool;let cover:UIImage?;var tapLink:Bool=false;var bgMode:Int=3;var spinMode:Int=2;var lyric:String="";var showLyrics:Bool=false;var lyricOffset:Double=0;var tapLyricSkip:Bool=false;var mediumSpinMode:Int=0;var squareCover:Bool=true;var largeSpinMode:Int=2;var playbackModeRaw:String="listLoop";var playbackModeTitle:String="循环";var playbackModeSymbol:String="repeat";var liked:Bool=false;var activePlaylistTitle:String=""
  // v2.2 test: lyrics on + playing + a lyric line present -> title
  // line is the lock-screen lyric, subtitle becomes 歌名 · 歌手
  // (same pairing the lock screen shows). Otherwise true song name
  // and 歌手 · 专辑, exactly as formal. Identity never uses lyric.
  var lyricActive:Bool{showLyrics && playing && !lyric.isEmpty}
  var displayTitle:String{lyricActive ? lyric : title}
- var subtitle:String{lyricActive ? (artist.isEmpty ? title : "\(title) · \(artist)") : (album.isEmpty ? artist : (artist.isEmpty ? album : "\(artist) · \(album)"))}}
+ var subtitle:String{lyricActive ? (artist.isEmpty ? title : "\(title) · \(artist)") : (album.isEmpty ? artist : (artist.isEmpty ? album : "\(artist) · \(album)"))}
+}
 struct Provider:TimelineProvider{
  func loadCover(_ name:String?)->UIImage?{
   guard let name=name,!name.isEmpty,
@@ -274,7 +328,7 @@ struct Provider:TimelineProvider{
   return Entry(date:date,title:title,artist:d?.string(forKey:"nextArtist") ?? "",
                album:d?.string(forKey:"nextAlbum") ?? "",elapsed:0,
                duration:d?.double(forKey:"nextDuration") ?? 0,playing:true,
-               cover:loadCover(d?.string(forKey:"nextCoverName")),tapLink:false,bgMode:current.bgMode,spinMode:current.spinMode,lyric:"",showLyrics:current.showLyrics,mediumSpinMode:current.mediumSpinMode,squareCover:current.squareCover,largeSpinMode:current.largeSpinMode)
+               cover:loadCover(d?.string(forKey:"nextCoverName")),tapLink:false,bgMode:current.bgMode,spinMode:current.spinMode,lyric:"",showLyrics:current.showLyrics,mediumSpinMode:current.mediumSpinMode,squareCover:current.squareCover,largeSpinMode:current.largeSpinMode,playbackModeRaw:current.playbackModeRaw,playbackModeTitle:current.playbackModeTitle,playbackModeSymbol:current.playbackModeSymbol,liked:false,activePlaylistTitle:current.activePlaylistTitle)
  }
  func load(_ date:Date)->Entry{
   let d=UserDefaults(suiteName:groupID)
@@ -334,7 +388,7 @@ struct Provider:TimelineProvider{
   let hbAge=hbAge0
   let tapLink=(!playing) && (hbAge>3 || (d?.bool(forKey:"tapLink") ?? false))
   let plog="\(playing)|\(tapLink)|\(stalePlaying)|\(d?.string(forKey:"title") ?? "")|\(stamp)"; if plog != lastProviderLog{ lastProviderLog=plog; wlog("provider load tapMode=\(playing ? "pause-button" : (tapLink ? "paused-link-open" : "paused-direct-play")) heartbeatAge=\(String(format:"%.2f",hbAge)) playing=\(playing) sharedPlaying=\(sharedPlaying) stalePlaying=\(stalePlaying) title=\(d?.string(forKey:"title") ?? "") artist=\(d?.string(forKey:"artist") ?? "") album=\(d?.string(forKey:"album") ?? "") stampAge=\(date.timeIntervalSince1970-stamp) elapsed=\(el) dur=\(dur) endOffset=\(dur>0 ? date.timeIntervalSince1970-(stamp+(dur-base)) : -999) reloadDelay=\(date.timeIntervalSince1970-(d?.double(forKey:"reloadFireStamp") ?? 0)) policyDelay=\(date.timeIntervalSince1970-(d?.double(forKey:"nextPolicyStamp") ?? date.timeIntervalSince1970)) group=\(groupID) groupSrc=\(groupSource) container=\(FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:groupID) != nil) cover=\(img != nil) coverName=\(d?.string(forKey:"coverName") ?? "") ios=\(ProcessInfo.processInfo.operatingSystemVersionString)") }
-  return Entry(date:date,title:d?.string(forKey:"title") ?? "暂无播放",artist:d?.string(forKey:"artist") ?? "Coda",album:d?.string(forKey:"album") ?? "",elapsed:el,duration:dur,playing:playing,cover:img,tapLink:tapLink,bgMode:min(max(d?.object(forKey:"widgetBackgroundMode") == nil ? 3 : (d?.integer(forKey:"widgetBackgroundMode") ?? 3),0),3),spinMode:min(max(d?.object(forKey:"widgetSpinMode") == nil ? 2 : (d?.integer(forKey:"widgetSpinMode") ?? 2),0),2),lyric:playing ? (d?.string(forKey:"lyricLine") ?? "") : "",showLyrics:d?.bool(forKey:"widgetLyricsEnabled") ?? false,tapLyricSkip:tapLyricSkip,mediumSpinMode:min(max(d?.object(forKey:"widgetMediumSpinMode") == nil ? 0 : (d?.integer(forKey:"widgetMediumSpinMode") ?? 0),0),2),squareCover:(d?.object(forKey:"widgetMediumSquareCover") == nil ? true : (d?.bool(forKey:"widgetMediumSquareCover") ?? true)),largeSpinMode:min(max(d?.object(forKey:"widgetLargeSpinMode") == nil ? 2 : (d?.integer(forKey:"widgetLargeSpinMode") ?? 2),0),2))
+  return Entry(date:date,title:d?.string(forKey:"title") ?? "暂无播放",artist:d?.string(forKey:"artist") ?? "Coda",album:d?.string(forKey:"album") ?? "",elapsed:el,duration:dur,playing:playing,cover:img,tapLink:tapLink,bgMode:min(max(d?.object(forKey:"widgetBackgroundMode") == nil ? 3 : (d?.integer(forKey:"widgetBackgroundMode") ?? 3),0),3),spinMode:min(max(d?.object(forKey:"widgetSpinMode") == nil ? 2 : (d?.integer(forKey:"widgetSpinMode") ?? 2),0),2),lyric:playing ? (d?.string(forKey:"lyricLine") ?? "") : "",showLyrics:d?.bool(forKey:"widgetLyricsEnabled") ?? false,tapLyricSkip:tapLyricSkip,mediumSpinMode:min(max(d?.object(forKey:"widgetMediumSpinMode") == nil ? 0 : (d?.integer(forKey:"widgetMediumSpinMode") ?? 0),0),2),squareCover:(d?.object(forKey:"widgetMediumSquareCover") == nil ? true : (d?.bool(forKey:"widgetMediumSquareCover") ?? true)),largeSpinMode:min(max(d?.object(forKey:"widgetLargeSpinMode") == nil ? 2 : (d?.integer(forKey:"widgetLargeSpinMode") ?? 2),0),2),playbackModeRaw:d?.string(forKey:"playbackMode") ?? "listLoop",playbackModeTitle:d?.string(forKey:"playbackModeTitle") ?? "循环",playbackModeSymbol:d?.string(forKey:"playbackModeSymbol") ?? "repeat",liked:d?.bool(forKey:"liked") ?? false,activePlaylistTitle:d?.string(forKey:"activePlaylistTitle") ?? "")
  }
 
  // v2.2 test: whole-song lyric schedule written by the bridge
@@ -499,7 +553,22 @@ struct Provider:TimelineProvider{
   // so if provider is not woken, widget stops at end instead of spinning
   // empty past the total time; timer text interval already caps there.
   let now=Date()
-  func done(_ t:Timeline<Entry>){ completion(t) }
+  func normalizeEntries(_ list:[Entry])->[Entry]{
+   let sorted=list.sorted{$0.date<$1.date}
+   var out:[Entry]=[]
+   for item in sorted{
+    if let last=out.last, abs(item.date.timeIntervalSince(last.date))<0.05{
+     out[out.count-1]=item
+    }else{
+     out.append(item)
+    }
+   }
+   return out
+  }
+  func done(_ t:Timeline<Entry>){
+   let normalized=normalizeEntries(t.entries)
+   completion(Timeline(entries:normalized,policy:t.policy))
+  }
   var e=load(now)
   if e.playing,e.showLyrics,let sl=scheduledLyric(e:e),!sl.isEmpty{e.lyric=sl}
   if e.playing,e.showLyrics{e.lyricOffset=currentLyricOffset(e:e,family:context.family)}
@@ -736,7 +805,8 @@ struct WidgetView:View{
    let w=g.size.width,h=g.size.height
    let playing=entry.playing
    let medium=family == .systemMedium
-   let large=family == .systemLarge
+   let large=family == .systemLarge || family == .systemExtraLarge
+   let extraLarge=family == .systemExtraLarge
    let squareCover=medium && entry.mediumSpinMode==0 && entry.squareCover
    // v2.5 test (owner 2026-12-24): large spin off shows a rectangular
    // cover (inset 14, rounded, upper area) instead of the disc.
@@ -778,6 +848,90 @@ struct WidgetView:View{
    let discDX:CGFloat=medium ? (14+h*0.46)-w/2 : 0
    let discDY:CGFloat=medium ? 0 : (large ? -h/2 : -w*0.16-h/2)
    let openRectH:CGFloat=large ? max(0,w*0.559017-largeLift) : w*0.399017
+   let extraLargeCover:CGFloat=min(h-48,w*0.36)
+   if extraLarge{
+    HStack(spacing:22){
+     if let img=entry.cover{
+      Image(uiImage:img).accentedFullColor()
+       .frame(width:extraLargeCover,height:extraLargeCover)
+       .clipShape(RoundedRectangle(cornerRadius:entry.largeSpinMode==0 ? 22 : extraLargeCover/2,style:.continuous))
+       .modifier(SpinMod(period:entry.largeSpinMode==0 ? 0 : (entry.largeSpinMode==2 ? 150 : 120)))
+       .shadow(color:.black.opacity(0.22),radius:14,y:6)
+       .allowsHitTesting(false)
+     }else{
+      RoundedRectangle(cornerRadius:22,style:.continuous)
+       .fill(fg.opacity(0.08))
+       .frame(width:extraLargeCover,height:extraLargeCover)
+       .overlay(Image(systemName:"music.note").font(.system(size:56)).foregroundColor(subFG))
+     }
+     VStack(alignment:.leading,spacing:12){
+      if !entry.activePlaylistTitle.isEmpty{
+       HStack(spacing:5){
+        Image(systemName:"music.note.list").font(.system(size:11,weight:.semibold))
+        Text(entry.activePlaylistTitle).font(.system(size:12,weight:.semibold)).lineLimit(1)
+       }
+       .foregroundColor(subFG)
+      }
+      VStack(alignment:.leading,spacing:5){
+       Text(entry.displayTitle).font(.system(size:26,weight:.bold)).foregroundColor(fg).lineLimit(2)
+       Text(entry.subtitle).font(.system(size:16,weight:.medium)).foregroundColor(subFG).lineLimit(1)
+      }
+      TimeRow(entry:entry,size:15,color:timeColor,playing:playing,leadingGlyph:true)
+      Spacer(minLength:4)
+      if #available(iOS 17.0,*){
+       HStack(spacing:10){
+        Button(intent:PrevTrackIntent()){
+         Image(systemName:"backward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
+          .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        }.buttonStyle(.plain)
+        if playing || !entry.tapLink{
+         Button(intent:TogglePlayIntent()){
+          Image(systemName:playing ? "pause.fill" : "play.fill").font(.system(size:20,weight:.bold)).foregroundColor(fg)
+           .contentTransition(.symbolEffect(.replace))
+           .frame(width:54,height:40).background(fg.opacity(0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+         }.buttonStyle(.plain)
+        }else{
+         Link(destination:URL(string:"coda-widget://open?play=1")!){
+          Image(systemName:"play.fill").font(.system(size:20,weight:.bold)).foregroundColor(fg)
+           .frame(width:54,height:40).background(fg.opacity(0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+         }
+        }
+        Button(intent:NextTrackIntent()){
+         Image(systemName:"forward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
+          .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        }.buttonStyle(.plain)
+        Button(intent:CyclePlaybackModeIntent()){
+         HStack(spacing:5){
+          Image(systemName:entry.playbackModeSymbol).font(.system(size:14,weight:.semibold))
+           .contentTransition(.symbolEffect(.replace))
+          Text(entry.playbackModeTitle).font(.system(size:13,weight:.semibold)).lineLimit(1)
+         }
+         .foregroundColor(fg)
+         .padding(.horizontal,12).frame(height:40)
+         .background(fg.opacity(entry.playbackModeRaw=="sequential" ? 0.08 : 0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        }.buttonStyle(.plain)
+        Button(intent:ToggleLikeIntent()){
+         Image(systemName:entry.liked ? "heart.fill" : "heart").font(.system(size:16,weight:.semibold))
+          .foregroundColor(entry.liked ? .red : fg)
+          .contentTransition(.symbolEffect(.replace))
+          .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        }.buttonStyle(.plain)
+        Link(destination:URL(string:"coda-widget://open?action=playlists")!){
+         Image(systemName:"music.note.list").font(.system(size:15,weight:.semibold)).foregroundColor(fg)
+          .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        }
+       }
+      }
+     }
+     .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+    }
+    .padding(22)
+    .frame(width:w,height:h)
+    .background{ if blend{blendGradient}else{bg} }
+    .clipped()
+    .unredacted().privacySensitive(false)
+    .modifier(AdaptiveBG(bg:bg))
+   }else{
    ZStack{
     if blend{blendGradient.frame(width:w,height:h)}else{bg.frame(width:w,height:h)}
     if let img=entry.cover{
@@ -950,9 +1104,25 @@ struct WidgetView:View{
       Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:medium ? 14+mediumCover : w,height:medium ? h : openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:medium ? .leading : .top)
      }
     }
+    if large && !extraLarge, #available(iOS 17.0,*){
+     Button(intent:CyclePlaybackModeIntent()){
+      HStack(spacing:4){
+       Image(systemName:entry.playbackModeSymbol).font(.system(size:11,weight:.semibold))
+        .contentTransition(.symbolEffect(.replace))
+       Text(entry.playbackModeTitle).font(.system(size:11,weight:.semibold))
+      }
+      .foregroundColor(fg)
+      .padding(.horizontal,9).padding(.vertical,5)
+      .background(fg.opacity(0.14),in:Capsule())
+     }
+     .buttonStyle(.plain)
+     .padding(12)
+     .frame(width:w,height:h,alignment:.topTrailing)
+    }
    }.frame(width:w,height:h).clipped()
     .unredacted().privacySensitive(false)
     .modifier(AdaptiveBG(bg:bg))
+   }
   }
  }
 }
@@ -972,11 +1142,114 @@ struct AdaptiveBG:ViewModifier{var bg:Color
  func body(content:Content)->some View{
   if #available(iOS 17.0,*){content.containerBackground(bg,for:.widget)}else{content}
  }}
+struct CodaLockScreenWidgetEntryView:View{
+ var entry:Entry
+ @Environment(\.widgetFamily) var family
+ var body:some View{
+  Group{
+   switch family{
+   case .accessoryInline:
+    Label{
+     Text("\(entry.title) · \(entry.playbackModeTitle)")
+    } icon:{
+     Image(systemName:entry.playing ? "waveform" : entry.playbackModeSymbol)
+    }
+   case .accessoryCircular:
+    if #available(iOS 17.0,*){
+     Button(intent:CyclePlaybackModeIntent()){
+      ZStack{
+       AccessoryWidgetBackground()
+       VStack(spacing:2){
+        Image(systemName:entry.playbackModeSymbol)
+         .font(.system(size:16,weight:.semibold))
+         .contentTransition(.symbolEffect(.replace))
+        Text(entry.playbackModeTitle)
+         .font(.system(size:9,weight:.semibold))
+         .lineLimit(1)
+         .minimumScaleFactor(0.75)
+       }
+      }
+     }.buttonStyle(.plain)
+    }else{
+     ZStack{
+      AccessoryWidgetBackground()
+      Image(systemName:entry.playbackModeSymbol).font(.system(size:18,weight:.semibold))
+     }
+    }
+   default:
+    VStack(alignment:.leading,spacing:4){
+     HStack(spacing:4){
+      Image(systemName:entry.playing ? "waveform" : "music.note")
+       .font(.system(size:10,weight:.bold))
+      Text(entry.displayTitle)
+       .font(.system(size:13,weight:.semibold))
+       .lineLimit(1)
+     }
+     Text(entry.activePlaylistTitle.isEmpty ? entry.subtitle : "\(entry.artist) · \(entry.activePlaylistTitle)")
+      .font(.system(size:11))
+      .foregroundStyle(.secondary)
+      .lineLimit(1)
+     if #available(iOS 17.0,*){
+      HStack(spacing:10){
+       if entry.playing || !entry.tapLink{
+        Button(intent:TogglePlayIntent()){
+         Image(systemName:entry.playing ? "pause.fill" : "play.fill")
+          .font(.system(size:12,weight:.bold))
+          .contentTransition(.symbolEffect(.replace))
+          .frame(width:24,height:20)
+        }.buttonStyle(.plain)
+       }else{
+        Link(destination:URL(string:"coda-widget://open?play=1")!){
+         Image(systemName:"play.fill").font(.system(size:12,weight:.bold)).frame(width:24,height:20)
+        }
+       }
+       Button(intent:CyclePlaybackModeIntent()){
+        HStack(spacing:2){
+         Image(systemName:entry.playbackModeSymbol)
+          .font(.system(size:11,weight:.semibold))
+          .contentTransition(.symbolEffect(.replace))
+         Text(entry.playbackModeTitle)
+          .font(.system(size:10,weight:.semibold))
+          .lineLimit(1)
+        }
+       }.buttonStyle(.plain)
+       Button(intent:ToggleLikeIntent()){
+        Image(systemName:entry.liked ? "heart.fill" : "heart")
+         .font(.system(size:12,weight:.semibold))
+         .contentTransition(.symbolEffect(.replace))
+         .frame(width:22,height:20)
+       }.buttonStyle(.plain)
+       Link(destination:URL(string:"coda-widget://open?action=playlists")!){
+        Image(systemName:"music.note.list")
+         .font(.system(size:12,weight:.semibold))
+         .frame(width:22,height:20)
+       }
+      }
+     }
+    }
+    .frame(maxWidth:.infinity,alignment:.leading)
+   }
+  }
+  .modifier(AdaptiveBG(bg:.clear))
+ }
+}
+struct CodaWidgetEntryRouter:View{
+ var entry:Entry
+ @Environment(\.widgetFamily) var family
+ var body:some View{
+  switch family{
+  case .accessoryRectangular,.accessoryCircular,.accessoryInline:
+   CodaLockScreenWidgetEntryView(entry:entry)
+  default:
+   WidgetView(entry:entry)
+  }
+ }
+}
 struct CodaWidget:Widget{
  var body:some WidgetConfiguration{
   StaticConfiguration(kind:"CodaPlayerWidget",provider:Provider()){entry in
-   WidgetView(entry:entry)
-  }.configurationDisplayName("Coda").description("正在播放").supportedFamilies([.systemSmall,.systemMedium,.systemLarge]).contentMarginsDisabled()
+   CodaWidgetEntryRouter(entry:entry)
+  }.configurationDisplayName("Coda").description("正在播放 · 播放模式与快捷歌单").supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.systemExtraLarge,.accessoryRectangular,.accessoryCircular,.accessoryInline]).contentMarginsDisabled()
  }
 }
 @main struct CodaWidgetBundle:WidgetBundle{var body:some Widget{CodaWidget()}}

@@ -178,6 +178,35 @@ public final class WidgetSyncBridge: ObservableObject {
     nonisolated static func predictAdjacentTracks(
         queue: [Track],
         currentIndex: Int,
+        playbackMode: PlaybackMode
+    ) -> (prev: Track?, next: Track?, repeatModeCode: Int) {
+        let code: Int = switch playbackMode {
+        case .singleLoop: 2
+        case .listLoop: 1
+        default: 0
+        }
+        guard !queue.isEmpty, queue.indices.contains(currentIndex) else {
+            return (nil, nil, code)
+        }
+        if playbackMode.usesShuffledOrder || playbackMode == .roaming {
+            return (nil, nil, code)
+        }
+        if playbackMode == .stopAfterCurrent {
+            let prevIndex = currentIndex > 0 ? currentIndex - 1 : nil
+            return (prevIndex.map { queue[$0] }, nil, 0)
+        }
+        let repeatMode = playbackMode.legacyRepeatMode
+        return predictAdjacentTracks(
+            queue: queue,
+            currentIndex: currentIndex,
+            repeatMode: repeatMode,
+            queueOrder: .listed
+        )
+    }
+
+    nonisolated static func predictAdjacentTracks(
+        queue: [Track],
+        currentIndex: Int,
         repeatMode: RepeatMode,
         queueOrder: QueueOrder
     ) -> (prev: Track?, next: Track?, repeatModeCode: Int) {
@@ -331,6 +360,10 @@ public final class WidgetSyncBridge: ObservableObject {
         #endif
     }
 
+    var isAppGroupContainerAccessible: Bool {
+        sharedContainerURL() != nil
+    }
+
     func readLog() -> String {
         guard let url = sharedContainerURL()?.appendingPathComponent("bridge-log.txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else {
@@ -391,10 +424,27 @@ public final class WidgetSyncBridge: ObservableObject {
     public func handleWidgetOpenURL(_ url: URL) {
         guard url.scheme?.lowercased() == "coda-widget" else { return }
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let action = components?.queryItems?.first(where: { $0.name == "action" })?.value?.lowercased()
         let wantsPlay = components?.queryItems?.first(where: { $0.name == "play" })?.value == "1"
-        appendLog("openURL wantsPlay=\(wantsPlay) url=\(url.absoluteString)")
-        guard wantsPlay else { return }
+        appendLog("openURL action=\(action ?? "") wantsPlay=\(wantsPlay) url=\(url.absoluteString)")
         let player = PlayerService.shared
+        if action == "playlists" {
+            player.showNowPlaying = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                player.requestOpenPlaylistSwitcher()
+            }
+            return
+        }
+        if action == "modes" {
+            player.showNowPlaying = true
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(220))
+                player.requestOpenPlaybackModeSheet()
+            }
+            return
+        }
+        guard wantsPlay else { return }
         guard !player.isPlaying, player.currentTrack != nil else { return }
         player.resumePlaybackReliably(reason: "widget-open-play")
     }
@@ -442,11 +492,37 @@ public final class WidgetSyncBridge: ObservableObject {
             }
             .store(in: &cancellables)
 
-        Publishers.CombineLatest3(player.$queue.map { $0.count }, player.$currentIndex, player.$repeatMode)
-            .combineLatest(player.$queueOrder)
-            .debounce(for: .milliseconds(300), scheduler: RunLoop.main)
+        Publishers.CombineLatest3(player.$queue.map { $0.count }, player.$currentIndex, player.$playbackMode)
+            .debounce(for: .milliseconds(250), scheduler: RunLoop.main)
             .sink { [weak self] _ in
                 self?.pushAdjacentTracks()
+            }
+            .store(in: &cancellables)
+
+        player.$playbackMode
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.pushCurrentState(forceReload: true, reason: "mode-change")
+            }
+            .store(in: &cancellables)
+
+        player.$activePlaylist
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.pushCurrentState(forceReload: true, reason: "playlist-change")
+            }
+            .store(in: &cancellables)
+
+        AccountStore.shared.$likedTrackIDs
+            .sink { [weak self] _ in
+                self?.pushCurrentState(forceReload: true, reason: "like-change")
+            }
+            .store(in: &cancellables)
+
+        player.lyricsCursor.$seekRevision
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                self?.pushCurrentState(forceReload: true, reason: "seek")
             }
             .store(in: &cancellables)
 
@@ -487,7 +563,7 @@ public final class WidgetSyncBridge: ObservableObject {
     private func startHeartbeatTimer() {
         heartbeatTimer?.invalidate()
         writeHeartbeat()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.writeHeartbeat()
@@ -502,6 +578,8 @@ public final class WidgetSyncBridge: ObservableObject {
                 }
             }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        heartbeatTimer = timer
     }
 
     private func writeHeartbeat() {
@@ -562,15 +640,32 @@ public final class WidgetSyncBridge: ObservableObject {
             player.next()
         case "prev":
             player.previous()
+        case "cycle-mode":
+            player.cyclePlaybackModeForExternalControl()
+        case "toggle-like":
+            if let track = player.currentTrack {
+                Task { @MainActor [weak self] in
+                    await AccountStore.shared.toggleLike(track: track)
+                    NowPlayingManager.shared.refreshLikeState()
+                    self?.pushCurrentState(forceReload: true, reason: "cmd-toggle-like")
+                }
+            }
         default:
             break
         }
+        pushCurrentState(forceReload: true, reason: "cmd-\(action)")
     }
 
     private func pushCurrentState(forceReload: Bool, reason: String) {
         guard let sd = sharedDefaults() else { return }
         let player = PlayerService.shared
         let now = Date().timeIntervalSince1970
+        let mode = player.playbackMode
+        sd.set(mode.rawValue, forKey: "playbackMode")
+        sd.set(mode.shortTitle, forKey: "playbackModeTitle")
+        sd.set(mode.symbolName, forKey: "playbackModeSymbol")
+        sd.set(player.activePlaylist?.title ?? "", forKey: "activePlaylistTitle")
+
         guard let track = player.currentTrack else {
             sd.set("暂无播放", forKey: "title")
             sd.set("Coda", forKey: "artist")
@@ -579,6 +674,7 @@ public final class WidgetSyncBridge: ObservableObject {
             sd.set(0.0, forKey: "duration")
             sd.set(false, forKey: "playing")
             sd.set(false, forKey: "desiredPlaying")
+            sd.set(false, forKey: "liked")
             sd.set(now, forKey: "stamp")
             sd.set("", forKey: "lyricLine")
             sd.synchronize()
@@ -591,13 +687,15 @@ public final class WidgetSyncBridge: ObservableObject {
         lastPublishedPlaying = player.isPlaying
 
         let duration = player.duration > 0 ? player.duration : track.duration
+        let liveElapsed = max(0, player.livePlaybackTime)
         sd.set(track.name, forKey: "title")
         sd.set(track.artistNames, forKey: "artist")
         sd.set(track.album.name, forKey: "album")
-        sd.set(max(0, player.progress), forKey: "elapsed")
+        sd.set(duration > 0 ? min(liveElapsed, duration) : liveElapsed, forKey: "elapsed")
         sd.set(max(0, duration), forKey: "duration")
         sd.set(player.isPlaying, forKey: "playing")
         sd.set(player.isPlaying, forKey: "desiredPlaying")
+        sd.set(AccountStore.shared.isLiked(track.id), forKey: "liked")
         sd.set(now, forKey: "stamp")
         sd.set(false, forKey: "tapLink")
         sd.synchronize()
@@ -610,8 +708,8 @@ public final class WidgetSyncBridge: ObservableObject {
             pushLyrics(force: false)
         }
 
-        if forceReload && (trackChanged || playChanged || reason == "launch" || reason == "background" || reason == "pref-lyrics") {
-            let delay = trackChanged ? 1.0 : 0.6
+        if forceReload && (trackChanged || playChanged || reason == "launch" || reason == "background" || reason == "pref-lyrics" || reason == "seek" || reason == "mode-change" || reason == "like-change" || reason == "playlist-change" || reason.hasPrefix("cmd-")) {
+            let delay = trackChanged ? 0.65 : (reason == "seek" || reason == "mode-change" || reason == "like-change" || reason.hasPrefix("cmd-") ? 0.12 : 0.45)
             triggerReload(reason: reason, delay: delay)
         }
     }
@@ -620,10 +718,9 @@ public final class WidgetSyncBridge: ObservableObject {
         guard let sd = sharedDefaults() else { return }
         let player = PlayerService.shared
         let adj = Self.predictAdjacentTracks(
-            queue: player.queue,
+            queue: player.activeQueue,
             currentIndex: player.currentIndex,
-            repeatMode: player.repeatMode,
-            queueOrder: player.queueOrder
+            playbackMode: player.playbackMode
         )
         sd.set(adj.repeatModeCode, forKey: "repeatMode")
 
@@ -697,16 +794,12 @@ public final class WidgetSyncBridge: ObservableObject {
         default: lastFetchedPrevCoverURL
         }
         if urlString == lastFetched, urlString != nil { return }
-        switch targetPrefix {
-        case "cover": lastFetchedCoverURL = urlString
-        case "next": lastFetchedNextCoverURL = urlString
-        default: lastFetchedPrevCoverURL = urlString
-        }
 
         guard let urlString,
               let url = urlString.resizedImageURL(360),
               let container = sharedContainerURL() else {
             if targetPrefix == "cover" {
+                lastFetchedCoverURL = nil
                 sharedDefaults()?.removeObject(forKey: defaultsKey)
             }
             return
@@ -717,9 +810,15 @@ public final class WidgetSyncBridge: ObservableObject {
         let fileName = "\(targetPrefix)-\(hash).jpg"
         let destURL = container.appendingPathComponent(fileName)
 
-        Task.detached(priority: .utility) {
-            guard let (data, _) = try? await URLSession.shared.data(from: url),
-                  let image = UIImage(data: data) else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            var loadedImage: UIImage?
+            if let cached = ImageCache.shared.cachedImage(for: url) {
+                loadedImage = cached
+            } else if let (data, _) = try? await URLSession.shared.data(from: url),
+                      let image = UIImage(data: data) {
+                loadedImage = image
+            }
+            guard let image = loadedImage else { return }
             let maxPx: CGFloat = 240
             let px = max(image.size.width, image.size.height) * image.scale
             let finalImage: UIImage
@@ -733,7 +832,11 @@ public final class WidgetSyncBridge: ObservableObject {
                 finalImage = image
             }
             guard let jpeg = finalImage.jpegData(compressionQuality: 0.82) else { return }
-            try? jpeg.write(to: destURL, options: .atomic)
+            do {
+                try jpeg.write(to: destURL, options: .atomic)
+            } catch {
+                return
+            }
             // Prune stale files with the same prefix.
             if let files = try? FileManager.default.contentsOfDirectory(at: container, includingPropertiesForKeys: nil) {
                 for f in files where f.lastPathComponent.hasPrefix("\(targetPrefix)-") && f.lastPathComponent != fileName {
@@ -741,11 +844,17 @@ public final class WidgetSyncBridge: ObservableObject {
                 }
             }
             await MainActor.run { [weak self] in
+                guard let self else { return }
+                switch targetPrefix {
+                case "cover": self.lastFetchedCoverURL = urlString
+                case "next": self.lastFetchedNextCoverURL = urlString
+                default: self.lastFetchedPrevCoverURL = urlString
+                }
                 guard let sd = UserDefaults(suiteName: groupID) else { return }
                 sd.set(fileName, forKey: defaultsKey)
                 sd.synchronize()
                 if targetPrefix == "cover" {
-                    self?.triggerReload(reason: "cover-ready", delay: 0.35)
+                    self.triggerReload(reason: "cover-ready", delay: 0.25)
                 }
             }
         }

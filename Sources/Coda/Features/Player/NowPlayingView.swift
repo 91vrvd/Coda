@@ -123,6 +123,8 @@ struct NowPlayingView: View {
     }
 
     @State private var manualDrivingMode = false
+    @State private var showExternalPlaylistSwitcher = false
+    @State private var showExternalModePicker = false
     @State private var dismissedDrivingSessionKey: String? = nil
     @State private var activeActionSheet: ActionBarSheet?
     @State private var displayedArtworkImage: PlatformImage?
@@ -248,6 +250,21 @@ struct NowPlayingView: View {
             .frame(width: geo.size.width)
             .environment(\.playlistPanelSelected, playlistTrack != nil)
             .environment(\.nowPlayingToggleDrivingMode, toggleDrivingMode)
+            .onChange(of: player.playlistSwitcherPresentationToken) { _ in
+                showExternalPlaylistSwitcher = true
+            }
+            .onChange(of: player.playbackModeSheetPresentationToken) { _ in
+                showExternalModePicker = true
+            }
+            .sheet(isPresented: $showExternalPlaylistSwitcher) {
+                QuickPlaylistSwitcherSheet()
+                    .environmentObject(player)
+                    .environmentObject(account)
+            }
+            .sheet(isPresented: $showExternalModePicker) {
+                PlaybackModePickerSheet()
+                    .environmentObject(player)
+            }
             #if os(iOS)
             .environment(\.nowPlayingMoreMenuPresentedChanged) { isOpen in
                 portraitMoreMenuOpen = isOpen
@@ -3443,24 +3460,25 @@ struct NowPlayingTrackMoreMenu: View {
 
     @ViewBuilder
     private var playbackControls: some View {
-        if player.isFMMode {
-            Button { player.fmTrash() } label: {
-                Label("不喜欢，换一首", systemImage: "trash")
+        Menu {
+            ForEach(PlaybackMode.allCases) { mode in
+                Button {
+                    player.setPlaybackMode(mode, triggeredByUser: true)
+                } label: {
+                    if player.playbackMode == mode {
+                        Label("\(mode.displayName) ✓", systemImage: mode.symbolName)
+                    } else {
+                        Label(mode.displayName, systemImage: mode.symbolName)
+                    }
+                }
             }
-        } else {
-            #if os(macOS)
-            Button { player.cycleQueueOrder() } label: {
-                Label(player.queueOrder.controlHelp, systemImage: player.queueOrder.symbolName)
-            }
-            #else
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
-                Label("随机播放", systemImage: "shuffle")
-            }
-            #endif
-            Button { player.cycleRepeatMode() } label: {
-                Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环"),
-                      systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
-            }
+        } label: {
+            Label("播放模式（\(player.playbackMode.displayName)）", systemImage: player.playbackMode.symbolName)
+        }
+        Button {
+            player.requestOpenPlaylistSwitcher()
+        } label: {
+            Label("快捷切换歌单", systemImage: "music.note.list")
         }
         #if os(iOS)
         Button {
@@ -3468,7 +3486,6 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             Label("播放列表", systemImage: "list.bullet")
         }
-        .disabled(player.isFMMode)
         #endif
     }
 

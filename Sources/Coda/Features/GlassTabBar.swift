@@ -291,7 +291,7 @@ struct IOSMiniPlayerBar: View {
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
-                                      width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, disabled: player.isFMMode,
+                                      width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, disabled: !player.canGoPrevious,
                                       action: player.previous)
                     .transition(presentation.drawsBackground ? .identity : .opacity)
             }
@@ -315,7 +315,17 @@ struct IOSMiniPlayerBar: View {
 
     private var trackSummary: some View {
         let titleText = player.currentTrack?.name ?? String(localized: "未在播放")
-        let fallbackSubtitle = player.currentTrack?.artistNames ?? "Coda"
+        let fallbackSubtitle = {
+            let base = player.currentTrack?.artistNames ?? "Coda"
+            guard !presentation.isInline, player.hasCurrentTrack else { return base }
+            switch player.playbackMode {
+            case .roaming: return "漫游 · \(base)"
+            case .singleLoop: return "单曲循环 · \(base)"
+            case .stopAfterCurrent: return "播完停止 · \(base)"
+            case .libraryShuffle: return "全库随机 · \(base)"
+            default: return base
+            }
+        }()
         return HStack(spacing: presentation.isInline ? 8 : 10) {
             CachedAsyncImage(url: player.currentTrack?.album.picUrl?.resizedImageURL(128))
                 .frame(

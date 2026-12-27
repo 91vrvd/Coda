@@ -15,6 +15,31 @@ struct PlaybackSession: Codable, Equatable {
     let automaticOrder: Bool
     let isFM: Bool
     let progress: TimeInterval
+    let playbackMode: String?
+    let activePlaylistTitle: String?
+    let activePlaylistID: String?
+
+    init(accountID: Int?, queue: [Track], orderedQueue: [Track], currentIndex: Int,
+         currentTrack: Track, playNext: [Track], source: PlaySource, repeatMode: String,
+         shuffled: Bool, automaticOrder: Bool, isFM: Bool, progress: TimeInterval,
+         playbackMode: String? = nil, activePlaylistTitle: String? = nil,
+         activePlaylistID: String? = nil) {
+        self.accountID = accountID
+        self.queue = queue
+        self.orderedQueue = orderedQueue
+        self.currentIndex = currentIndex
+        self.currentTrack = currentTrack
+        self.playNext = playNext
+        self.source = source
+        self.repeatMode = repeatMode
+        self.shuffled = shuffled
+        self.automaticOrder = automaticOrder
+        self.isFM = isFM
+        self.progress = progress
+        self.playbackMode = playbackMode
+        self.activePlaylistTitle = activePlaylistTitle
+        self.activePlaylistID = activePlaylistID
+    }
 
     func validate() throws {
         guard RepeatMode(rawValue: repeatMode) != nil else { throw SyncError.invalidRecord }
@@ -50,6 +75,58 @@ extension PlaybackSession {
         let automaticOrder: Bool
         let isFM: Bool
         let progress: TimeInterval
+        let playbackMode: String?
+        let activePlaylistTitle: String?
+        let activePlaylistID: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case tracks, queue, orderedQueue, currentTrack, playNext, accountID,
+                 currentIndex, source, repeatMode, shuffled, automaticOrder,
+                 isFM, progress, playbackMode, activePlaylistTitle, activePlaylistID
+        }
+
+        init(tracks: [Track], queue: [Int], orderedQueue: [Int], currentTrack: Int,
+             playNext: [Int], accountID: Int?, currentIndex: Int, source: PlaySource,
+             repeatMode: String, shuffled: Bool, automaticOrder: Bool, isFM: Bool,
+             progress: TimeInterval, playbackMode: String?, activePlaylistTitle: String?,
+             activePlaylistID: String?) {
+            self.tracks = tracks
+            self.queue = queue
+            self.orderedQueue = orderedQueue
+            self.currentTrack = currentTrack
+            self.playNext = playNext
+            self.accountID = accountID
+            self.currentIndex = currentIndex
+            self.source = source
+            self.repeatMode = repeatMode
+            self.shuffled = shuffled
+            self.automaticOrder = automaticOrder
+            self.isFM = isFM
+            self.progress = progress
+            self.playbackMode = playbackMode
+            self.activePlaylistTitle = activePlaylistTitle
+            self.activePlaylistID = activePlaylistID
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            tracks = try c.decode([Track].self, forKey: .tracks)
+            queue = try c.decode([Int].self, forKey: .queue)
+            orderedQueue = try c.decode([Int].self, forKey: .orderedQueue)
+            currentTrack = try c.decode(Int.self, forKey: .currentTrack)
+            playNext = try c.decode([Int].self, forKey: .playNext)
+            accountID = try c.decodeIfPresent(Int.self, forKey: .accountID)
+            currentIndex = try c.decode(Int.self, forKey: .currentIndex)
+            source = try c.decode(PlaySource.self, forKey: .source)
+            repeatMode = try c.decode(String.self, forKey: .repeatMode)
+            shuffled = try c.decode(Bool.self, forKey: .shuffled)
+            automaticOrder = try c.decode(Bool.self, forKey: .automaticOrder)
+            isFM = try c.decode(Bool.self, forKey: .isFM)
+            progress = try c.decode(TimeInterval.self, forKey: .progress)
+            playbackMode = try c.decodeIfPresent(String.self, forKey: .playbackMode)
+            activePlaylistTitle = try c.decodeIfPresent(String.self, forKey: .activePlaylistTitle)
+            activePlaylistID = try c.decodeIfPresent(String.self, forKey: .activePlaylistID)
+        }
     }
 
     init(from decoder: Decoder) throws {
@@ -62,7 +139,10 @@ extension PlaybackSession {
                   playNext: try snapshot.playNext.map { try snapshot.tracks.referencedTrack(at: $0) },
                   source: snapshot.source, repeatMode: snapshot.repeatMode,
                   shuffled: snapshot.shuffled, automaticOrder: snapshot.automaticOrder,
-                  isFM: snapshot.isFM, progress: snapshot.progress)
+                  isFM: snapshot.isFM, progress: snapshot.progress,
+                  playbackMode: snapshot.playbackMode,
+                  activePlaylistTitle: snapshot.activePlaylistTitle,
+                  activePlaylistID: snapshot.activePlaylistID)
         try validate()
     }
 
@@ -77,6 +157,8 @@ extension PlaybackSession {
                      currentTrack: currentTrack, playNext: playNext, accountID: accountID,
                      currentIndex: currentIndex, source: source, repeatMode: repeatMode,
                      shuffled: shuffled, automaticOrder: automaticOrder, isFM: isFM,
-                     progress: progress).encode(to: encoder)
+                     progress: progress, playbackMode: playbackMode,
+                     activePlaylistTitle: activePlaylistTitle,
+                     activePlaylistID: activePlaylistID).encode(to: encoder)
     }
 }
