@@ -37,7 +37,7 @@ enum MusicVideoMatchScorer {
     private static let coverSpamTerms: [String] = [
         "翻唱", "cover", "钢琴版", "吉他弹唱", "伴奏", "消音", "混剪", "舞蹈翻跳",
         "手势舞", "reaction", "教学", "教程", "扒谱", "唢呐版", "二胡版", "卡点",
-        "预告", "teaser", "花絮", "making",
+        "预告", "teaser", "花絮", "making", "正售id", "专辑id",
     ]
 
     private static let liveStageTerms: [String] = [
@@ -48,9 +48,80 @@ enum MusicVideoMatchScorer {
         "剧情版", "微电影", "故事版",
     ]
 
+    /// High-frequency Chinese artist English/stage aliases used by Spotify / Apple Music.
+    private static let artistAliasMap: [String: String] = [
+        "jaychou": "周杰伦",
+        "easonchan": "陈奕迅",
+        "jjlin": "林俊杰",
+        "gem": "邓紫棋",
+        "gemtang": "邓紫棋",
+        "mayday": "五月天",
+        "fayewong": "王菲",
+        "andylau": "刘德华",
+        "jackycheung": "张学友",
+        "lesliecheung": "张国荣",
+        "jokerxue": "薛之谦",
+        "ericchou": "周兴哲",
+        "leehomwang": "王力宏",
+        "wangleehom": "王力宏",
+        "stefaniesun": "孙燕姿",
+        "amei": "张惠妹",
+        "zhanghuimei": "张惠妹",
+        "jolintsai": "蔡依林",
+        "hebetien": "田馥甄",
+        "yogalin": "林宥嘉",
+        "ronghaoli": "李荣浩",
+        "lironghao": "李荣浩",
+        "davidtao": "陶喆",
+        "khalilfong": "方大同",
+        "silencewang": "汪苏泷",
+        "huachenyu": "华晨宇",
+        "zhouzhennan": "周震南",
+        "zhoushen": "周深",
+        "charliezhou": "周深",
+        "tanyachua": "蔡健雅",
+        "fishleong": "梁静茹",
+        "karenmok": "莫文蔚",
+        "aaronkwok": "郭富城",
+        "leonlai": "黎明",
+        "hackenlee": "李克勤",
+        "miriamyeung": "杨千嬅",
+        "joeyyung": "容祖儿",
+        "hins": "张敬轩",
+        "hinscheung": "张敬轩",
+        "terencelam": "林家谦",
+        "crowdlu": "卢广仲",
+        "wubai": "伍佰",
+        "wubaichinablue": "伍佰",
+        "sodagreen": "苏打绿",
+        "oaeen": "苏打绿",
+        "accusefive": "告五人",
+        "sunsetrollercoaster": "落日飞车",
+        "decajoins": "decajoins",
+    ]
+
+    /// Converts Traditional Chinese characters (common in Spotify / Apple Music TW/HK catalogs)
+    /// to Simplified Chinese using Apple's built-in ICU transform so titles and artists match
+    /// mainland MV catalogs (e.g. "最偉大的作品" -> "最伟大的作品", "周杰倫" -> "周杰伦", "楓" -> "枫").
+    nonisolated static func toSimplifiedChinese(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        return raw.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? raw
+    }
+
+    /// Resolves an artist display string to a mainland-search-friendly Simplified Chinese name when possible.
+    nonisolated static func searchFriendlyArtist(_ raw: String) -> String {
+        let simp = toSimplifiedChinese(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !simp.isEmpty else { return "" }
+        let norm = normalizeAlnumCJK(simp)
+        if let mapped = artistAliasMap[norm] {
+            return mapped
+        }
+        return simp
+    }
+
     /// Strips official MV noise suffixes & bracketed MV tags while keeping core song title intact.
     nonisolated static func coreTitle(_ raw: String) -> String {
-        var s = raw.lowercased()
+        var s = toSimplifiedChinese(raw).lowercased()
             .replacingOccurrences(of: "《", with: "")
             .replacingOccurrences(of: "》", with: "")
         // Strip parenthesized MV/version tags like "(Official MV)", "（官方版）", "[HD]"
@@ -64,25 +135,62 @@ enum MusicVideoMatchScorer {
 
     /// Strips ALL parenthetical suffixes (e.g. "(Live)", "(feat. X)") for secondary comparison.
     nonisolated static func baseTitleWithoutParens(_ raw: String) -> String {
-        let stripped = raw.replacingOccurrences(of: #"[(\[（【][^)\]）】]*[)\]）】]"#, with: " ", options: .regularExpression)
+        let stripped = toSimplifiedChinese(raw)
+            .replacingOccurrences(of: #"[(\[（【][^)\]）】]*[)\]）】]"#, with: " ", options: .regularExpression)
         return coreTitle(stripped)
     }
 
+    /// Extracts normalized full title + bilingual / subtitle segments split on `/`, `／`, `|`, ` - `
+    /// so titles like `"最伟大的作品 / Greatest Works of Art"` or `"周杰伦 - 枫"` match cleanly.
+    nonisolated static func titleSegments(_ raw: String, excludingArtistTokens artistSet: Set<String> = []) -> [String] {
+        var result: [String] = []
+        var seen: Set<String> = []
+        func appendIfValid(_ value: String) {
+            guard !value.isEmpty, !artistSet.contains(value), seen.insert(value).inserted else { return }
+            result.append(value)
+        }
+        let simplified = toSimplifiedChinese(raw)
+        appendIfValid(coreTitle(simplified))
+        appendIfValid(baseTitleWithoutParens(simplified))
+
+        // Split bilingual / artist-prefixed titles on slash, pipe, or spaced hyphen.
+        let splitPattern = #"\s*[/／|｜]\s*|\s+[-—–]\s+"#
+        let replaced = simplified.replacingOccurrences(of: splitPattern, with: "\u{001F}", options: .regularExpression)
+        let parts = replaced.components(separatedBy: "\u{001F}")
+        if parts.count > 1 {
+            for part in parts {
+                appendIfValid(coreTitle(part))
+                appendIfValid(baseTitleWithoutParens(part))
+            }
+        }
+        return result
+    }
+
     nonisolated static func artistTokens(_ raw: String) -> [String] {
-        let separators = CharacterSet(charactersIn: "/、,&+×xX·;；|")
-        let pre = raw
+        let separators = CharacterSet(charactersIn: "/、,&+×·;；|")
+        let pre = toSimplifiedChinese(raw)
             .replacingOccurrences(of: " feat. ", with: "/", options: .caseInsensitive)
             .replacingOccurrences(of: " feat ", with: "/", options: .caseInsensitive)
             .replacingOccurrences(of: " ft. ", with: "/", options: .caseInsensitive)
             .replacingOccurrences(of: " vs ", with: "/", options: .caseInsensitive)
-        return pre
-            .components(separatedBy: separators)
-            .map { normalizeAlnumCJK($0) }
-            .filter { !$0.isEmpty }
+            .replacingOccurrences(of: " x ", with: "/", options: .caseInsensitive)
+        var tokens: [String] = []
+        var seen: Set<String> = []
+        for part in pre.components(separatedBy: separators) {
+            let norm = normalizeAlnumCJK(part)
+            guard !norm.isEmpty else { continue }
+            if seen.insert(norm).inserted {
+                tokens.append(norm)
+            }
+            if let alias = artistAliasMap[norm], seen.insert(alias).inserted {
+                tokens.append(alias)
+            }
+        }
+        return tokens
     }
 
     nonisolated static func normalizeAlnumCJK(_ raw: String) -> String {
-        raw.lowercased()
+        toSimplifiedChinese(raw).lowercased()
             .unicodeScalars
             .filter {
                 CharacterSet.alphanumerics.contains($0)
@@ -103,29 +211,48 @@ enum MusicVideoMatchScorer {
         trackDuration: TimeInterval,
         trackProvider: MusicProvider
     ) -> Int? {
-        let targetCore = coreTitle(trackTitle)
-        let targetBase = baseTitleWithoutParens(trackTitle)
-        let candCore = coreTitle(hit.title)
-        let candBase = baseTitleWithoutParens(hit.title)
+        let targetArtists = artistTokens(trackArtist)
+        let candArtists = artistTokens(hit.artist)
+        let artistTokenSet = Set(targetArtists + candArtists)
 
+        let targetBase = baseTitleWithoutParens(trackTitle)
+        let candBase = baseTitleWithoutParens(hit.title)
         guard !targetBase.isEmpty, !candBase.isEmpty else { return nil }
 
-        // Direct song-linked MV ID from the platform's own catalog: verify title isn't completely unrelated
-        // (guards against bad catalog links) and award highest confidence.
-        let titleExact = (candCore == targetCore) || (candBase == targetBase)
+        // Reject ultra-short promotional bumper/ID clips (e.g. 13s album sales ID) for normal songs.
+        if trackDuration > 60 && hit.duration > 0 && hit.duration < 45 && !hit.isOfficialDirect {
+            return nil
+        }
+
+        let targetSegs = titleSegments(trackTitle, excludingArtistTokens: artistTokenSet)
+        let candSegs = titleSegments(hit.title, excludingArtistTokens: artistTokenSet)
+        let targetSegSet = Set(targetSegs)
+        let candSegSet = Set(candSegs)
+
+        // Exact match across full normalized titles OR bilingual/subtitle segments
+        // (e.g. "最偉大的作品" matches "最伟大的作品 / Greatest Works of Art", "楓" matches "周杰伦 - 枫").
+        let titleExact = !targetSegSet.isDisjoint(with: candSegSet)
         let titleContains: Bool = {
-            guard min(targetBase.count, candBase.count) >= 2 else { return false }
-            let longer = max(targetBase.count, candBase.count)
-            let shorter = min(targetBase.count, candBase.count)
-            // Prevent a short 2-char song title like "好想你" from matching a totally different long title
-            // like "好想你和我们的以后" unless the lengths are reasonably close (<= 1.65x).
-            guard Double(longer) <= Double(shorter) * 1.65 else { return false }
-            return candBase.contains(targetBase) || targetBase.contains(candBase)
+            if titleExact { return true }
+            for ts in targetSegs {
+                for cs in candSegs {
+                    guard min(ts.count, cs.count) >= 2 else { continue }
+                    let longer = max(ts.count, cs.count)
+                    let shorter = min(ts.count, cs.count)
+                    // Prevent a short 2-char song title like "好想你" from matching a totally different long title
+                    // like "好想你和我们的以后" unless the lengths are reasonably close (<= 1.65x).
+                    guard Double(longer) <= Double(shorter) * 1.65 else { continue }
+                    if cs.contains(ts) || ts.contains(cs) {
+                        return true
+                    }
+                }
+            }
+            return false
         }()
 
         // Reject cover/tutorial/reaction fan uploads unless the user's track itself contains that word.
-        let lowerTrack = trackTitle.lowercased()
-        let lowerCand = hit.title.lowercased()
+        let lowerTrack = toSimplifiedChinese(trackTitle).lowercased()
+        let lowerCand = toSimplifiedChinese(hit.title).lowercased()
         let isFanSpam = coverSpamTerms.contains { term in
             lowerCand.contains(term) && !lowerTrack.contains(term)
         }
@@ -134,10 +261,9 @@ enum MusicVideoMatchScorer {
         }
 
         // Artist verification (MANDATORY when track has artists)
-        let targetArtists = artistTokens(trackArtist)
-        let candArtists = artistTokens(hit.artist)
         var artistMatched = false
         if !targetArtists.isEmpty {
+            let normCandTitle = normalizeAlnumCJK(hit.title)
             for ta in targetArtists {
                 for ca in candArtists {
                     if ta == ca || (min(ta.count, ca.count) >= 2 && (ta.contains(ca) || ca.contains(ta))) {
@@ -147,7 +273,7 @@ enum MusicVideoMatchScorer {
                 }
                 if artistMatched { break }
                 // Sometimes platforms embed artist name inside MV title (e.g. "周杰伦 - 晴天 官方MV")
-                if ta.count >= 2 && normalizeAlnumCJK(hit.title).contains(ta) {
+                if ta.count >= 2 && normCandTitle.contains(ta) {
                     artistMatched = true
                     break
                 }
@@ -168,10 +294,12 @@ enum MusicVideoMatchScorer {
                 timelineAdjustment += 16
             } else if diff <= 26.0 {
                 timelineAdjustment += 4
-            } else if diff > 140.0 {
-                timelineAdjustment -= 40
-            } else if diff > 32.0 {
-                timelineAdjustment -= 22
+            } else if diff > 150.0 {
+                timelineAdjustment -= 28
+            } else if diff > 55.0 {
+                // Official cinematic MVs often include 30–90s story intros/outros; mildly prefer studio cuts
+                // without rejecting genuine official MVs like "最伟大的作品" (306s vs 244s).
+                timelineAdjustment -= 10
             }
         }
         if trackIsLive != candIsLive {
@@ -248,7 +376,653 @@ enum MusicVideoMatchScorer {
     }
 }
 
-/// Unified multi-platform Music Video resolver & cache (`media.mv@1`).
+/// Built-in stateless multi-platform Music Video fallback resolver (NetEase, QQ Music, KuGou).
+///
+/// Public builds ship without bundled third-party plugins, and community plugins do not implement
+/// the custom `media.mv@1` extension. When no installed plugin advertises `media.mv@1` for a given
+/// platform (or a plugin returns empty), this resolver queries the public MV search & stream
+/// endpoints directly so MV playback works out of the box on clean installs.
+enum NativeMusicVideoFallbackResolver {
+    private static let userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 7.0
+        cfg.timeoutIntervalForResource = 10.0
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.urlCache = nil
+        return URLSession(configuration: cfg)
+    }()
+
+    nonisolated static let supportedProviders: [MusicProvider] = [.netease, .qq, .kugou]
+
+    nonisolated static func supports(_ provider: MusicProvider) -> Bool {
+        supportedProviders.contains(provider)
+    }
+
+    nonisolated static func stripEmphasisTags(_ raw: String) -> String {
+        raw.replacingOccurrences(of: #"</?em>"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    nonisolated static func secureHTTPS(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.lowercased().hasPrefix("http://") {
+            return "https://" + trimmed.dropFirst("http://".count)
+        }
+        return trimmed
+    }
+
+    nonisolated static func unwrapJSONP(_ data: Data) -> Data {
+        guard let str = String(data: data, encoding: .utf8) else { return data }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") { return data }
+        if let start = trimmed.firstIndex(of: "("), let end = trimmed.lastIndex(of: ")"), start < end {
+            let inner = String(trimmed[trimmed.index(after: start)..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if inner.hasPrefix("{") || inner.hasPrefix("[") {
+                return Data(inner.utf8)
+            }
+        }
+        return data
+    }
+
+    private nonisolated static func fetchJSON(
+        url: URL,
+        method: String = "GET",
+        headers: [String: String] = [:],
+        body: Data? = nil
+    ) async -> [String: Any]? {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.timeoutInterval = 7.0
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        for (k, v) in headers {
+            req.setValue(v, forHTTPHeaderField: k)
+        }
+        req.httpBody = body
+        guard let (data, resp) = try? await session.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode) else {
+            return nil
+        }
+        let clean = unwrapJSONP(data)
+        return (try? JSONSerialization.jsonObject(with: clean)) as? [String: Any]
+    }
+
+    private nonisolated static func encodeQuery(_ value: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&+=?#/")
+        return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+    }
+
+    private nonisolated static func intValue(_ any: Any?) -> Int {
+        if let v = any as? Int { return v }
+        if let v = any as? Double { return Int(v) }
+        if let s = any as? String, let v = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
+        return 0
+    }
+
+    private nonisolated static func doubleValue(_ any: Any?) -> Double {
+        if let v = any as? Double { return v }
+        if let v = any as? Int { return Double(v) }
+        if let s = any as? String, let v = Double(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
+        return 0
+    }
+
+    private nonisolated static func stringValue(_ any: Any?) -> String {
+        if let s = any as? String { return s }
+        if let v = any as? Int { return String(v) }
+        return ""
+    }
+
+    private nonisolated static func qualityLabel(for resolution: Int) -> String {
+        if resolution >= 1080 { return "1080P 超清" }
+        if resolution >= 720 { return "720P 高清" }
+        return "480P 流畅"
+    }
+
+    // MARK: - Search
+
+    nonisolated static func search(
+        provider: MusicProvider,
+        keyword: String,
+        artist: String?,
+        track: Track?,
+        limit: Int = 8
+    ) async -> [MusicVideoSearchHit] {
+        let simpTitle = MusicVideoMatchScorer.toSimplifiedChinese(keyword)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let simpArtist = MusicVideoMatchScorer.searchFriendlyArtist(artist ?? "")
+        let q = [simpTitle, simpArtist]
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard !q.isEmpty else { return [] }
+
+        switch provider {
+        case .netease:
+            return await searchNetEase(query: q, track: track, limit: limit)
+        case .qq:
+            return await searchQQ(query: q, limit: limit)
+        case .kugou:
+            return await searchKugou(query: q, limit: limit)
+        default:
+            return []
+        }
+    }
+
+    // MARK: - Resolve Stream
+
+    nonisolated static func resolveStream(
+        provider: MusicProvider,
+        mvID: String,
+        title: String,
+        artist: String,
+        coverURL: String?,
+        duration: TimeInterval
+    ) async -> MusicVideoStream? {
+        let cleanID = mvID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty else { return nil }
+        switch provider {
+        case .netease:
+            return await resolveNetEaseStream(mvID: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
+        case .qq:
+            return await resolveQQStream(vid: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
+        case .kugou:
+            return await resolveKugouStream(hash: cleanID, title: title, artist: artist, coverURL: coverURL, duration: duration)
+        default:
+            return nil
+        }
+    }
+
+    // MARK: - NetEase Fallback
+
+    private nonisolated static func fetchNetEaseSearch(query: String, type: Int, limit: Int) async -> [String: Any]? {
+        let encoded = encodeQuery(query)
+        if let url = URL(string: "https://music.163.com/api/search/get?s=\(encoded)&type=\(type)&limit=\(limit)&offset=0"),
+           let json = await fetchJSON(url: url, headers: ["Referer": "https://music.163.com/"]) {
+            if let result = json["result"] as? [String: Any], !result.isEmpty {
+                return json
+            }
+        }
+        // Some ISP routes require POST form body with desktop os/appver cookies on music.163.com/api/search/get.
+        guard let postURL = URL(string: "https://music.163.com/api/search/get") else { return nil }
+        let form = "s=\(encoded)&type=\(type)&limit=\(limit)&offset=0"
+        return await fetchJSON(
+            url: postURL,
+            method: "POST",
+            headers: [
+                "Referer": "https://music.163.com/",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Cookie": "os=pc; appver=2.9.7",
+            ],
+            body: Data(form.utf8)
+        )
+    }
+
+    private nonisolated static func searchNetEase(query: String, track: Track?, limit: Int) async -> [MusicVideoSearchHit] {
+        var out: [MusicVideoSearchHit] = []
+        var seen: Set<String> = []
+
+        if let track, track.provider == .netease, track.mvID <= 0, track.id > 0,
+           let detURL = URL(string: "https://music.163.com/api/song/detail?ids=[\(track.id)]"),
+           let detJSON = await fetchJSON(url: detURL, headers: ["Referer": "https://music.163.com/"]),
+           let songs = detJSON["songs"] as? [[String: Any]],
+           let first = songs.first {
+            let directMVID = intValue(first["mvid"] ?? first["mv"])
+            if directMVID > 0 {
+                let idStr = String(directMVID)
+                seen.insert(idStr)
+                out.append(MusicVideoSearchHit(
+                    id: idStr,
+                    providerRaw: MusicProvider.netease.rawValue,
+                    title: track.name,
+                    artist: track.artistNames,
+                    coverURL: track.album.picUrl,
+                    duration: track.duration,
+                    isOfficialDirect: true
+                ))
+            }
+        }
+
+        async let songSearchJSON = fetchNetEaseSearch(query: query, type: 1, limit: 5)
+        async let mvSearchJSON = fetchNetEaseSearch(query: query, type: 1004, limit: max(5, limit))
+
+        if let sJSON = await songSearchJSON {
+            for hit in parseNetEaseSongSearchHits(sJSON) where seen.insert(hit.id).inserted {
+                out.append(hit)
+            }
+        }
+        if let mJSON = await mvSearchJSON {
+            for hit in parseNetEaseMVSearchHits(mJSON) where seen.insert(hit.id).inserted {
+                out.append(hit)
+            }
+        }
+        return out
+    }
+
+    nonisolated static func parseNetEaseSongSearchHits(_ json: [String: Any]) -> [MusicVideoSearchHit] {
+        guard let result = json["result"] as? [String: Any],
+              let songs = result["songs"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [MusicVideoSearchHit] = []
+        for s in songs {
+            let mvid = intValue(s["mvid"] ?? s["mv"])
+            guard mvid > 0 else { continue }
+            let title = stringValue(s["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let artistList = (s["artists"] as? [[String: Any]] ?? s["ar"] as? [[String: Any]] ?? [])
+                .compactMap { stringValue($0["name"]).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let album = s["album"] as? [String: Any] ?? s["al"] as? [String: Any]
+            let coverRaw = stringValue(album?["picUrl"])
+            let durMS = doubleValue(s["duration"] ?? s["dt"])
+            out.append(MusicVideoSearchHit(
+                id: String(mvid),
+                providerRaw: MusicProvider.netease.rawValue,
+                title: title,
+                artist: artistList.joined(separator: " / "),
+                coverURL: coverRaw.isEmpty ? nil : secureHTTPS(coverRaw),
+                duration: durMS > 1000 ? durMS / 1000.0 : durMS,
+                isOfficialDirect: true
+            ))
+        }
+        return out
+    }
+
+    nonisolated static func parseNetEaseMVSearchHits(_ json: [String: Any]) -> [MusicVideoSearchHit] {
+        guard let result = json["result"] as? [String: Any],
+              let mvs = result["mvs"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [MusicVideoSearchHit] = []
+        for m in mvs {
+            let id = intValue(m["id"])
+            guard id > 0 else { continue }
+            let title = stringValue(m["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let artistList = (m["artists"] as? [[String: Any]] ?? [])
+                .compactMap { stringValue($0["name"]).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let artist = artistList.isEmpty ? stringValue(m["artistName"]) : artistList.joined(separator: " / ")
+            let coverRaw = stringValue(m["cover"])
+            let durMS = doubleValue(m["duration"])
+            out.append(MusicVideoSearchHit(
+                id: String(id),
+                providerRaw: MusicProvider.netease.rawValue,
+                title: title,
+                artist: artist,
+                coverURL: coverRaw.isEmpty ? nil : secureHTTPS(coverRaw),
+                duration: durMS > 1000 ? durMS / 1000.0 : durMS,
+                isOfficialDirect: false
+            ))
+        }
+        return out
+    }
+
+    nonisolated static func parseNetEaseMVDetailStream(
+        _ json: [String: Any],
+        mvID: String,
+        fallbackTitle: String,
+        fallbackArtist: String,
+        fallbackCoverURL: String?,
+        fallbackDuration: TimeInterval
+    ) -> MusicVideoStream? {
+        guard let data = json["data"] as? [String: Any] else { return nil }
+        let title = {
+            let n = stringValue(data["name"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return n.isEmpty ? fallbackTitle : n
+        }()
+        let artist = {
+            let a = stringValue(data["artistName"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return a.isEmpty ? fallbackArtist : a
+        }()
+        let coverRaw = stringValue(data["cover"])
+        let cover = coverRaw.isEmpty ? fallbackCoverURL : secureHTTPS(coverRaw)
+        let durMS = doubleValue(data["duration"])
+        let duration = durMS > 1000 ? durMS / 1000.0 : (durMS > 0 ? durMS : fallbackDuration)
+
+        let brs = data["brs"] as? [String: Any] ?? [:]
+        var variants: [MusicVideoVariant] = []
+        var seenURLs: Set<String> = []
+        for res in [1080, 720, 480, 240] {
+            let raw = stringValue(brs[String(res)])
+            guard raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") else { continue }
+            let safe = secureHTTPS(raw)
+            guard seenURLs.insert(safe).inserted, let url = URL(string: safe) else { continue }
+            variants.append(MusicVideoVariant(
+                resolution: res,
+                label: qualityLabel(for: res),
+                url: url,
+                headers: ["Referer": "https://music.163.com/"]
+            ))
+        }
+        guard !variants.isEmpty else { return nil }
+        return MusicVideoStream(
+            id: mvID,
+            providerRaw: MusicProvider.netease.rawValue,
+            title: title,
+            artist: artist,
+            coverURL: cover,
+            duration: duration,
+            variants: variants
+        )
+    }
+
+    private nonisolated static func resolveNetEaseStream(
+        mvID: String,
+        title: String,
+        artist: String,
+        coverURL: String?,
+        duration: TimeInterval
+    ) async -> MusicVideoStream? {
+        let encodedID = encodeQuery(mvID)
+        if let detailURL = URL(string: "https://music.163.com/api/mv/detail?id=\(encodedID)&type=mp4"),
+           let json = await fetchJSON(url: detailURL, headers: ["Referer": "https://music.163.com/"]),
+           let stream = parseNetEaseMVDetailStream(
+               json,
+               mvID: mvID,
+               fallbackTitle: title,
+               fallbackArtist: artist,
+               fallbackCoverURL: coverURL,
+               fallbackDuration: duration
+           ) {
+            return stream
+        }
+
+        // Secondary NetEase MV URL endpoint fallback if `brs` is absent.
+        var variants: [MusicVideoVariant] = []
+        var seenURLs: Set<String> = []
+        for res in [1080, 720, 480] {
+            guard let u = URL(string: "https://music.163.com/api/song/enhance/play/mv/url?id=\(encodedID)&r=\(res)"),
+                  let json = await fetchJSON(url: u, headers: ["Referer": "https://music.163.com/"]),
+                  let data = json["data"] as? [String: Any] else { continue }
+            let raw = stringValue(data["url"])
+            guard raw.lowercased().hasPrefix("http://") || raw.lowercased().hasPrefix("https://") else { continue }
+            let safe = secureHTTPS(raw)
+            guard seenURLs.insert(safe).inserted, let streamURL = URL(string: safe) else { continue }
+            let actualR = max(240, intValue(data["r"]) > 0 ? intValue(data["r"]) : res)
+            variants.append(MusicVideoVariant(
+                resolution: actualR,
+                label: qualityLabel(for: actualR),
+                url: streamURL,
+                headers: ["Referer": "https://music.163.com/"]
+            ))
+        }
+        guard !variants.isEmpty else { return nil }
+        return MusicVideoStream(
+            id: mvID,
+            providerRaw: MusicProvider.netease.rawValue,
+            title: title,
+            artist: artist,
+            coverURL: coverURL,
+            duration: duration,
+            variants: variants
+        )
+    }
+
+    // MARK: - QQ Music Fallback (Guest-Safe `client_search_cp?t=12` + `musicu.fcg`)
+
+    private nonisolated static func searchQQ(query: String, limit: Int) async -> [MusicVideoSearchHit] {
+        let encoded = encodeQuery(query)
+        guard let url = URL(string: "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=\(max(5, limit))&w=\(encoded)&format=json&t=12"),
+              let json = await fetchJSON(url: url, headers: ["Referer": "https://y.qq.com/"]) else {
+            return []
+        }
+        return parseQQMVSearchHits(json)
+    }
+
+    nonisolated static func parseQQMVSearchHits(_ json: [String: Any]) -> [MusicVideoSearchHit] {
+        guard let data = json["data"] as? [String: Any],
+              let mv = data["mv"] as? [String: Any],
+              let list = mv["list"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [MusicVideoSearchHit] = []
+        var seen: Set<String> = []
+        for item in list {
+            let vid = stringValue(item["v_id"] ?? item["vid"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !vid.isEmpty, seen.insert(vid).inserted else { continue }
+            let title = stripEmphasisTags(stringValue(item["mv_name"] ?? item["name"]))
+            guard !title.isEmpty else { continue }
+            let singer = stripEmphasisTags(stringValue(item["singer_name"] ?? item["singerName"]))
+            let picRaw = stringValue(item["mv_pic_url"])
+            let durSec = doubleValue(item["duration"])
+            out.append(MusicVideoSearchHit(
+                id: vid,
+                providerRaw: MusicProvider.qq.rawValue,
+                title: title,
+                artist: singer,
+                coverURL: picRaw.isEmpty ? nil : secureHTTPS(picRaw),
+                duration: durSec,
+                isOfficialDirect: false
+            ))
+        }
+        return out
+    }
+
+    nonisolated static func parseQQMVUrlsStream(
+        _ json: [String: Any],
+        vid: String,
+        fallbackTitle: String,
+        fallbackArtist: String,
+        fallbackCoverURL: String?,
+        fallbackDuration: TimeInterval
+    ) -> MusicVideoStream? {
+        guard let getMvUrl = json["getMvUrl"] as? [String: Any],
+              let dataMap = getMvUrl["data"] as? [String: Any],
+              let entry = dataMap[vid] as? [String: Any],
+              let mp4List = entry["mp4"] as? [[String: Any]] else {
+            return nil
+        }
+        let tiers: [(types: [Int], resolution: Int, label: String)] = [
+            ([40, 50], 1080, "1080P 超清"),
+            ([30], 720, "720P 高清"),
+            ([20], 480, "480P 标清"),
+            ([10], 360, "360P 流畅"),
+        ]
+        var variants: [MusicVideoVariant] = []
+        var seenRes: Set<Int> = []
+        for tier in tiers {
+            guard !seenRes.contains(tier.resolution) else { continue }
+            for item in mp4List {
+                let ft = intValue(item["filetype"])
+                guard tier.types.contains(ft) else { continue }
+                let urls = (item["freeflow_url"] as? [String] ?? [])
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://") }
+                // Prefer native HTTPS mirror when offered; otherwise preserve original HTTP protocol
+                // so HTTP-only CDN nodes never fail TLS handshake.
+                guard let chosen = urls.first(where: { $0.lowercased().hasPrefix("https://") }) ?? urls.first,
+                      let streamURL = URL(string: chosen) else { continue }
+                seenRes.insert(tier.resolution)
+                variants.append(MusicVideoVariant(
+                    resolution: tier.resolution,
+                    label: tier.label,
+                    url: streamURL,
+                    headers: ["Referer": "https://y.qq.com/"]
+                ))
+                break
+            }
+        }
+        guard !variants.isEmpty else { return nil }
+        return MusicVideoStream(
+            id: vid,
+            providerRaw: MusicProvider.qq.rawValue,
+            title: fallbackTitle,
+            artist: fallbackArtist,
+            coverURL: fallbackCoverURL,
+            duration: fallbackDuration,
+            variants: variants
+        )
+    }
+
+    private nonisolated static func resolveQQStream(
+        vid: String,
+        title: String,
+        artist: String,
+        coverURL: String?,
+        duration: TimeInterval
+    ) async -> MusicVideoStream? {
+        guard let url = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg") else { return nil }
+        let payload: [String: Any] = [
+            "comm": ["ct": 24, "cv": 4747474],
+            "getMvUrl": [
+                "module": "gosrf.Stream.MvUrlProxy",
+                "method": "GetMvUrls",
+                "param": ["vids": [vid], "request_typet": 10001],
+            ],
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload),
+              let json = await fetchJSON(
+                  url: url,
+                  method: "POST",
+                  headers: [
+                      "Content-Type": "application/json",
+                      "Referer": "https://y.qq.com/",
+                  ],
+                  body: body
+              ) else {
+            return nil
+        }
+        return parseQQMVUrlsStream(
+            json,
+            vid: vid,
+            fallbackTitle: title,
+            fallbackArtist: artist,
+            fallbackCoverURL: coverURL,
+            fallbackDuration: duration
+        )
+    }
+
+    // MARK: - KuGou Fallback (Preserves Original HTTP CDN Protocol)
+
+    private nonisolated static func searchKugou(query: String, limit: Int) async -> [MusicVideoSearchHit] {
+        let encoded = encodeQuery(query)
+        guard let url = URL(string: "https://mvsearch.kugou.com/mv_search?keyword=\(encoded)&page=1&pagesize=\(max(5, limit))&platform=WebFilter"),
+              let json = await fetchJSON(url: url, headers: ["Referer": "https://www.kugou.com/"]) else {
+            return []
+        }
+        return parseKugouMVSearchHits(json)
+    }
+
+    nonisolated static func parseKugouMVSearchHits(_ json: [String: Any]) -> [MusicVideoSearchHit] {
+        guard let data = json["data"] as? [String: Any],
+              let lists = data["lists"] as? [[String: Any]] else {
+            return []
+        }
+        var out: [MusicVideoSearchHit] = []
+        var seen: Set<String> = []
+        for item in lists {
+            let hash = stringValue(item["MvHash"] ?? item["Hash"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !hash.isEmpty, seen.insert(hash.uppercased()).inserted else { continue }
+            let title = stripEmphasisTags(stringValue(item["MvName"]))
+            guard !title.isEmpty else { continue }
+            let singer = stripEmphasisTags(stringValue(item["SingerName"]))
+            let picRaw = stringValue(item["Pic"]).replacingOccurrences(of: "{size}", with: "400")
+            let durSec = doubleValue(item["Duration"])
+            out.append(MusicVideoSearchHit(
+                id: hash,
+                providerRaw: MusicProvider.kugou.rawValue,
+                title: title,
+                artist: singer,
+                coverURL: picRaw.isEmpty ? nil : secureHTTPS(picRaw),
+                duration: durSec,
+                isOfficialDirect: false
+            ))
+        }
+        return out
+    }
+
+    nonisolated static func parseKugouMVDetailStream(
+        _ json: [String: Any],
+        hash: String,
+        fallbackTitle: String,
+        fallbackArtist: String,
+        fallbackCoverURL: String?,
+        fallbackDuration: TimeInterval
+    ) -> MusicVideoStream? {
+        guard let mvdata = json["mvdata"] as? [String: Any] else { return nil }
+        // IMPORTANT: Keep original `http://` protocol for KuGou MV CDNs (e.g. fsmvpc.kugou.com).
+        // Rewriting to `https://` triggers TLS cert mismatch errors!
+        // Note: KuGou often serves `rq` (1080P), `sq` (720P when rq exists, else 1080P), and `le` (480P).
+        let hasRQ = (mvdata["rq"] as? [String: Any]).flatMap { node -> Bool? in
+            let u = stringValue(node["downurl"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return (u.lowercased().hasPrefix("http://") || u.lowercased().hasPrefix("https://")) ? true : nil
+        } ?? false
+        let mapping: [(key: String, resolution: Int, label: String)] = [
+            ("rq", 1080, "1080P 超清"),
+            ("sq", hasRQ ? 720 : 1080, hasRQ ? "720P 高清" : "1080P 超清"),
+            ("hd", 720, "720P 高清"),
+            ("sd", 480, "480P 流畅"),
+            ("le", 480, "480P 流畅"),
+        ]
+        var variants: [MusicVideoVariant] = []
+        var seenRes: Set<Int> = []
+        for entry in mapping {
+            guard !seenRes.contains(entry.resolution),
+                  let node = mvdata[entry.key] as? [String: Any] else { continue }
+            let primary = stringValue(node["downurl"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let backups = (node["backupdownurl"] as? [String] ?? [])
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let candidates = ([primary] + backups).filter {
+                $0.lowercased().hasPrefix("http://") || $0.lowercased().hasPrefix("https://")
+            }
+            guard let chosen = candidates.first, let streamURL = URL(string: chosen) else { continue }
+            seenRes.insert(entry.resolution)
+            variants.append(MusicVideoVariant(
+                resolution: entry.resolution,
+                label: entry.label,
+                url: streamURL,
+                headers: ["Referer": "https://www.kugou.com/"]
+            ))
+        }
+        guard !variants.isEmpty else { return nil }
+        let title = {
+            let n = stringValue(json["songname"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return fallbackTitle.isEmpty ? n : fallbackTitle
+        }()
+        let artist = {
+            let a = stringValue(json["singer"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            return fallbackArtist.isEmpty ? a : fallbackArtist
+        }()
+        return MusicVideoStream(
+            id: hash,
+            providerRaw: MusicProvider.kugou.rawValue,
+            title: title,
+            artist: artist,
+            coverURL: fallbackCoverURL,
+            duration: fallbackDuration,
+            variants: variants
+        )
+    }
+
+    private nonisolated static func resolveKugouStream(
+        hash: String,
+        title: String,
+        artist: String,
+        coverURL: String?,
+        duration: TimeInterval
+    ) async -> MusicVideoStream? {
+        let encoded = encodeQuery(hash)
+        guard let url = URL(string: "https://m.kugou.com/app/i/mv.php?cmd=100&hash=\(encoded)&ismp3=1&ext=mp4"),
+              let json = await fetchJSON(url: url, headers: ["Referer": "https://www.kugou.com/"]) else {
+            return nil
+        }
+        return parseKugouMVDetailStream(
+            json,
+            hash: hash,
+            fallbackTitle: title,
+            fallbackArtist: artist,
+            fallbackCoverURL: coverURL,
+            fallbackDuration: duration
+        )
+    }
+}
+
+/// Unified multi-platform Music Video resolver & cache (`media.mv@1` plugin-first + built-in fallback).
 ///
 /// Discovers ALL strictly verified matching MVs concurrently across NetEase, QQ Music, and Kugou,
 /// returns them ranked by match confidence so users can pick any MV / platform version, and
@@ -330,9 +1104,31 @@ final class MusicVideoService: ObservableObject {
             && hasVideo
     }
 
-    func availableMVProviders(prioritizing own: MusicProvider) -> [MusicProvider] {
-        let enabled = MusicProvider.allCases.filter { provider in
+    /// Returns human-friendly platform badge names even when the corresponding platform plugin is not installed.
+    nonisolated static func providerDisplayName(for providerRaw: String) -> String {
+        if let provider = MusicProvider(rawValue: providerRaw), provider.isAvailable {
+            return provider.shortName
+        }
+        switch providerRaw.lowercased() {
+        case MusicProvider.netease.rawValue: return "网易云"
+        case MusicProvider.qq.rawValue: return "QQ音乐"
+        case MusicProvider.kugou.rawValue: return "酷狗"
+        case MusicProvider.qishui.rawValue: return "汽水"
+        case MusicProvider.bodian.rawValue: return "波点"
+        default: return providerRaw
+        }
+    }
+
+    private func pluginMVProviders() -> Set<MusicProvider> {
+        Set(MusicProvider.allCases.filter { provider in
             provider.supports(.musicVideo) && provider.platform is any PlatformMusicVideo
+        })
+    }
+
+    func availableMVProviders(prioritizing own: MusicProvider) -> [MusicProvider] {
+        var enabled = Array(pluginMVProviders())
+        for fallback in NativeMusicVideoFallbackResolver.supportedProviders where !enabled.contains(fallback) {
+            enabled.append(fallback)
         }
         let preferredOrder: [MusicProvider] = [own, .netease, .qq, .kugou]
         var ordered: [MusicProvider] = []
@@ -345,8 +1141,8 @@ final class MusicVideoService: ObservableObject {
         return ordered
     }
 
-    /// Concurrently searches ALL enabled MV platforms (NetEase, QQ, Kugou) and returns strictly
-    /// verified matching MV candidates ranked from highest confidence to lowest.
+    /// Concurrently searches ALL enabled MV platforms (NetEase, QQ, Kugou) using installed `media.mv@1`
+    /// plugins first and built-in native fallback resolvers when plugins lack `media.mv@1` or return empty.
     func searchMatchingMVs(
         for track: Track,
         forceRefresh: Bool = false
@@ -359,6 +1155,7 @@ final class MusicVideoService: ObservableObject {
             }
         }
 
+        let pluginCapable = pluginMVProviders()
         let providers = availableMVProviders(prioritizing: track.provider)
         guard !providers.isEmpty else { return [] }
 
@@ -378,36 +1175,51 @@ final class MusicVideoService: ObservableObject {
             ))
         }
 
-        // Fan out search across all enabled MV platforms concurrently so Kugou/Qishui tracks
-        // immediately discover NetEase + QQ + Kugou official MVs in one parallel pass.
+        // Fan out search across all enabled MV platforms concurrently so any platform track
+        // (including public builds without `media.mv@1` plugins) discovers NetEase + QQ + Kugou MVs.
         await withTaskGroup(of: [MusicVideoSearchHit].self) { group in
             for provider in providers {
+                let hasPluginMV = pluginCapable.contains(provider)
                 group.addTask { @MainActor in
-                    guard let mvPlatform = provider.platform as? any PlatformMusicVideo else { return [] }
                     var collected: [MusicVideoSearchHit] = []
-                    // 1. If this is the track's own platform, try direct official song-to-MV lookup first.
-                    if provider == track.provider {
-                        if let directStream = try? await MusicProviderContext.scope(provider, {
-                            try await mvPlatform.musicVideo(for: track, preferredResolution: 1080)
+                    if hasPluginMV, let mvPlatform = provider.platform as? any PlatformMusicVideo {
+                        // 1. If this is the track's own platform, try direct official song-to-MV lookup first.
+                        if provider == track.provider {
+                            if let directStream = try? await MusicProviderContext.scope(provider, {
+                                try await mvPlatform.musicVideo(for: track, preferredResolution: 1080)
+                            }) {
+                                let streamKey = "\(provider.rawValue):\(directStream.id)"
+                                self.streamCache[streamKey] = StreamCacheItem(stream: directStream, cachedAt: Date())
+                                collected.append(MusicVideoSearchHit(
+                                    id: directStream.id,
+                                    providerRaw: provider.rawValue,
+                                    title: directStream.title,
+                                    artist: directStream.artist,
+                                    coverURL: directStream.coverURL,
+                                    duration: directStream.duration,
+                                    isOfficialDirect: true
+                                ))
+                            }
+                        }
+                        // 2. Search MV catalog on this platform for additional / cross-platform versions.
+                        if let hits = try? await MusicProviderContext.scope(provider, {
+                            try await mvPlatform.searchMusicVideos(keyword: track.name, artist: primaryArtist, limit: 10)
                         }) {
-                            let streamKey = "\(provider.rawValue):\(directStream.id)"
-                            self.streamCache[streamKey] = StreamCacheItem(stream: directStream, cachedAt: Date())
-                            collected.append(MusicVideoSearchHit(
-                                id: directStream.id,
-                                providerRaw: provider.rawValue,
-                                title: directStream.title,
-                                artist: directStream.artist,
-                                coverURL: directStream.coverURL,
-                                duration: directStream.duration,
-                                isOfficialDirect: true
-                            ))
+                            collected.append(contentsOf: hits)
                         }
                     }
-                    // 2. Search MV catalog on this platform for additional / cross-platform versions.
-                    if let hits = try? await MusicProviderContext.scope(provider, {
-                        try await mvPlatform.searchMusicVideos(keyword: track.name, artist: primaryArtist, limit: 10)
-                    }) {
-                        collected.append(contentsOf: hits)
+
+                    // 3. Built-in stateless fallback when no plugin declares `media.mv@1` (public builds)
+                    //    or when a plugin search returned empty (e.g. guest QQ search_type=4).
+                    if collected.isEmpty, NativeMusicVideoFallbackResolver.supports(provider) {
+                        let fallbackHits = await NativeMusicVideoFallbackResolver.search(
+                            provider: provider,
+                            keyword: track.name,
+                            artist: primaryArtist,
+                            track: provider == track.provider ? track : nil,
+                            limit: 8
+                        )
+                        collected.append(contentsOf: fallbackHits)
                     }
                     return collected
                 }
@@ -424,6 +1236,8 @@ final class MusicVideoService: ObservableObject {
             trackDuration: track.duration,
             trackProvider: track.provider
         )
+        let providerList = providers.map(\.rawValue).joined(separator: ",")
+        RunLog.info(.playback, "MV 匹配《\(track.name)》(\(track.artistNames)) providers=[\(providerList)] raw=\(allHits.count) ranked=\(ranked.count)")
         candidateCache[key] = CandidateCacheItem(candidates: ranked, cachedAt: Date())
         return ranked
     }
@@ -442,26 +1256,45 @@ final class MusicVideoService: ObservableObject {
                 return cached.stream
             }
         }
-        guard let provider = candidate.hit.provider,
-              let mvPlatform = provider.platform as? any PlatformMusicVideo else {
+        guard let provider = candidate.hit.provider else {
             return nil
         }
-        do {
-            let stream = try await MusicProviderContext.scope(provider) {
-                try await mvPlatform.musicVideo(
-                    byID: candidate.hit.id,
-                    title: candidate.hit.title,
-                    artist: candidate.hit.artist,
-                    coverURL: candidate.hit.coverURL,
-                    duration: candidate.hit.duration,
-                    preferredResolution: effectiveQuality.resolutionValue
-                )
+
+        if provider.supports(.musicVideo), let mvPlatform = provider.platform as? any PlatformMusicVideo {
+            do {
+                let stream = try await MusicProviderContext.scope(provider) {
+                    try await mvPlatform.musicVideo(
+                        byID: candidate.hit.id,
+                        title: candidate.hit.title,
+                        artist: candidate.hit.artist,
+                        coverURL: candidate.hit.coverURL,
+                        duration: candidate.hit.duration,
+                        preferredResolution: effectiveQuality.resolutionValue
+                    )
+                }
+                if let stream, !stream.variants.isEmpty {
+                    streamCache[streamKey] = StreamCacheItem(stream: stream, cachedAt: Date())
+                    return stream
+                }
+            } catch {}
+        }
+
+        if NativeMusicVideoFallbackResolver.supports(provider) {
+            if let fallbackStream = await NativeMusicVideoFallbackResolver.resolveStream(
+                provider: provider,
+                mvID: candidate.hit.id,
+                title: candidate.hit.title,
+                artist: candidate.hit.artist,
+                coverURL: candidate.hit.coverURL,
+                duration: candidate.hit.duration
+            ), !fallbackStream.variants.isEmpty {
+                RunLog.info(.playback, "MV 原生解析 \(provider.rawValue):\(candidate.hit.id) -> \(fallbackStream.variants.count) 档清晰度")
+                streamCache[streamKey] = StreamCacheItem(stream: fallbackStream, cachedAt: Date())
+                return fallbackStream
             }
-            if let stream, !stream.variants.isEmpty {
-                streamCache[streamKey] = StreamCacheItem(stream: stream, cachedAt: Date())
-                return stream
-            }
-        } catch {}
+        }
+
+        RunLog.warning(.playback, "MV 解析失败 \(provider.rawValue):\(candidate.hit.id) 无可用清晰度流")
         streamCache[streamKey] = StreamCacheItem(stream: nil, cachedAt: Date())
         return nil
     }
@@ -568,6 +1401,8 @@ final class NowPlayingMVController: ObservableObject, ExternalMVPlaybackTranspor
     private var lastActiveSurfaceVisible = false
     private var lastPreferHighQuality = false
     private var isExternalFullscreenHoldingPlayer = false
+    private var failedCandidateIDs: Set<String> = []
+    private var autoFailoverCount: Int = 0
 
     private init() {}
 
@@ -918,6 +1753,8 @@ final class NowPlayingMVController: ObservableObject, ExternalMVPlaybackTranspor
         activeCandidateID = nil
         activeStream = nil
         activeVariant = nil
+        failedCandidateIDs = []
+        autoFailoverCount = 0
         isVideoReady = false
         errorMessage = nil
         loadingStatus.isResolving = true
@@ -936,7 +1773,7 @@ final class NowPlayingMVController: ObservableObject, ExternalMVPlaybackTranspor
             guard !matched.isEmpty else {
                 self.loadingStatus.isResolving = false
                 self.loadingStatus.isBuffering = false
-                self.errorMessage = "暂无《\(track.name)》的官方 MV"
+                self.reportPlaybackFailure("暂无《\(track.name)》的官方 MV", dismissPortraitInline: true)
                 return
             }
 
@@ -963,7 +1800,62 @@ final class NowPlayingMVController: ObservableObject, ExternalMVPlaybackTranspor
             guard !Task.isCancelled, self.activeTrackID == trackID else { return }
             self.loadingStatus.isResolving = false
             self.loadingStatus.isBuffering = false
-            self.errorMessage = "暂无《\(track.name)》的可播放官方 MV"
+            self.reportPlaybackFailure("暂无《\(track.name)》的可播放官方 MV", dismissPortraitInline: true)
+        }
+    }
+
+    private func reportPlaybackFailure(_ message: String, dismissPortraitInline: Bool) {
+        errorMessage = message
+        // Portrait iPhone renders NowPlayingView without an inline error card; show a toast and
+        // reset the active pill so tapping MV never silently fails with a stuck highlighted button.
+        if !lastPreferHighQuality {
+            ToastCenter.shared.show(message)
+            if dismissPortraitInline && isInlineMVActive {
+                isInlineMVActive = false
+            }
+        }
+    }
+
+    private func tryNextCandidateAfterFailure(failedCandidateID: String?, trackID: Int?, player: PlayerService) {
+        if let failedCandidateID {
+            failedCandidateIDs.insert(failedCandidateID)
+        }
+        guard autoFailoverCount < 2,
+              let trackID,
+              activeTrackID == trackID,
+              player.currentTrack?.id == trackID,
+              let nextCandidate = candidates.first(where: { !failedCandidateIDs.contains($0.id) }) else {
+            reportPlaybackFailure("MV 视频流加载失败，请切换其他版本重试", dismissPortraitInline: true)
+            return
+        }
+        autoFailoverCount += 1
+        let quality = effectiveQuality
+        loadingStatus.isResolving = true
+        loadingStatus.isBuffering = true
+        loadTask?.cancel()
+        loadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let resolved = await MusicVideoService.shared.resolveStream(
+                for: nextCandidate,
+                preferredQuality: quality,
+                forceRefresh: true
+            ),
+               !Task.isCancelled,
+               self.activeTrackID == trackID,
+               player.currentTrack?.id == trackID,
+               let variant = MusicVideoService.selectVariant(from: resolved.variants, preferred: quality) {
+                self.installStream(
+                    resolved,
+                    variant: variant,
+                    candidateID: nextCandidate.id,
+                    trackID: trackID,
+                    player: player
+                )
+            } else if !Task.isCancelled, self.activeTrackID == trackID {
+                self.loadingStatus.isResolving = false
+                self.loadingStatus.isBuffering = false
+                self.tryNextCandidateAfterFailure(failedCandidateID: nextCandidate.id, trackID: trackID, player: player)
+            }
         }
     }
 
@@ -1016,7 +1908,7 @@ final class NowPlayingMVController: ObservableObject, ExternalMVPlaybackTranspor
                 case .failed:
                     self.isVideoReady = false
                     self.loadingStatus.isBuffering = false
-                    self.errorMessage = "MV 视频流加载失败，请切换其他版本重试"
+                    self.tryNextCandidateAfterFailure(failedCandidateID: candidateID, trackID: trackID, player: player)
                 default:
                     self.loadingStatus.isBuffering = true
                 }

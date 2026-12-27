@@ -5,6 +5,20 @@
 
 ---
 
+## v1.6.1 (2026-12-27 · Hotfix: Public Build MV Playback & Traditional/Bilingual Track Matching)
+
+An urgent hotfix release resolving Music Video playback failures reported on clean public builds (Build 134):
+
+### Key Fixes
+- **Fixed MV playback failing on public builds out of the box**:
+  - Public builds ship without modified bundled plugins, and upstream community plugins do not advertise `media.mv@1`. Added a plugin-first, built-in native multi-platform MV fallback resolver (NetEase, guest-safe QQ Music `client_search_cp?t=12`, and KuGou preserving native HTTP CDN URLs) so public users can play MVs directly without swapping plugins.
+- **Fixed Traditional Chinese, bilingual slash titles, and English artist alias matching**:
+  - Added Apple ICU Traditional-to-Simplified normalization across search queries and match scoring (fixing Spotify/Apple Music HK/TW tracks and Traditional artist names); added `/` / `|` / ` - ` subtitle segment matching, common Chinese/English artist alias support, 13s promo bumper filtering, and cinematic MV duration tolerance.
+- **Failover & Portrait Feedback**:
+  - Added automatic failover to backup MV candidates when an `AVPlayerItem` fails, Toast error feedback with active-pill reset in iPhone portrait mode, localized Chinese provider badges even when plugins are absent, and concise MV diagnostic run logs.
+
+---
+
 ## v1.6.0 (2026-12-27 · Reorganized Settings, Full-App Custom Background, Small/Medium/Large Widgets, 3-Scope Listening Report, Listen Together & One-Tap Crash Reporter)
 
 A major cross-device quality, customization, and stability release (**strictly compliant — zero bundled third-party plugins or audio sources**):

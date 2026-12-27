@@ -137,8 +137,8 @@ struct MVCandidatePickerSheet: View {
                                         }
                                     }
                                     HStack(spacing: 6) {
-                                        if let provider = candidate.hit.provider {
-                                            Text(provider.shortName)
+                                        if !candidate.hit.providerRaw.isEmpty {
+                                            Text(MusicVideoService.providerDisplayName(for: candidate.hit.providerRaw))
                                                 .font(.caption2.weight(.semibold))
                                                 .foregroundStyle(Theme.accent)
                                         }
@@ -226,6 +226,8 @@ struct MusicVideoPlayerSheet: View {
     @State private var statusObservation: NSKeyValueObservation?
     @State private var timeControlObservation: NSKeyValueObservation?
     @State private var pendingInitialSeekSeconds: TimeInterval?
+    @State private var failedCandidateIDs: Set<String> = []
+    @State private var autoFailoverCount = 0
 
     private var isCurrentPlayingTrack: Bool {
         player.currentTrack?.id == track.id
@@ -410,8 +412,8 @@ struct MusicVideoPlayerSheet: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        if let provider = stream?.provider {
-                            Text("\(provider.shortName) MV")
+                        if let providerRaw = stream?.providerRaw, !providerRaw.isEmpty {
+                            Text("\(MusicVideoService.providerDisplayName(for: providerRaw)) MV")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 6)
@@ -673,6 +675,8 @@ struct MusicVideoPlayerSheet: View {
     private func loadMV(forceRefresh: Bool) async {
         isLoading = true
         errorMessage = nil
+        failedCandidateIDs = []
+        autoFailoverCount = 0
 
         // Instant handoff when opening fullscreen from an already-resolved NowPlayingMVController!
         if !forceRefresh,
@@ -791,6 +795,18 @@ struct MusicVideoPlayerSheet: View {
                         }
                     }
                     isBuffering = targetPlayer.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                } else if observedItem.status == .failed {
+                    isBuffering = false
+                    failedCandidateIDs.insert(candidateID)
+                    if autoFailoverCount < 2,
+                       let nextCandidate = candidates.first(where: { !failedCandidateIDs.contains($0.id) }) {
+                        autoFailoverCount += 1
+                        Task { await selectCandidate(nextCandidate) }
+                    } else {
+                        targetPlayer.pause()
+                        avPlayer = nil
+                        errorMessage = "MV 视频流加载失败，请点击重新匹配或切换其他源"
+                    }
                 }
             }
         }
@@ -954,8 +970,8 @@ struct NowPlayingEmbeddedMVCard: View {
                     if hudVisible {
                         VStack {
                             HStack(spacing: 6) {
-                                if let provider = mvController.activeStream?.provider {
-                                    Text("\(provider.shortName) MV")
+                                if let providerRaw = mvController.activeStream?.providerRaw, !providerRaw.isEmpty {
+                                    Text("\(MusicVideoService.providerDisplayName(for: providerRaw)) MV")
                                         .font(.system(size: 10.5, weight: .bold))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 8)
@@ -1276,8 +1292,8 @@ struct NowPlayingLandscapeCinemaMVView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("收起播放页")
 
-            if let provider = mvController.activeStream?.provider {
-                Text("\(provider.shortName) MV")
+            if let providerRaw = mvController.activeStream?.providerRaw, !providerRaw.isEmpty {
+                Text("\(MusicVideoService.providerDisplayName(for: providerRaw)) MV")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)
