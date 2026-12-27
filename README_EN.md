@@ -37,7 +37,7 @@ macOS 15+ · Apple Silicon & Intel Universal<br>
 </tr>
 </table>
 
-<sub>Total downloads 2,078 · iOS 1,940 · macOS 138 · Updated daily</sub>
+<sub>Total downloads 2,087 · iOS 1,949 · macOS 138 · Updated daily</sub>
 <!-- DOWNLOADS:END -->
 
 > Looking for Windows 10/11 or Android 8.0+? Visit the standalone repository: [91vrvd/Coda-CrossPlatform](https://github.com/91vrvd/Coda-CrossPlatform)
