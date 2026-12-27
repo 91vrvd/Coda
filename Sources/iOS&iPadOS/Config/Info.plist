@@ -4,6 +4,8 @@
 <dict>
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>
+    <key>NSSupportsLiveActivities</key>
+    <true/>
     <!-- The share sheet's 存储图像 for the listening report card. -->
     <key>NSPhotoLibraryAddUsageDescription</key>
     <string>用于将听歌报告或歌词分享卡片保存到系统相册。</string>

@@ -21,6 +21,7 @@ struct QuickPlaylistSwitcherSheet: View {
     @State private var timing: PlaylistSwitchTiming = .immediate
     @State private var loadingEntryID: String?
     @State private var allLibraryCount = 0
+    @State private var cachedAllLibraryTracks: [Track]?
     @State private var cachedFavoritesCount = 0
 
     private struct Entry: Identifiable {
@@ -103,6 +104,7 @@ struct QuickPlaylistSwitcherSheet: View {
         .task {
             await localHistory.load()
             let all = await roaming.collectAllUniqueLibraryTracks(including: player.queue)
+            cachedAllLibraryTracks = all
             allLibraryCount = all.count
             cachedFavoritesCount = max(
                 merged.tracks.count,
@@ -402,11 +404,16 @@ struct QuickPlaylistSwitcherSheet: View {
             descriptor: allDesc,
             subtitle: "汇总本地曲库、收藏、歌单缓存与历史",
             icon: "music.note.house.fill",
-            coverURL: localLibrary.tracks.first?.album.picUrl,
+            coverURL: localLibrary.items.first?.track.album.picUrl,
             count: allLibraryCount,
             group: .shortcuts
         ) {
-            let tracks = await roaming.collectAllUniqueLibraryTracks(including: player.queue)
+            let tracks: [Track]
+            if let cachedAllLibraryTracks {
+                tracks = cachedAllLibraryTracks
+            } else {
+                tracks = await roaming.collectAllUniqueLibraryTracks(including: player.queue)
+            }
             player.switchPlaylist(
                 descriptor: ActivePlaylistDescriptor.allSongs(count: tracks.count),
                 tracks: tracks,
@@ -416,32 +423,34 @@ struct QuickPlaylistSwitcherSheet: View {
             dismiss()
         })
 
-        // 6. Local Playlists
-        for lp in localPlaylists.playlists {
-            let desc = ActivePlaylistDescriptor(
-                id: "local:\(lp.id.uuidString)",
-                kind: .localPlaylist,
-                title: lp.name,
-                trackCount: lp.tracks.count,
-                localPlaylistUUID: lp.id
-            )
-            list.append(Entry(
-                id: desc.id,
-                descriptor: desc,
-                subtitle: lp.note.isEmpty ? "本机自建歌单" : lp.note,
-                icon: "folder.fill",
-                coverURL: lp.collageArtworkURLs.first,
-                count: lp.tracks.count,
-                group: .local
-            ) {
-                player.switchPlaylist(
-                    descriptor: desc,
-                    tracks: lp.tracks,
-                    source: .none,
-                    timing: timing
+        // 6. Local Playlists (honor Settings toggle)
+        if SettingsManager.shared.localPlaylistsEnabled {
+            for lp in localPlaylists.playlists {
+                let desc = ActivePlaylistDescriptor(
+                    id: "local:\(lp.id.uuidString)",
+                    kind: .localPlaylist,
+                    title: lp.name,
+                    trackCount: lp.tracks.count,
+                    localPlaylistUUID: lp.id
                 )
-                dismiss()
-            })
+                list.append(Entry(
+                    id: desc.id,
+                    descriptor: desc,
+                    subtitle: lp.note.isEmpty ? "本机自建歌单" : lp.note,
+                    icon: "folder.fill",
+                    coverURL: lp.collageArtworkURLs.first,
+                    count: lp.tracks.count,
+                    group: .local
+                ) {
+                    player.switchPlaylist(
+                        descriptor: desc,
+                        tracks: lp.tracks,
+                        source: .none,
+                        timing: timing
+                    )
+                    dismiss()
+                })
+            }
         }
 
         // 7. Cloud User Playlists
@@ -474,10 +483,10 @@ struct QuickPlaylistSwitcherSheet: View {
     private func switchToFavorites(descriptor: ActivePlaylistDescriptor) async {
         if !merged.tracks.isEmpty {
             player.switchPlaylist(
-                descriptor: ActivePlaylistDescriptor.favorites(count: merged.tracks.count),
+                descriptor: ActivePlaylistDescriptor.mergedFavorites(count: merged.tracks.count),
                 tracks: merged.tracks,
-                source: account.likedSongsPlaylist.map { .playlist($0.id) } ?? .none,
-                context: account.likedSongsPlaylist.map { .playlist(id: $0.id, name: $0.name) },
+                source: .none,
+                context: .mergedFavorites,
                 timing: timing
             )
             dismiss()

@@ -238,15 +238,12 @@ enum PlaybackAdvancePlan {
         case idle
     }
 
-    /// Unified 7-mode advancing decision. Honors `.stopAfterCurrent` on natural track end
-    /// while still allowing manual "Next" taps to move forward in the queue.
+    /// Unified 5-mode advancing decision.
     static func next(queueCount: Int, currentIndex: Int, hasPlayNext: Bool, isFM: Bool,
                      offlineHasCandidates: Bool, playbackMode: PlaybackMode,
                      userInitiated: Bool, qishuiFeed: QishuiFeedState?,
                      isLoadingQishuiFeed: Bool) -> Next {
-        if playbackMode == .stopAfterCurrent && !userInitiated {
-            return .endOfQueue
-        }
+        _ = userInitiated
         return next(queueCount: queueCount, currentIndex: currentIndex,
                     hasPlayNext: hasPlayNext, isFM: isFM,
                     offlineHasCandidates: offlineHasCandidates,

@@ -348,7 +348,7 @@ struct SettingsView: View {
         if settings.chorusPreviewModeEnabled {
             return "高潮连播 \(settings.chorusPreviewDurationSeconds)s"
         }
-        if !localPlaylists.playlists.isEmpty {
+        if settings.localPlaylistsEnabled, !localPlaylists.playlists.isEmpty {
             return "本地 \(localPlaylists.playlists.count) 个"
         }
         if settings.mergedCollectionEnabled && !mergedStore.tracks.isEmpty {
@@ -831,6 +831,16 @@ private struct GeneralSettingsPage: View {
                         }
                     }
                 }
+                settingsToggleRow(
+                    "新版播放模式与快捷歌单按钮",
+                    detail: "开启：左快捷切歌单、右 5 态统一播放模式（纯图标点按直切，长按弹菜单）。关闭：恢复经典「随机 / 循环」双按钮。",
+                    isOn: $settings.unifiedPlaybackControlsEnabled
+                )
+                settingsToggleRow(
+                    "锁屏额外底部实时活动卡片",
+                    detail: "默认关闭，保持灵动岛为系统默认（封面 + 声波）且不在锁屏出现底部黑条。播放模式切换已直接接入上方原生透明播控栏。",
+                    isOn: $settings.lockScreenLiveActivityControlsEnabled
+                )
                 settingsToggleRow("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
                 settingsToggleRow("允许与其他应用智能切换播放", detail: "录制语音时让出麦克风，结束后恢复音乐。", isOn: $settings.mixWithOtherApps)
                 if UIDevice.current.userInterfaceIdiom == .phone {

@@ -121,6 +121,7 @@ final class MergedCollectionStore: ObservableObject {
     private var syncGeneration = 0
     private var lastCompletedSyncUptime: TimeInterval = 0
     private var lastSyncedSourceSignature = ""
+    private static let persistenceQueue = DispatchQueue(label: "wow.caicai.coda.merged-collection.io", qos: .utility)
 
     private static let maxTracksPerPlaylist = 2_000
     private static let autoSyncCooldownSeconds: TimeInterval = 20
@@ -426,20 +427,25 @@ final class MergedCollectionStore: ObservableObject {
         aggregate.$order
             .dropFirst()
             .sink { [weak self] _ in
-                self?.rebuildMergedTracksFromCache()
+                Task { @MainActor [weak self] in
+                    self?.rebuildMergedTracksFromCache()
+                }
             }
             .store(in: &cancellables)
 
         settings.$mergedCollectionEnabled
             .dropFirst()
             .sink { [weak self] enabled in
-                guard let self else { return }
-                if enabled {
-                    self.scheduleAutoSync(force: true, delayNanoseconds: 300_000_000)
-                } else {
-                    self.debouncedSyncTask?.cancel()
-                    self.activeSyncTask?.cancel()
-                    self.isSyncing = false
+                // Defer past `@Published` `willSet` so downstream readers see `didSet` state.
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if enabled {
+                        self.scheduleAutoSync(force: true, delayNanoseconds: 300_000_000)
+                    } else {
+                        self.debouncedSyncTask?.cancel()
+                        self.activeSyncTask?.cancel()
+                        self.isSyncing = false
+                    }
                 }
             }
             .store(in: &cancellables)
@@ -447,20 +453,30 @@ final class MergedCollectionStore: ObservableObject {
         settings.$mergedCollectionIncludeAllLiked
             .dropFirst()
             .sink { [weak self] _ in
-                guard let self else { return }
-                self.rebuildMergedTracksFromCache()
-                self.scheduleAutoSync(force: true, delayNanoseconds: 350_000_000)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.rebuildMergedTracksFromCache()
+                    self.scheduleAutoSync(force: true, delayNanoseconds: 350_000_000)
+                }
             }
             .store(in: &cancellables)
 
         settings.$mergedCollectionDedupSameSong
             .dropFirst()
-            .sink { [weak self] _ in self?.rebuildMergedTracksFromCache() }
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.rebuildMergedTracksFromCache()
+                }
+            }
             .store(in: &cancellables)
 
         settings.$mergedCollectionSortModeRaw
             .dropFirst()
-            .sink { [weak self] _ in self?.rebuildMergedTracksFromCache() }
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.rebuildMergedTracksFromCache()
+                }
+            }
             .store(in: &cancellables)
     }
 
@@ -720,11 +736,19 @@ final class MergedCollectionStore: ObservableObject {
     }
 
     private func loadCacheFromDisk() {
-        guard let data = try? Data(contentsOf: Self.cacheURL),
-              let archive = try? JSONDecoder().decode(CachedMergedArchive.self, from: data) else { return }
-        lastSyncedAt = archive.savedAt
-        activeSources = archive.sources
-        cachedBucketsByKey = archive.bucketsByKey
+        let cacheURL = Self.cacheURL
+        let gen = syncGeneration
+        Self.persistenceQueue.async { [weak self] in
+            guard let data = try? Data(contentsOf: cacheURL),
+                  let archive = try? JSONDecoder().decode(CachedMergedArchive.self, from: data) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.syncGeneration == gen, self.cachedBucketsByKey.isEmpty else { return }
+                self.lastSyncedAt = archive.savedAt
+                self.activeSources = archive.sources
+                self.cachedBucketsByKey = archive.bucketsByKey
+                self.rebuildMergedTracksFromCache()
+            }
+        }
     }
 
     private func saveCacheToDisk() {
@@ -732,7 +756,10 @@ final class MergedCollectionStore: ObservableObject {
         let allowed = Set(activeSources.map(\.id))
         let trimmedBuckets = cachedBucketsByKey.filter { allowed.contains($0.key) }
         let archive = CachedMergedArchive(savedAt: lastSyncedAt ?? Date(), sources: activeSources, bucketsByKey: trimmedBuckets)
-        guard let data = try? JSONEncoder().encode(archive) else { return }
-        try? data.write(to: Self.cacheURL, options: .atomic)
+        let targetURL = Self.cacheURL
+        Self.persistenceQueue.async {
+            guard let data = try? JSONEncoder().encode(archive) else { return }
+            try? data.write(to: targetURL, options: .atomic)
+        }
     }
 }

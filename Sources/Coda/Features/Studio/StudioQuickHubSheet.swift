@@ -326,8 +326,8 @@ struct StudioQuickHubSheet: View {
                     .tint(Theme.accent)
 
                     Button {
-                        player.refreshCarBluetoothNowPlaying()
-                        ToastCenter.shared.show("已重新绑定锁屏、控制中心与灵动岛播放状态")
+                        let msg = player.refreshCarBluetoothNowPlaying(userInitiated: true)
+                        ToastCenter.shared.show(msg)
                     } label: {
                         Label("立即恢复锁屏 / 灵动岛播放显示", systemImage: "arrow.triangle.2.circlepath")
                             .foregroundStyle(Theme.accent)

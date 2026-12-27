@@ -204,32 +204,43 @@ actor LocalStemSeparationEngine {
             }
         }
 
-        // Normalize overlap-add weights.
+        // Normalize overlap-add weights (check cancellation every ~1s chunk).
+        try Task.checkCancellation()
         for i in 0..<totalSamples {
+            if i & 0xFFFF == 0 { try Task.checkCancellation() }
             let inv = weightSum[i] > 1e-6 ? (1.0 / weightSum[i]) : 1.0
             for s in 0..<4 {
                 stemsL[s][i] *= inv
                 stemsR[s][i] *= inv
             }
         }
+        weightSum.removeAll(keepingCapacity: false)
 
         onProgress(0.92, "正在合成伴奏与缓存音轨…")
         var accompL = [Float](repeating: 0, count: totalSamples)
         var accompR = [Float](repeating: 0, count: totalSamples)
         for i in 0..<totalSamples {
+            if i & 0xFFFF == 0 { try Task.checkCancellation() }
             let al = stemsL[1][i] + stemsL[2][i] + stemsL[3][i]
             let ar = stemsR[1][i] + stemsR[2][i] + stemsR[3][i]
             accompL[i] = max(-0.99, min(0.99, al))
             accompR[i] = max(-0.99, min(0.99, ar))
         }
 
+        try Task.checkCancellation()
         let outDir = cacheDirectory(for: trackKey, root: cacheRoot)
         try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
         try writeAudioM4A(left: stemsL[0], right: stemsR[0], to: outDir.appendingPathComponent("vocals.m4a"))
+        try Task.checkCancellation()
         try writeAudioM4A(left: accompL, right: accompR, to: outDir.appendingPathComponent("accompaniment.m4a"))
+        accompL.removeAll(keepingCapacity: false)
+        accompR.removeAll(keepingCapacity: false)
+        try Task.checkCancellation()
         try writeAudioM4A(left: stemsL[1], right: stemsR[1], to: outDir.appendingPathComponent("drums.m4a"))
+        try Task.checkCancellation()
         try writeAudioM4A(left: stemsL[2], right: stemsR[2], to: outDir.appendingPathComponent("bass.m4a"))
+        try Task.checkCancellation()
         try writeAudioM4A(left: stemsL[3], right: stemsR[3], to: outDir.appendingPathComponent("other.m4a"))
 
         let result = SeparatedStemsResult(

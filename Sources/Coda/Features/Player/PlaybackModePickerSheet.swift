@@ -51,9 +51,9 @@ struct PlaybackModePickerSheet: View {
             }
         }
         #if os(macOS)
-        .frame(width: 340, height: 468)
+        .frame(width: 340, height: 392)
         #else
-        .presentationDetents([.height(500), .medium, .large])
+        .presentationDetents([.height(400), .medium])
         .presentationDragIndicator(.visible)
         #endif
     }

@@ -197,7 +197,7 @@ struct NowPlayingView: View {
                         onCloseNowPlaying: close
                     )
                     .transition(.opacity)
-                } else if settings.enhancedFeaturesEnabled && settings.foliaKineticLyricsEnabled && player.showNowPlaying {
+                } else if isFoliaStageEffectivelyActive && player.showNowPlaying {
                     FoliaSeamlessStageView(
                         palette: colors,
                         artworkImage: artworkImage,
@@ -287,7 +287,7 @@ struct NowPlayingView: View {
             }
             #if os(macOS)
             .overlay(alignment: .top) {
-                if (!settings.foliaKineticLyricsEnabled || isDrivingModeActive)
+                if !isFoliaStageEffectivelyActive
                     && !( !usesPortraitLayout(size: geo.size) && isInlineMVEnabled ) {
                     VStack(spacing: 8) {
                         DesktopPlayerHandle(close: close)
@@ -302,7 +302,7 @@ struct NowPlayingView: View {
             }
             #else
             .overlay(alignment: .top) {
-                if !isDrivingModeActive && !settings.foliaKineticLyricsEnabled
+                if !isDrivingModeActive && !isFoliaStageEffectivelyActive
                     && !( !usesPortraitLayout(size: geo.size) && isInlineMVEnabled ) {
                     VStack(spacing: 6) {
                         nowPlayingTopStatusPills
@@ -586,10 +586,15 @@ struct NowPlayingView: View {
         #endif
     }
 
+    private var isFoliaStageEffectivelyActive: Bool {
+        settings.enhancedFeaturesEnabled
+            && settings.foliaKineticLyricsEnabled
+            && !isDrivingModeActive
+    }
+
     @ViewBuilder
     private func backdrop(size: CGSize) -> some View {
-        let foliaOpaqueBackground = !isDrivingModeActive
-            && settings.foliaKineticLyricsEnabled
+        let foliaOpaqueBackground = isFoliaStageEffectivelyActive
             && player.showNowPlaying
             && FoliaBackgroundMode.resolve(settings.foliaBackgroundModeRaw) != .transparent
         ZStack {
@@ -665,7 +670,7 @@ struct NowPlayingView: View {
     }
 
     private var motionCoverEnabled: Bool {
-        guard !settings.foliaKineticLyricsEnabled else { return false }
+        guard !isFoliaStageEffectivelyActive else { return false }
         #if os(iOS)
         guard scenePhase != .background else { return false }
         #endif
@@ -678,7 +683,7 @@ struct NowPlayingView: View {
             && mvController.isInlineMVActive
             && player.currentTrack != nil
             && !isDrivingModeActive
-            && !settings.foliaKineticLyricsEnabled
+            && !isFoliaStageEffectivelyActive
     }
 
     private var isSplitRightColumnMVActive: Bool {
@@ -686,7 +691,7 @@ struct NowPlayingView: View {
     }
 
     private var mvSurfaceVisible: Bool {
-        guard player.showNowPlaying, !isDrivingModeActive, !settings.foliaKineticLyricsEnabled else { return false }
+        guard player.showNowPlaying, !isDrivingModeActive, !isFoliaStageEffectivelyActive else { return false }
         #if os(iOS)
         return scenePhase == .active
         #else
@@ -697,12 +702,12 @@ struct NowPlayingView: View {
     private var portraitMVRequested: Bool {
         guard settings.enhancedFeaturesEnabled,
               settings.mvFeatureEnabled,
-              !settings.foliaKineticLyricsEnabled,
+              !isFoliaStageEffectivelyActive,
               !isDrivingModeActive else { return false }
         if mvController.isInlineMVActive {
             return true
         }
-        return settings.mvAsDynamicBackgroundEnabled && !settings.lowPowerMode && !reducePlayerMotion
+        return settings.mvAsDynamicBackgroundEnabled && settings.mvAutoFollowNextTrack && !settings.lowPowerMode && !reducePlayerMotion
     }
 
     private var mvSessionShouldRun: Bool {
@@ -713,7 +718,11 @@ struct NowPlayingView: View {
             return player.showNowPlaying || mvController.isControllingPlayerAudio
         }
         #if os(iOS)
-        let bgAllowed = settings.mvAsDynamicBackgroundEnabled && !settings.lowPowerMode && !reducePlayerMotion && scenePhase != .background
+        let bgAllowed = settings.mvAsDynamicBackgroundEnabled
+            && settings.mvAutoFollowNextTrack
+            && !settings.lowPowerMode
+            && !reducePlayerMotion
+            && scenePhase != .background
         #else
         let bgAllowed = false
         #endif

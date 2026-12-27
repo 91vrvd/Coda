@@ -70,19 +70,29 @@ struct CodaTweakParityTests {
         #expect(fallback.source == "fallback")
     }
 
-    @Test func widgetLyricScheduleSortsAndDropsBlanks() throws {
+    @Test func widgetLyricScheduleSortsDropsBlanksAndMatchesLeadDirection() throws {
         let lines = [
             LyricLine(id: 2, time: 12.345, text: "Second line"),
             LyricLine(id: 1, time: 2.0, text: "  First line  "),
             LyricLine(id: 3, time: 5.0, text: "   ")
         ]
-        let json = WidgetSyncBridge.encodeLyricScheduleJSON(lines: lines, offset: 0.5)
-        let raw = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [[Any]])
-        #expect(raw.count == 2)
-        #expect((raw[0][0] as? Double) == 2.5)
-        #expect((raw[0][1] as? String) == "First line")
-        #expect((raw[1][0] as? Double) == 12.85)
-        #expect((raw[1][1] as? String) == "Second line")
+        // Positive offset (+0.5s) makes lyrics appear 0.5s earlier (`time - offset`).
+        let leadJSON = WidgetSyncBridge.encodeLyricScheduleJSON(lines: lines, offset: 0.5)
+        let leadRaw = try #require(try JSONSerialization.jsonObject(with: Data(leadJSON.utf8)) as? [[Any]])
+        #expect(leadRaw.count == 2)
+        #expect((leadRaw[0][0] as? Double) == 1.5)
+        #expect((leadRaw[0][1] as? String) == "First line")
+        #expect((leadRaw[1][0] as? Double) == 11.85)
+        #expect((leadRaw[1][1] as? String) == "Second line")
+
+        // Zero offset preserves raw timestamps; negative offset delays them.
+        let zeroJSON = WidgetSyncBridge.encodeLyricScheduleJSON(lines: [LyricLine(id: 1, time: 10.0, text: "Ten")], offset: 0)
+        let zeroRaw = try #require(try JSONSerialization.jsonObject(with: Data(zeroJSON.utf8)) as? [[Any]])
+        #expect((zeroRaw[0][0] as? Double) == 10.0)
+
+        let lagJSON = WidgetSyncBridge.encodeLyricScheduleJSON(lines: [LyricLine(id: 1, time: 10.0, text: "Ten")], offset: -0.5)
+        let lagRaw = try #require(try JSONSerialization.jsonObject(with: Data(lagJSON.utf8)) as? [[Any]])
+        #expect((lagRaw[0][0] as? Double) == 10.5)
     }
 
     @Test func widgetAdjacentTrackPredictionMatchesRepeatModes() throws {
@@ -106,6 +116,18 @@ struct CodaTweakParityTests {
         let shuffled = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, repeatMode: .all, queueOrder: .shuffled)
         #expect(shuffled.prev == nil)
         #expect(shuffled.next == nil)
+
+        // Inserted play-next track takes priority over queue order (except single-loop).
+        let inserted = try makeTestTrack(99)
+        let withInserted = WidgetSyncBridge.predictAdjacentTracks(
+            queue: queue, currentIndex: 0, playbackMode: .listLoop, playNextList: [inserted]
+        )
+        #expect(withInserted.next?.id == 99)
+
+        let singleLoopInserted = WidgetSyncBridge.predictAdjacentTracks(
+            queue: queue, currentIndex: 0, playbackMode: .singleLoop, playNextList: [inserted]
+        )
+        #expect(singleLoopInserted.next?.id == 1)
     }
 
     @Test @MainActor func widgetDefaultsMatchCodaTweakV26() {

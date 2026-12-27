@@ -144,33 +144,42 @@ enum MusicRoamingRecommender {
         let recentTitleSet = Set(feedback.recentTitleKeys).union(taste.recentlyPlayedTitleKeys)
         let blocked = taste.blockedTrackIDs
 
-        // Deduplicate candidates by ID and sameRecording while retaining the richest origin signal.
-        var deduped: [Candidate] = []
+        // Deduplicate candidates by ID and title-bucketed sameRecording while caching normalized metadata once.
+        struct PreparedCandidate {
+            let candidate: Candidate
+            let norm: AggregateTrackMatcher.NormalizedRecording?
+            let artists: Set<String>
+        }
+        var deduped: [PreparedCandidate] = []
         var seenIDs = excludingIDs
-        var seenRecordings: [AggregateTrackMatcher.NormalizedRecording] = []
-        if let seedNorm { seenRecordings.append(seedNorm) }
+        var seenBuckets: [String: [AggregateTrackMatcher.NormalizedRecording]] = [:]
+        if let seedNorm { seenBuckets[seedNorm.titleKey, default: []].append(seedNorm) }
 
         for candidate in candidates {
             let track = candidate.track
             if track.id == seed?.id { continue }
             if blocked.contains(track.id) { continue }
             if !seenIDs.insert(track.id).inserted { continue }
-            if let norm = AggregateTrackMatcher.normalize(track) {
-                if seenRecordings.contains(where: { AggregateTrackMatcher.sameRecording($0, norm) }) {
+            let norm = AggregateTrackMatcher.normalize(track)
+            if let norm {
+                let bucket = seenBuckets[norm.titleKey] ?? []
+                if bucket.contains(where: { AggregateTrackMatcher.sameRecording($0, norm) }) {
                     continue
                 }
-                seenRecordings.append(norm)
+                seenBuckets[norm.titleKey, default: []].append(norm)
             }
-            deduped.append(candidate)
+            let artists = norm?.artists ?? AggregateTrackMatcher.normalizedArtistSet(from: track)
+            deduped.append(PreparedCandidate(candidate: candidate, norm: norm, artists: artists))
         }
 
         guard !deduped.isEmpty else { return [] }
 
-        let scored: [(track: Track, score: Double)] = deduped.map { candidate in
+        let scored: [(track: Track, score: Double)] = deduped.map { prepared in
+            let candidate = prepared.candidate
             let track = candidate.track
             var score = 0.0
-            let artists = AggregateTrackMatcher.normalizedArtistSet(from: track)
-            let norm = AggregateTrackMatcher.normalize(track)
+            let artists = prepared.artists
+            let norm = prepared.norm
 
             // 1. Seed similarity
             if let seed {
@@ -259,8 +268,8 @@ enum MusicRoamingRecommender {
             }
             .map(\.track)
 
-        let spread = UserTasteProfile.spreadConsecutiveArtists(sorted)
-        return Array(spread.prefix(limit))
+        let spread = UserTasteProfile.spreadConsecutiveArtists(sorted, limit: limit)
+        return spread
     }
 
     private nonisolated static func normalizedKey(_ raw: String) -> String {
@@ -313,12 +322,45 @@ final class MusicRoamingEngine: ObservableObject {
     private static let replenishThreshold = 4
     private static let fileURL = CodaPaths.applicationSupport.appendingPathComponent("roaming-feedback.json")
 
+    enum RoamingScope: Equatable, Sendable {
+        case singlePlatform(MusicProvider)
+        case crossPlatformAggregate
+    }
+
     @Published private(set) var feedback: RoamingFeedbackState
     @Published private(set) var isReplenishing = false
     @Published private(set) var lastEnrichSourceLabel: String = ""
+    @Published private(set) var activeRoamingScope: RoamingScope?
+
+    /// Determines whether activating Music Roaming should play the current platform's personal
+    /// radio/recommendations OR cross-platform aggregate roaming (for the merged favorites playlist).
+    nonisolated static func resolveRoamingScope(
+        activePlaylist: ActivePlaylistDescriptor?,
+        currentTrack: Track?,
+        queue: [Track],
+        fallbackProvider: MusicProvider
+    ) -> RoamingScope {
+        if activePlaylist?.id == ActivePlaylistDescriptor.mergedFavoritesID {
+            return .crossPlatformAggregate
+        }
+        if activePlaylist?.kind == .favorites {
+            let distinctProviders = Set(queue.prefix(30).map(\.provider))
+            if distinctProviders.count >= 2 {
+                return .crossPlatformAggregate
+            }
+        }
+        if let track = currentTrack, track.id > 0 {
+            return .singlePlatform(track.provider)
+        }
+        if let raw = activePlaylist?.providerRaw, let provider = MusicProvider(rawValue: raw) {
+            return .singlePlatform(provider)
+        }
+        return .singlePlatform(fallbackProvider)
+    }
 
     private var saveTask: Task<Void, Never>?
     private var onlineEnrichTask: Task<Void, Never>?
+    private var roamingGeneration: UInt64 = 0
     private var lastOnlineAttemptAt: Date = .distantPast
 
     private init() {
@@ -404,50 +446,137 @@ final class MusicRoamingEngine: ObservableObject {
 
     // MARK: - Roaming Activation & Endless Replenish
 
-    /// Activates true multi-signal roaming.
-    /// - When `interruptCurrent == false` and a song is playing, immediately keeps the current
-    ///   song alive and replaces only upcoming tracks using local multi-signal scoring (0ms lag),
-    ///   then optionally enriches the queue tail with one lightweight online similar-song call.
-    func activateSeamlessRoaming(in player: PlayerService, interruptCurrent: Bool) {
+    /// Activates platform-aware Music Roaming:
+    /// - From 「全平台收藏歌单」 -> Cross-platform Aggregate Roaming (`AggregateRoamingService`).
+    /// - From a single platform (e.g. NetEase / Kugou / QQ / Qishui) -> THAT platform's own personal
+    ///   radio / daily / recommended songs strictly without mixing other platforms.
+    func activateSeamlessRoaming(
+        in player: PlayerService,
+        originPlaylist: ActivePlaylistDescriptor? = nil,
+        interruptCurrent: Bool
+    ) {
         onlineEnrichTask?.cancel()
+        roamingGeneration &+= 1
+        let gen = roamingGeneration
         let seed = player.currentTrack
-        let currentPlaylistID = player.activePlaylist?.id
         let queueSnapshot = player.queue
+        let feedbackSnapshot = feedback
+        let sourcePlaylist = originPlaylist ?? player.activePlaylist
+        let scope = Self.resolveRoamingScope(
+            activePlaylist: sourcePlaylist,
+            currentTrack: seed,
+            queue: queueSnapshot,
+            fallbackProvider: MusicProviderContext.shared.current
+        )
+        activeRoamingScope = scope
 
-        Task { @MainActor in
-            let candidates = await collectLibraryCandidates(currentQueue: queueSnapshot)
-            let taste = buildTasteProfile(from: candidates)
-            let jitter = UInt64(Date().timeIntervalSince1970 * 1000)
-            let localRecs = MusicRoamingRecommender.buildQueue(
+        switch scope {
+        case .crossPlatformAggregate:
+            player.updateActivePlaylistForRoaming(ActivePlaylistDescriptor(
+                id: "builtin:roaming:aggregate",
+                kind: .roaming,
+                title: "跨平台聚合漫游"
+            ))
+            lastEnrichSourceLabel = "跨平台聚合漫游"
+            Task { @MainActor in
+                let keepCurrent = !interruptCurrent && player.currentTrack != nil
+                await AggregateRoamingService.shared.startRoaming(in: player, keepCurrentTrack: keepCurrent)
+                guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+                // Offline fallback: local multi-signal mix across all cached libraries.
+                if !AggregateRoamingService.shared.isActiveSession {
+                    await self.activateLocalFallback(
+                        in: player,
+                        gen: gen,
+                        seed: seed,
+                        queueSnapshot: queueSnapshot,
+                        feedbackSnapshot: feedbackSnapshot,
+                        restrictToProvider: nil,
+                        interruptCurrent: interruptCurrent
+                    )
+                }
+            }
+
+        case .singlePlatform(let provider):
+            AggregateRoamingService.shared.stopSession(keepQueue: true)
+            player.updateActivePlaylistForRoaming(ActivePlaylistDescriptor(
+                id: "builtin:roaming:\(provider.rawValue)",
+                kind: .roaming,
+                title: "\(provider.name) · 私人漫游",
+                providerRaw: provider.rawValue
+            ))
+            Task { @MainActor in
+                let excluded: Set<Int> = seed.map { [$0.id] } ?? []
+                let remote = await AggregateRoamingService.shared.fetchSinglePlatformPersonalRoaming(
+                    provider: provider,
+                    seedTrack: seed,
+                    excludingIDs: excluded,
+                    limit: 20
+                )
+                guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+                if !remote.tracks.isEmpty {
+                    if let current = player.currentTrack, !interruptCurrent {
+                        player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: remote.tracks)
+                    } else {
+                        player.startRoamingQueue(remote.tracks)
+                    }
+                    self.lastEnrichSourceLabel = "\(provider.name) · \(remote.label)"
+                    ToastCenter.shared.show("已切到 \(provider.name) · \(remote.label)")
+                } else {
+                    await self.activateLocalFallback(
+                        in: player,
+                        gen: gen,
+                        seed: seed,
+                        queueSnapshot: queueSnapshot,
+                        feedbackSnapshot: feedbackSnapshot,
+                        restrictToProvider: provider,
+                        interruptCurrent: interruptCurrent
+                    )
+                }
+            }
+        }
+    }
+
+    private func activateLocalFallback(
+        in player: PlayerService,
+        gen: UInt64,
+        seed: Track?,
+        queueSnapshot: [Track],
+        feedbackSnapshot: RoamingFeedbackState,
+        restrictToProvider: MusicProvider?,
+        interruptCurrent: Bool
+    ) async {
+        var candidates = await collectLibraryCandidates(currentQueue: queueSnapshot)
+        if let restrictToProvider {
+            let scoped = candidates.filter { $0.track.provider == restrictToProvider }
+            if !scoped.isEmpty { candidates = scoped }
+        }
+        guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+        let taste = buildTasteProfile(from: candidates)
+        let jitter = UInt64(Date().timeIntervalSince1970 * 1000)
+        let excluded: Set<Int> = seed.map { [$0.id] } ?? []
+        let localRecs = await Task.detached(priority: .userInitiated) {
+            MusicRoamingRecommender.buildQueue(
                 seed: seed,
-                currentPlaylistID: currentPlaylistID,
+                currentPlaylistID: nil,
                 candidates: candidates,
                 taste: taste,
-                feedback: feedback,
-                excludingIDs: seed.map { [$0.id] } ?? [],
+                feedback: feedbackSnapshot,
+                excludingIDs: excluded,
                 limit: 20,
                 jitterSeed: jitter
             )
-
-            // Guard against mode switch racing with async disk snapshot load.
-            guard player.playbackMode == .roaming else { return }
-
-            if let current = player.currentTrack, !interruptCurrent {
-                if !localRecs.isEmpty {
-                    player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: localRecs)
-                    lastEnrichSourceLabel = "本地多信号推荐"
-                }
-            } else if !localRecs.isEmpty {
-                player.startRoamingQueue(localRecs)
-                lastEnrichSourceLabel = "本地多信号推荐"
-            } else {
-                // Sparse library: trigger online AggregateRoaming fallback directly.
-                await AggregateRoamingService.shared.startRoaming(in: player)
-                return
-            }
-
-            // Optional single lightweight online similar/roaming enrichment (0 AI tokens, rate-limited).
-            scheduleOnlineEnrichment(seed: player.currentTrack ?? seed, in: player)
+        }.value
+        guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+        guard !localRecs.isEmpty else { return }
+        if let current = player.currentTrack, !interruptCurrent {
+            player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: localRecs)
+        } else {
+            player.startRoamingQueue(localRecs)
+        }
+        if let restrictToProvider {
+            lastEnrichSourceLabel = "\(restrictToProvider.name) · 本地推荐兜底"
+        } else {
+            lastEnrichSourceLabel = "本地多信号推荐"
         }
     }
 
@@ -456,46 +585,79 @@ final class MusicRoamingEngine: ObservableObject {
         let remaining = max(0, player.activeQueue.count - max(0, player.currentIndex) - 1) + player.playNextList.count
         guard remaining <= Self.replenishThreshold else { return }
 
+        let scope = activeRoamingScope ?? Self.resolveRoamingScope(
+            activePlaylist: player.activePlaylist,
+            currentTrack: player.currentTrack,
+            queue: player.queue,
+            fallbackProvider: MusicProviderContext.shared.current
+        )
+        if case .crossPlatformAggregate = scope, AggregateRoamingService.shared.isActiveSession {
+            // AggregateRoamingService auto-extends cross-platform sessions itself.
+            return
+        }
+
         isReplenishing = true
+        let gen = roamingGeneration
         let seed = player.currentTrack
-        let currentPlaylistID = player.activePlaylist?.id
         let queueSnapshot = player.queue
-        let existingIDs = Set(queueSnapshot.map(\.id)).union(feedback.recentPlayedTrackIDs.prefix(20))
+        let feedbackSnapshot = feedback
+        let existingIDs = Set(queueSnapshot.map(\.id)).union(feedbackSnapshot.recentPlayedTrackIDs.prefix(20))
 
         Task { @MainActor in
             defer { self.isReplenishing = false }
-            let candidates = await collectLibraryCandidates(currentQueue: queueSnapshot)
+            if case .singlePlatform(let provider) = scope {
+                let remote = await AggregateRoamingService.shared.fetchSinglePlatformPersonalRoaming(
+                    provider: provider,
+                    seedTrack: seed,
+                    excludingIDs: existingIDs,
+                    limit: 16
+                )
+                guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+                if !remote.tracks.isEmpty {
+                    player.appendRoamingTracks(remote.tracks)
+                    self.lastEnrichSourceLabel = "\(provider.name) · \(remote.label)"
+                    return
+                }
+            }
+            var candidates = await collectLibraryCandidates(currentQueue: queueSnapshot)
+            if case .singlePlatform(let provider) = scope {
+                let scoped = candidates.filter { $0.track.provider == provider }
+                if !scoped.isEmpty { candidates = scoped }
+            }
+            guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
             let taste = buildTasteProfile(from: candidates)
             let jitter = UInt64(Date().timeIntervalSince1970 * 1000)
-            var fresh = MusicRoamingRecommender.buildQueue(
-                seed: seed,
-                currentPlaylistID: currentPlaylistID,
-                candidates: candidates,
-                taste: taste,
-                feedback: feedback,
-                excludingIDs: existingIDs,
-                limit: 16,
-                jitterSeed: jitter
-            )
-            // Relax short-term exclusion if library is compact so roaming never hits a dead end.
-            if fresh.isEmpty {
-                fresh = MusicRoamingRecommender.buildQueue(
+            let fallbackExcluded: Set<Int> = seed.map { [$0.id] } ?? []
+            let fresh = await Task.detached(priority: .utility) {
+                var batch = MusicRoamingRecommender.buildQueue(
                     seed: seed,
-                    currentPlaylistID: currentPlaylistID,
+                    currentPlaylistID: nil,
                     candidates: candidates,
                     taste: taste,
-                    feedback: feedback,
-                    excludingIDs: seed.map { [$0.id] } ?? [],
+                    feedback: feedbackSnapshot,
+                    excludingIDs: existingIDs,
                     limit: 16,
-                    jitterSeed: jitter &+ 7919
+                    jitterSeed: jitter
                 )
-            }
-            guard player.playbackMode == .roaming else { return }
+                if batch.isEmpty {
+                    batch = MusicRoamingRecommender.buildQueue(
+                        seed: seed,
+                        currentPlaylistID: nil,
+                        candidates: candidates,
+                        taste: taste,
+                        feedback: feedbackSnapshot,
+                        excludingIDs: fallbackExcluded,
+                        limit: 16,
+                        jitterSeed: jitter &+ 7919
+                    )
+                }
+                return batch
+            }.value
+            guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
             if !fresh.isEmpty {
                 player.appendRoamingTracks(fresh)
                 lastEnrichSourceLabel = "本地多信号续播"
             }
-            scheduleOnlineEnrichment(seed: seed, in: player)
         }
     }
 

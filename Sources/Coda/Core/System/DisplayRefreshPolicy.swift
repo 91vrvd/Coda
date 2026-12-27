@@ -59,8 +59,13 @@ enum DisplayRefreshPolicy {
 
         switch workload {
         case .interactive:
-            if isConstrained {
+            // Preserve fluid 60fps interaction even in eco/low-power or serious thermal states;
+            // only drop to 30fps under critical thermal pressure. Save power by pausing idle work.
+            if thermalState == .critical {
                 return Cadence(minimumFPS: 24, maximumFPS: 48, preferredFPS: 30)
+            }
+            if isConstrained {
+                return Cadence(minimumFPS: 48, maximumFPS: 60, preferredFPS: 60)
             }
             if isProMotion {
                 return Cadence(minimumFPS: 80, maximumFPS: clampedMax, preferredFPS: clampedMax)
@@ -116,7 +121,8 @@ enum DisplayRefreshPolicy {
         windowScreenMaxFPS: Int? = nil
     ) -> Cadence {
         let settings = SettingsManager.shared
-        let appLowPower = settings.lowPowerMode || !settings.enhancedFeaturesEnabled
+        // Pure Vanilla mode keeps full 120Hz/60Hz interaction smoothness; power saving only tracks `lowPowerMode`.
+        let appLowPower = settings.lowPowerMode
         return cadence(
             for: workload,
             displayMaxFPS: currentDisplayMaxFPS(windowScreenMaxFPS: windowScreenMaxFPS),

@@ -50,9 +50,13 @@ final class LocalPlaylistStore: ObservableObject {
     @Published private(set) var playlists: [LocalPlaylist] = []
 
     private let fileURL: URL
+    private let isDefaultStore: Bool
+    private var revision: UInt64 = 0
+    private static let persistenceQueue = DispatchQueue(label: "wow.caicai.coda.local-playlists.io", qos: .utility)
 
     init(fileURL: URL = CodaDirectories.applicationSupport("LocalPlaylists").appendingPathComponent("local-playlists.json")) {
         self.fileURL = fileURL
+        self.isDefaultStore = (fileURL == CodaDirectories.applicationSupport("LocalPlaylists").appendingPathComponent("local-playlists.json"))
         load()
     }
 
@@ -135,20 +139,46 @@ final class LocalPlaylistStore: ObservableObject {
     }
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([LocalPlaylist].self, from: data) else {
-            playlists = []
+        guard isDefaultStore else {
+            // Keep isolated test stores deterministic & synchronous.
+            guard let data = try? Data(contentsOf: fileURL),
+                  let decoded = try? JSONDecoder().decode([LocalPlaylist].self, from: data) else {
+                playlists = []
+                return
+            }
+            playlists = decoded
             return
         }
-        playlists = decoded
+        let targetURL = fileURL
+        let expectedRevision = revision
+        Self.persistenceQueue.async { [weak self] in
+            guard let data = try? Data(contentsOf: targetURL),
+                  let decoded = try? JSONDecoder().decode([LocalPlaylist].self, from: data) else {
+                return
+            }
+            Task { @MainActor [weak self] in
+                guard let self, self.revision == expectedRevision else { return }
+                self.playlists = decoded
+            }
+        }
     }
 
     private func persist() {
+        revision &+= 1
         let snapshot = playlists
         let targetURL = fileURL
-        if let data = try? JSONEncoder().encode(snapshot) {
-            try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: targetURL, options: .atomic)
+        if !isDefaultStore {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
+            return
+        }
+        Self.persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
         }
     }
 

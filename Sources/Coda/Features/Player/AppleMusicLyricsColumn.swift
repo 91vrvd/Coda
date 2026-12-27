@@ -866,14 +866,18 @@ private struct AppleMusicLyricRow: View, Equatable {
         return distance < 0 ? 0.30 : max(0.30, 0.58 - Double(abs(distance)) * 0.055)
     }
 
+    private var effectiveVerbatim: Bool {
+        settings.verbatimLyrics && !settings.lowPowerMode
+    }
+
     private var blur: CGFloat {
         guard !isActive, !isSeekTarget, !isBrowsing, contrast != .increased,
-              !blurGate.suppressed else { return 0 }
+              !settings.lowPowerMode, !blurGate.suppressed else { return 0 }
         return min(3.5, CGFloat(abs(distance)) * 0.65)
     }
 
     private var glows: Bool {
-        isActive && !(settings.verbatimLyrics && line.words?.isEmpty == false)
+        isActive && !(effectiveVerbatim && line.words?.isEmpty == false)
     }
 
     private var annotationFont: Font {
@@ -917,7 +921,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 LyricMainText(
                     line: background.line(id: line.id, time: line.time, agent: line.agent), isActive: isActive,
                     size: fontSize * 0.62, weight: .semibold,
-                    verbatim: settings.verbatimLyrics, alignment: nsTextAlignment, inactiveOpacity: 1
+                    verbatim: effectiveVerbatim, alignment: nsTextAlignment, inactiveOpacity: 1
                 )
                 .opacity(0.78)
                 if settings.showLyricsTranslation, let translation = background.translation {
@@ -942,7 +946,7 @@ private struct AppleMusicLyricRow: View, Equatable {
                 // of changing the font size: wrapping stays stable on line changes.
                 LyricMainText(
                     line: line, isActive: isActive, size: fontSize, weight: .bold,
-                    verbatim: settings.verbatimLyrics, alignment: nsTextAlignment, inactiveOpacity: 1
+                    verbatim: effectiveVerbatim, alignment: nsTextAlignment, inactiveOpacity: 1
                 )
                 if settings.showLyricsTranslation, let translation = line.translation {
                     Text(translation)

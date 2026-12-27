@@ -24,6 +24,10 @@ struct SettingsSearch {
         matches("功能开关 新增扩展 重置 恢复默认 清爽")
     }
 
+    var showsPlaybackModeControls: Bool {
+        matches("播放模式 随机 循环 单曲 漫游 歌单 锁屏 实时活动")
+    }
+
     private static func normalize(_ string: String) -> String {
         string.folding(options: [.caseInsensitive, .widthInsensitive], locale: .current)
             .replacingOccurrences(of: "-", with: "")

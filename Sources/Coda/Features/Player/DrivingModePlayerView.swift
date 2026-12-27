@@ -369,8 +369,8 @@ struct DrivingModePlayerView: View {
             Spacer(minLength: 0)
 
             Button {
-                player.refreshCarBluetoothNowPlaying()
-                ToastCenter.shared.show("已重新同步车机歌名与控制")
+                let msg = player.refreshCarBluetoothNowPlaying(userInitiated: true)
+                ToastCenter.shared.show(msg)
             } label: {
                 Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.system(size: 15, weight: .semibold))

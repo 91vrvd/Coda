@@ -231,6 +231,7 @@ struct PlaybackConvenienceSettingsSection: View {
     @ObservedObject private var bluetooth = BluetoothAudioMonitor.shared
     @ObservedObject private var listeningLog = ListeningLog.shared
     @ObservedObject private var sleepTimer = PlayerService.shared.sleepTimer
+    @State private var lastRestoreStatus: String?
 
     var body: some View {
         Section("音量、听歌统计与自定义定时") {
@@ -478,16 +479,30 @@ struct PlaybackConvenienceSettingsSection: View {
             .tint(Theme.accent)
 
             Button {
-                player.refreshCarBluetoothNowPlaying()
-                ToastCenter.shared.show("已重新激活音频会话并同步锁屏 / 灵动岛 / 车机控制")
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                let summary = player.refreshCarBluetoothNowPlaying(userInitiated: true)
+                lastRestoreStatus = summary
+                ToastCenter.shared.show(summary)
             } label: {
-                HStack {
-                    Label("立即恢复锁屏 / 灵动岛与车机显示", systemImage: "arrow.triangle.2.circlepath")
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    Text("手动修复")
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("立即恢复锁屏 / 灵动岛与车机显示", systemImage: "arrow.triangle.2.circlepath")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("手动修复")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(Theme.accent)
+                    }
+                    Text("车机不显示歌名、被微信/短视频打断后锁屏卡片消失，或锁屏实时活动未刷新时点此一键重连")
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.accent)
+                        .foregroundStyle(.secondary)
+                    if let lastRestoreStatus {
+                        Text(lastRestoreStatus)
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(settings.lowPowerMode ? .orange : .green)
+                    }
                 }
                 .contentShape(Rectangle())
             }
@@ -496,15 +511,66 @@ struct PlaybackConvenienceSettingsSection: View {
 
         #if os(iOS)
         Section("锁屏封面、文字歌词与灵动岛") {
+            Picker("锁屏透明播控栏左侧按钮", selection: $settings.lockScreenLeftActionStyle) {
+                ForEach(LockScreenLeftActionStyle.allCases) { style in
+                    Text(style.displayName).tag(style)
+                }
+            }
+            Text("系统原生透明锁屏卡片仅开放左侧反馈按钮槽位：默认显示 `···` 原生菜单（含「喜欢」与「切换播放模式」），也可改为单按钮直切随机/模式，或仅保留「★」。不会增加底部黑条，也不占用灵动岛。")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+
             Toggle(isOn: $settings.lockScreenFullScreenArtworkEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("锁屏全屏封面与动态封面（iOS 26+）")
-                    Text("向锁屏推送 1024px 高清封面（轻点封面可全屏展示）；在 iOS 26 及以上系统搭配「动态封面」开启时同步推送 3:4 / 1:1 全屏视频动态封面")
+                    Text("向锁屏推送高清 3:4 封面；搭配下方「动态封面」开启时同步推送 3:4 与 1:1 Apple Music 视频动态封面")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .tint(Theme.accent)
+
+            if settings.lockScreenFullScreenArtworkEnabled {
+                if settings.lowPowerMode {
+                    HStack(alignment: .center, spacing: 8) {
+                        Label("当前处于轻量省电模式，锁屏全屏与动态封面已被暂停", systemImage: "leaf.fill")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("关闭省电模式") {
+                            settings.lowPowerMode = false
+                            ToastCenter.shared.show("已关闭轻量省电模式，正在恢复锁屏全屏与动态封面")
+                        }
+                        .font(Theme.Typography.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.borderless)
+                    }
+                }
+
+                Toggle(isOn: $settings.motionCoverEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("动态封面（Apple Music 视频封面）")
+                        Text("开启后自动匹配 Apple Music 官方动态封面并同步推送到锁屏与播放页")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tint(Theme.accent)
+
+                Toggle(isOn: $settings.lockScreenFaceFramingEnabled) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("人脸 / 主体智能构图")
+                        Text("将方形静态封面裁为 3:4 竖版时优先保留人脸与主体")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tint(Theme.accent)
+
+                Text("在 iOS 26+ 锁屏轻点专辑方块封面即可展开/收起全屏封面；开启「动态封面」后会自动匹配并推送 Apple Music 动态视频。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             Toggle(isOn: $settings.mixWithOtherApps) {
                 VStack(alignment: .leading, spacing: 4) {

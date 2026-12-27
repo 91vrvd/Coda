@@ -1,15 +1,13 @@
 import Foundation
 
-/// Unified, mutually-exclusive playback mode shared across PlayerService, Now Playing,
-/// Mini Player, Driving Mode, Lock Screen / Control Center, WidgetKit, and CarPlay.
+/// Unified, mutually-exclusive 5-mode playback enum shared across PlayerService, Now Playing,
+/// Mini Player, Driving Mode, Lock Screen Live Activity / Control Center, WidgetKit, and CarPlay.
 public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case sequential
     case listLoop
     case singleLoop
     case shuffle
     case roaming
-    case libraryShuffle
-    case stopAfterCurrent
 
     public var id: String { rawValue }
 
@@ -20,8 +18,6 @@ public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable 
         case .singleLoop: return "单曲循环"
         case .shuffle: return "随机播放"
         case .roaming: return "音乐漫游"
-        case .libraryShuffle: return "全库随机"
-        case .stopAfterCurrent: return "播完停止"
         }
     }
 
@@ -32,8 +28,6 @@ public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable 
         case .singleLoop: return "单曲"
         case .shuffle: return "随机"
         case .roaming: return "漫游"
-        case .libraryShuffle: return "全库"
-        case .stopAfterCurrent: return "播完停"
         }
     }
 
@@ -42,10 +36,8 @@ public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable 
         case .sequential: return "按歌单顺序播完后停止"
         case .listLoop: return "播完列表后从头循环播放"
         case .singleLoop: return "持续循环播放当前歌曲"
-        case .shuffle: return "乱序播放当前列表，不重复已播曲目"
+        case .shuffle: return "将当前歌单随机打乱播放，不重复已播曲目"
         case .roaming: return "结合口味、收藏与跳过记录智能续播相似好歌"
-        case .libraryShuffle: return "打散曲库所有收藏、歌单与历史曲目随机播放"
-        case .stopAfterCurrent: return "当前歌曲自然播放结束后自动暂停"
         }
     }
 
@@ -56,8 +48,17 @@ public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable 
         case .singleLoop: return "repeat.1"
         case .shuffle: return "shuffle"
         case .roaming: return "dot.radiowaves.left.and.right"
-        case .libraryShuffle: return "shuffle.circle.fill"
-        case .stopAfterCurrent: return "stop.circle"
+        }
+    }
+
+    /// Reads persisted values and cleanly migrates removed legacy modes.
+    public static func fromPersisted(_ raw: String?) -> PlaybackMode? {
+        guard let raw else { return nil }
+        if let direct = PlaybackMode(rawValue: raw) { return direct }
+        switch raw {
+        case "libraryShuffle": return .shuffle
+        case "stopAfterCurrent": return .sequential
+        default: return nil
         }
     }
 
@@ -80,20 +81,20 @@ public enum PlaybackMode: String, CaseIterable, Codable, Identifiable, Sendable 
     var legacyRepeatMode: RepeatMode {
         switch self {
         case .singleLoop: return .one
-        case .listLoop, .shuffle, .libraryShuffle: return .all
-        case .sequential, .roaming, .stopAfterCurrent: return .off
+        case .listLoop, .shuffle: return .all
+        case .sequential, .roaming: return .off
         }
     }
 
     var usesShuffledOrder: Bool {
-        self == .shuffle || self == .libraryShuffle
+        self == .shuffle
     }
 
     var isHighlighted: Bool {
         self != .sequential
     }
 
-    /// Deterministic cycle order for compact external buttons (Lock Screen widget / CarPlay).
+    /// Deterministic 5-mode cycle order for single-tap icon buttons & Lock Screen controls.
     public var nextExternalCycle: PlaybackMode {
         let all = Self.allCases
         guard let idx = all.firstIndex(of: self) else { return .listLoop }
@@ -111,7 +112,6 @@ public struct ActivePlaylistDescriptor: Codable, Equatable, Hashable, Sendable {
         case allSongs
         case currentQueue
         case roaming
-        case libraryShuffle
         case other
     }
 
@@ -147,20 +147,22 @@ public struct ActivePlaylistDescriptor: Codable, Equatable, Hashable, Sendable {
         title: "音乐漫游"
     )
 
-    public static func libraryShuffle(count: Int) -> ActivePlaylistDescriptor {
-        ActivePlaylistDescriptor(
-            id: "builtin:library-shuffle",
-            kind: .libraryShuffle,
-            title: "全库随机",
-            trackCount: count
-        )
-    }
+    public static let mergedFavoritesID = "builtin:merged-favorites"
 
     public static func favorites(count: Int) -> ActivePlaylistDescriptor {
         ActivePlaylistDescriptor(
             id: "builtin:favorites",
             kind: .favorites,
             title: "我的收藏",
+            trackCount: count
+        )
+    }
+
+    public static func mergedFavorites(count: Int) -> ActivePlaylistDescriptor {
+        ActivePlaylistDescriptor(
+            id: mergedFavoritesID,
+            kind: .favorites,
+            title: "全平台收藏歌单",
             trackCount: count
         )
     }

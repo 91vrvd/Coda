@@ -321,8 +321,7 @@ struct IOSMiniPlayerBar: View {
             switch player.playbackMode {
             case .roaming: return "漫游 · \(base)"
             case .singleLoop: return "单曲循环 · \(base)"
-            case .stopAfterCurrent: return "播完停止 · \(base)"
-            case .libraryShuffle: return "全库随机 · \(base)"
+            case .shuffle: return "随机 · \(base)"
             default: return base
             }
         }()

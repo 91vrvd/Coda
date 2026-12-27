@@ -159,8 +159,8 @@ final class AccompanimentCoordinator: ObservableObject {
     }
 
     static func trackKey(for track: Track) -> String {
-        let provider = track.platformSong?.source.rawValue ?? MusicProviderContext.shared.current.rawValue
-        return "\(provider)_\(track.id)"
+        let provider = track.platformSong?.source.rawValue ?? track.provider.rawValue
+        return "\(provider):\(track.id)"
     }
 
     func handleTrackChanged(_ track: Track?) async {
@@ -184,6 +184,9 @@ final class AccompanimentCoordinator: ObservableObject {
         let key = Self.trackKey(for: track)
         activeAccompanimentBinding = lyricsBindingsByAccompanimentID[track.id]
         let localURL = await resolveCachedLocalAudioURL(for: track)
+        guard !Task.isCancelled,
+              let live = PlayerService.shared.currentTrack,
+              live.id == track.id, live.provider == track.provider else { return }
         AudioStudioManager.shared.handleTrackChanged(trackKey: key, localFileURL: localURL)
 
         // Check if this track already has cached AI stems on disk (exact or cross-platform fuzzy match, zero model load).

@@ -283,7 +283,15 @@ final class RemoteAnnouncementService: ObservableObject {
     }
 
     /// Automatic, silent check run asynchronously shortly after app launch.
+    private var autoCheckTask: Task<Void, Never>?
+
+    func cancelAutoCheck() {
+        autoCheckTask?.cancel()
+        autoCheckTask = nil
+    }
+
     func checkOnLaunchIfNeeded() {
+        guard SettingsManager.shared.remoteAnnouncementsEnabled else { return }
         guard !hasCheckedThisLaunch else { return }
         hasCheckedThisLaunch = true
 
@@ -292,9 +300,11 @@ final class RemoteAnnouncementService: ObservableObject {
             return
         }
 
-        Task {
+        autoCheckTask?.cancel()
+        autoCheckTask = Task {
             // Defer slightly past initial UI render so cold start is never delayed.
             try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled, SettingsManager.shared.remoteAnnouncementsEnabled else { return }
             await fetch(interactive: false)
         }
     }
@@ -337,6 +347,7 @@ final class RemoteAnnouncementService: ObservableObject {
     }
 
     private func fetch(interactive: Bool) async {
+        if !interactive && !SettingsManager.shared.remoteAnnouncementsEnabled { return }
         guard !isChecking else { return }
         isChecking = true
         defer { isChecking = false }

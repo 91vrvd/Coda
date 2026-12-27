@@ -265,14 +265,27 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
         private var lastScale: Double = 1.0
         private var lastCenterX: Double = 0.5
         private var lastCenterY: Double = 0.5
-        private var displayTimer: Timer?
+        private var settleTask: Task<Void, Never>?
         private var cancellables: Set<AnyCancellable> = []
 
         init() {
             let store = CustomBackgroundStore.shared
-            Publishers.MergeMany(
+            // Opacity slider updates ONLY the image layer alpha — zero view tree traversal!
+            store.$opacity
+                .removeDuplicates()
+                .sink { [weak self] newOpacity in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.lastOpacity = CGFloat(newOpacity)
+                        if self.isCurrentlyActive {
+                            self.backdropView?.alpha = self.lastOpacity
+                        }
+                    }
+                }
+                .store(in: &cancellables)
+
+            Publishers.Merge(
                 store.$enabled.map { _ in () }.eraseToAnyPublisher(),
-                store.$opacity.map { _ in () }.eraseToAnyPublisher(),
                 store.$imageRevision.map { _ in () }.eraseToAnyPublisher()
             )
             .sink { [weak self] in
@@ -319,21 +332,17 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
 
             if active {
                 applyNow()
-                ensurePeriodicPass()
             } else if wasActive {
-                stopPeriodicPass()
                 restoreAll()
             }
         }
 
         private func scheduleImmediateDoublePass() {
             applyNow()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                guard let self, self.isCurrentlyActive else { return }
-                self.applyNow()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { [weak self] in
-                guard let self, self.isCurrentlyActive else { return }
+            settleTask?.cancel()
+            settleTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled, let self, self.isCurrentlyActive else { return }
                 self.applyNow()
             }
         }
@@ -357,19 +366,9 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
             }
         }
 
-        private func ensurePeriodicPass() {
-            guard displayTimer == nil else { return }
-            displayTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    guard let self, self.isCurrentlyActive else { return }
-                    self.applyNow()
-                }
-            }
-        }
-
         private func stopPeriodicPass() {
-            displayTimer?.invalidate()
-            displayTimer = nil
+            settleTask?.cancel()
+            settleTask = nil
         }
 
         private func applyNow() {
@@ -504,8 +503,10 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
 
         private func restoreAll() {
             stopPeriodicPass()
+            backdropView?.image = nil
             backdropView?.removeFromSuperview()
             backdropView = nil
+            lastImage = nil
             if let window = attachedWindow, let orig = originalWindowColor {
                 window.backgroundColor = orig
                 originalWindowColor = nil
@@ -531,7 +532,7 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
         }
 
         deinit {
-            displayTimer?.invalidate()
+            settleTask?.cancel()
         }
     }
 }

@@ -38,7 +38,18 @@ final class CustomBackgroundStore: ObservableObject {
             guard oldValue != enabled else { return }
             UserDefaults.standard.set(enabled, forKey: Keys.enabled)
             if enabled {
-                ensureRenderedImage(for: blurRadius)
+                if rawImage != nil {
+                    ensureRenderedImage(for: blurRadius)
+                } else {
+                    ensureImageLoadedAsync()
+                }
+            } else {
+                // Release decoded bitmap memory while preserving the saved disk file.
+                renderGeneration += 1
+                rawImage = nil
+                renderedImage = nil
+                renderedBlurRadius = -1
+                imageRevision &+= 1
             }
         }
     }
@@ -72,6 +83,7 @@ final class CustomBackgroundStore: ObservableObject {
 
     @Published private(set) var imageRevision: Int = 0
     @Published private(set) var isHomeAdjusting: Bool = false
+    @Published private(set) var hasStoredImageFile: Bool = false
     @Published private(set) var rawImage: PlatformImage?
     @Published private(set) var renderedImage: PlatformImage?
 
@@ -102,20 +114,53 @@ final class CustomBackgroundStore: ObservableObject {
         blurRadius = Self.clamp(storedBlur, to: Self.blurRange)
         enabled = storedEnabled
 
-        if let data = try? Data(contentsOf: Self.imageFileURL),
-           let image = Self.decodeImage(from: data) {
-            rawImage = image
-            renderedImage = image
-            renderedBlurRadius = self.blurRadius <= 0.1 ? 0 : -1
+        hasStoredImageFile = FileManager.default.fileExists(atPath: Self.imageFileURL.path)
+        if storedEnabled && hasStoredImageFile {
+            ensureImageLoadedAsync()
+        } else if !storedEnabled {
+            renderGeneration += 1
+            rawImage = nil
+            renderedImage = nil
+            renderedBlurRadius = -1
             imageRevision &+= 1
-            if enabled && blurRadius > 0.1 {
-                scheduleBlurRender(radius: blurRadius)
-            }
         }
     }
 
-    var hasImage: Bool { rawImage != nil }
-    var isActive: Bool { enabled && rawImage != nil }
+    var hasImage: Bool { rawImage != nil || hasStoredImageFile }
+    var isActive: Bool { enabled && hasStoredImageFile }
+
+    func ensureImageLoadedAsync() {
+        let fileURL = Self.imageFileURL
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            hasStoredImageFile = false
+            rawImage = nil
+            renderedImage = nil
+            renderedBlurRadius = -1
+            return
+        }
+        hasStoredImageFile = true
+        guard rawImage == nil else {
+            ensureRenderedImage(for: blurRadius)
+            return
+        }
+        renderGeneration += 1
+        let gen = renderGeneration
+        let targetBlur = blurRadius
+        Self.blurQueue.async { [weak self] in
+            guard let data = try? Data(contentsOf: fileURL),
+                  let image = Self.decodeImage(from: data) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.renderGeneration == gen else { return }
+                self.rawImage = image
+                self.renderedImage = image
+                self.renderedBlurRadius = targetBlur <= 0.1 ? 0 : -1
+                self.imageRevision &+= 1
+                if self.enabled && targetBlur > 0.1 {
+                    self.scheduleBlurRender(radius: targetBlur)
+                }
+            }
+        }
+    }
 
     static var imageFileURL: URL {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -140,9 +185,10 @@ final class CustomBackgroundStore: ObservableObject {
         self.centerX = Self.clamp(storedCX, to: 0.0...1.0)
         self.centerY = Self.clamp(storedCY, to: 0.0...1.0)
 
-        // Load synchronously so cold launch renders the custom background on the first frame
-        // without flashing the system background.
-        if let data = try? Data(contentsOf: Self.imageFileURL),
+        // Only decode the custom wallpaper file on cold launch when the feature is actually enabled.
+        self.hasStoredImageFile = FileManager.default.fileExists(atPath: Self.imageFileURL.path)
+        if self.enabled && self.hasStoredImageFile,
+           let data = try? Data(contentsOf: Self.imageFileURL),
            let image = Self.decodeImage(from: data) {
             self.rawImage = image
             if self.blurRadius <= 0.1 {
@@ -152,9 +198,7 @@ final class CustomBackgroundStore: ObservableObject {
                 // Keep raw image immediately available, then swap in blurred copy once rendered.
                 self.renderedImage = image
                 self.renderedBlurRadius = -1
-                if self.enabled {
-                    scheduleBlurRender(radius: self.blurRadius)
-                }
+                scheduleBlurRender(radius: self.blurRadius)
             }
         }
     }
@@ -243,6 +287,7 @@ final class CustomBackgroundStore: ObservableObject {
         let normalized = Self.downsampledImage(image, maxDimension: 2200)
         guard let jpegData = Self.encodeJPEG(normalized, quality: 0.9) else { return }
         try? jpegData.write(to: Self.imageFileURL, options: .atomic)
+        hasStoredImageFile = true
         rawImage = normalized
         renderedBlurRadius = -1
         imageRevision += 1
@@ -273,6 +318,7 @@ final class CustomBackgroundStore: ObservableObject {
     func clearImage() {
         try? FileManager.default.removeItem(at: Self.imageFileURL)
         renderGeneration += 1
+        hasStoredImageFile = false
         rawImage = nil
         renderedImage = nil
         renderedBlurRadius = -1

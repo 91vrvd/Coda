@@ -14,6 +14,7 @@ final class LockScreenArtworkRequest {
     enum Payload: Sendable {
         case still(data: Data, useFaceFraming: Bool)
         case motion(videoURL: URL)
+        case squareMotion(videoURL: URL)
     }
 
     let id: UUID
@@ -33,6 +34,11 @@ final class LockScreenArtworkRequest {
     init(id: UUID, motionVideoURL: URL) {
         self.id = id
         self.payload = .motion(videoURL: motionVideoURL)
+    }
+
+    init(id: UUID, squareMotionVideoURL: URL) {
+        self.id = id
+        self.payload = .squareMotion(videoURL: squareMotionVideoURL)
     }
 
     @available(iOS 26.0, *)
@@ -55,6 +61,12 @@ final class LockScreenArtworkRequest {
                                 )
                             case .motion(let videoURL):
                                 return try await LockScreenArtworkStore.shared.prepareMotion(
+                                    videoURL: videoURL,
+                                    requestID: requestID,
+                                    onScreen: true
+                                )
+                            case .squareMotion(let videoURL):
+                                return try await LockScreenArtworkStore.shared.prepareSquareMotion(
                                     videoURL: videoURL,
                                     requestID: requestID,
                                     onScreen: true

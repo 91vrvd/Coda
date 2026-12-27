@@ -128,6 +128,14 @@ final class LocalAudioLibraryStore: ObservableObject {
     private var activeSecurityScopedURLs: [UUID: URL] = [:]
     private var itemsByID: [Int: LocalAudioItem] = [:]
     private var hasBootstrapped = false
+    private var indexRevision: UInt64 = 0
+    private static let persistenceQueue = DispatchQueue(label: "wow.caicai.coda.local-audio.io", qos: .utility)
+
+    /// Lightweight filesystem-only check so online playback never wakes the full local JSON index.
+    nonisolated static var hasSavedIndexFile: Bool {
+        let url = CodaDirectories.applicationSupport("LocalAudioLibrary").appendingPathComponent("local-audio-index.json")
+        return FileManager.default.fileExists(atPath: url.path)
+    }
 
     var tracks: [Track] { items.map(\.track) }
 
@@ -545,28 +553,51 @@ final class LocalAudioLibraryStore: ObservableObject {
     }
 
     private func loadPersistedState() {
-        if let data = try? Data(contentsOf: bookmarksFileURL),
-           let decoded = try? JSONDecoder().decode([LocalAudioFolderBookmark].self, from: data) {
-            folders = decoded
-        }
-        if let data = try? Data(contentsOf: indexFileURL),
-           let decoded = try? JSONDecoder().decode([LocalAudioItem].self, from: data) {
-            items = decoded
-            rebuildLookup()
+        let bookmarksURL = bookmarksFileURL
+        let indexURL = indexFileURL
+        let expectedRevision = indexRevision
+        Self.persistenceQueue.async { [weak self] in
+            let loadedFolders = (try? Data(contentsOf: bookmarksURL)).flatMap {
+                try? JSONDecoder().decode([LocalAudioFolderBookmark].self, from: $0)
+            }
+            let loadedItems = (try? Data(contentsOf: indexURL)).flatMap {
+                try? JSONDecoder().decode([LocalAudioItem].self, from: $0)
+            }
+            guard loadedFolders != nil || loadedItems != nil else { return }
+            let lookup = loadedItems.map { Dictionary(uniqueKeysWithValues: $0.map { ($0.id, $0) }) }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let loadedFolders, self.folders.isEmpty {
+                    self.folders = loadedFolders
+                }
+                if let loadedItems, let lookup, self.indexRevision == expectedRevision, self.items.isEmpty {
+                    self.items = loadedItems
+                    self.itemsByID = lookup
+                }
+            }
         }
     }
 
     private func saveIndex() {
-        if let data = try? JSONEncoder().encode(items) {
-            try? FileManager.default.createDirectory(at: indexFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: indexFileURL, options: .atomic)
+        indexRevision &+= 1
+        let snapshot = items
+        let targetURL = indexFileURL
+        Self.persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
         }
     }
 
     private func saveBookmarks() {
-        if let data = try? JSONEncoder().encode(folders) {
-            try? FileManager.default.createDirectory(at: bookmarksFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: bookmarksFileURL, options: .atomic)
+        let snapshot = folders
+        let targetURL = bookmarksFileURL
+        Self.persistenceQueue.async {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? FileManager.default.createDirectory(at: targetURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: targetURL, options: .atomic)
+            }
         }
     }
 }

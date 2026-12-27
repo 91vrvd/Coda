@@ -137,7 +137,7 @@ struct MergedCollectionLibraryBanner: View {
             HStack(spacing: 8) {
                 if !store.tracks.isEmpty {
                     Button {
-                        player.play(tracks: store.tracks, source: .none, isRecommendation: false)
+                        player.play(tracks: store.tracks, source: .none, context: .mergedFavorites, isRecommendation: false)
                     } label: {
                         Image(systemName: "play.fill")
                             .font(.system(size: 13, weight: .bold))
@@ -249,6 +249,7 @@ struct MergedCollectionDetailView: View {
                         tracks: filteredTracks,
                         rowIDs: filteredTracks.map { "\($0.provider.rawValue):\($0.id)" },
                         source: .none,
+                        context: selectedProvider == nil ? .mergedFavorites : nil,
                         playbackQueue: filteredTracks,
                         showsLikeButton: true
                     )
@@ -339,7 +340,7 @@ struct MergedCollectionDetailView: View {
         HStack(spacing: 10) {
             Button {
                 guard !filteredTracks.isEmpty else { return }
-                player.play(tracks: filteredTracks, source: .none, isRecommendation: false)
+                player.play(tracks: filteredTracks, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
             } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .font(.subheadline.weight(.semibold))
@@ -354,7 +355,7 @@ struct MergedCollectionDetailView: View {
             Button {
                 guard !filteredTracks.isEmpty else { return }
                 let shuffled = filteredTracks.shuffled()
-                player.play(tracks: shuffled, source: .none, isRecommendation: false)
+                player.play(tracks: shuffled, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
             } label: {
                 Label("随机", systemImage: "shuffle")
                     .font(.subheadline.weight(.semibold))

@@ -269,6 +269,24 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Controls the left-side feedback slot inside the native translucent iOS Lock Screen
+/// media card (`MPRemoteCommandCenter`), without adding a separate black Live Activity bar.
+enum LockScreenLeftActionStyle: String, CaseIterable, Identifiable, Sendable {
+    case likeAndModeMenu
+    case modeCycleOnly
+    case likeOnly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .likeAndModeMenu: return "喜欢 + 切换播放模式菜单（···）"
+        case .modeCycleOnly: return "一键切换随机 / 播放模式"
+        case .likeOnly: return "仅喜欢收藏（★）"
+        }
+    }
+}
+
 /// Where live synced lyrics are injected into AVRCP Now Playing metadata on car Bluetooth / Lock Screen.
 enum CarBluetoothLyricsMode: String, CaseIterable, Identifiable {
     case title
@@ -590,6 +608,9 @@ final class SettingsManager: ObservableObject {
         static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
         static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
         static let lockScreenFullScreenArtworkEnabled = "settings.lockScreenFullScreenArtworkEnabled"
+        static let unifiedPlaybackControlsEnabled = "settings.unifiedPlaybackControlsEnabled"
+        static let lockScreenLiveActivityControlsEnabled = "settings.lockScreenLiveActivityControlsEnabled.v2"
+        static let lockScreenLeftActionStyle = "settings.lockScreenLeftActionStyle"
         static let detailMotionCoversEnabled = "settings.detailMotionCoversEnabled"
         static let safariBarScrollCollapseEnabled = "settings.safariBarScrollCollapseEnabled"
         static let bluetoothDrivingTriggerMode = "settings.bluetoothDrivingTriggerMode"
@@ -1201,6 +1222,11 @@ final class SettingsManager: ObservableObject {
             if motionCoverEnabled && !oldValue {
                 MotionCoverStore.shared.clearNegativeCache()
             }
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
             NowPlayingManager.shared.reassertRemoteCommands()
         }
     }
@@ -1555,6 +1581,9 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("接收开发者远端公告与节日提示", oldValue, remoteAnnouncementsEnabled)
             UserDefaults.standard.set(remoteAnnouncementsEnabled, forKey: Keys.remoteAnnouncementsEnabled)
+            if !remoteAnnouncementsEnabled {
+                RemoteAnnouncementService.shared.cancelAutoCheck()
+            }
         }
     }
 
@@ -1653,6 +1682,33 @@ final class SettingsManager: ObservableObject {
     @Published var lyricShareCustomSignature: String {
         didSet {
             UserDefaults.standard.set(lyricShareCustomSignature, forKey: Keys.lyricShareCustomSignature)
+        }
+    }
+
+    /// True: Left quick playlist switcher + Right unified 5-mode icon (tap cycle / long-press menu).
+    /// False: Classic left shuffle + right repeat icon buttons.
+    @Published var unifiedPlaybackControlsEnabled: Bool {
+        didSet {
+            RunLog.setting("新版快捷歌单与统一播放模式按钮", oldValue, unifiedPlaybackControlsEnabled)
+            UserDefaults.standard.set(unifiedPlaybackControlsEnabled, forKey: Keys.unifiedPlaybackControlsEnabled)
+        }
+    }
+
+    /// Shows an optional extra black Live Activity card on the Lock Screen (default OFF so
+    /// the Dynamic Island stays clean with the system default cover + waveform).
+    @Published var lockScreenLiveActivityControlsEnabled: Bool {
+        didSet {
+            RunLog.setting("锁屏额外底部实时活动卡片", oldValue, lockScreenLiveActivityControlsEnabled)
+            UserDefaults.standard.set(lockScreenLiveActivityControlsEnabled, forKey: Keys.lockScreenLiveActivityControlsEnabled)
+        }
+    }
+
+    /// Left-side action inside the native translucent iOS Lock Screen Now Playing card.
+    @Published var lockScreenLeftActionStyle: LockScreenLeftActionStyle {
+        didSet {
+            RunLog.setting("锁屏透明播控栏左侧按钮", oldValue.rawValue, lockScreenLeftActionStyle.rawValue)
+            UserDefaults.standard.set(lockScreenLeftActionStyle.rawValue, forKey: Keys.lockScreenLeftActionStyle)
+            NowPlayingManager.shared.reassertRemoteCommands()
         }
     }
 
@@ -1938,6 +1994,9 @@ final class SettingsManager: ObservableObject {
             cellularPlaybackQuality = v
         }
         if let v = defaults.object(forKey: Keys.preferSpatialAudio) as? Bool { preferSpatialAudio = v }
+        if let v = defaults.object(forKey: Keys.unifiedPlaybackControlsEnabled) as? Bool { unifiedPlaybackControlsEnabled = v }
+        if let v = defaults.object(forKey: Keys.lockScreenLiveActivityControlsEnabled) as? Bool { lockScreenLiveActivityControlsEnabled = v }
+        if let v = defaults.string(forKey: Keys.lockScreenLeftActionStyle).flatMap(LockScreenLeftActionStyle.init) { lockScreenLeftActionStyle = v }
         if let v = defaults.string(forKey: Keys.sourceMode).flatMap(PlaybackSourceMode.init) { playbackSourceMode = v }
         if let v = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) { downloadQuality = v }
         if let v = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) { appearance = v }
@@ -2020,6 +2079,10 @@ final class SettingsManager: ObservableObject {
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
         embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         lockScreenFullScreenArtworkEnabled = defaults.object(forKey: Keys.lockScreenFullScreenArtworkEnabled) as? Bool ?? true
+        unifiedPlaybackControlsEnabled = defaults.object(forKey: Keys.unifiedPlaybackControlsEnabled) as? Bool ?? true
+        lockScreenLiveActivityControlsEnabled = defaults.object(forKey: Keys.lockScreenLiveActivityControlsEnabled) as? Bool ?? false
+        lockScreenLeftActionStyle = defaults.string(forKey: Keys.lockScreenLeftActionStyle)
+            .flatMap(LockScreenLeftActionStyle.init) ?? .likeAndModeMenu
         detailMotionCoversEnabled = defaults.object(forKey: Keys.detailMotionCoversEnabled) as? Bool ?? true
         safariBarScrollCollapseEnabled = defaults.object(forKey: Keys.safariBarScrollCollapseEnabled) as? Bool ?? true
         let legacyAutoDriving = defaults.object(forKey: Keys.autoDrivingModeOnBluetooth) as? Bool ?? true

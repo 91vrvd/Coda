@@ -445,9 +445,9 @@ final class AggregateRoamingService: ObservableObject {
     // MARK: - Playback Lifecycle & Streaming Startup
 
     /// Starts a fresh Cross-Platform Aggregate Roaming session.
-    /// Fetches all enabled lanes concurrently; the first ready lane begins playback immediately,
-    /// while remaining lanes merge seamlessly into the upcoming queue in weighted round-robin order.
-    func startRoaming(in player: PlayerService? = nil) async {
+    /// Fetches all enabled lanes concurrently; when `keepCurrentTrack == true` and a song is
+    /// already playing, replaces only the upcoming queue so playback never interrupts.
+    func startRoaming(in player: PlayerService? = nil, keepCurrentTrack: Bool = false) async {
         let player = player ?? PlayerService.shared
         guard !isLoading else { return }
         await refreshDirectoryIfNeeded(force: false)
@@ -478,12 +478,17 @@ final class AggregateRoamingService: ObservableObject {
         lastAutoExtendTrackID = nil
         qishuiFeedStates = [:]
 
+        let keepingCurrent = keepCurrentTrack ? player.currentTrack : nil
+        if let keepingCurrent {
+            playedTrackIDs.insert(keepingCurrent.id)
+        }
+
         let tasteBoost = SettingsManager.shared.aggregateRoamingTasteBoostEnabled
         let results = await fetchLanesConcurrently(
             lanes: lanes,
             taste: taste,
             tasteBoost: tasteBoost,
-            excludingTracks: [],
+            excludingTracks: keepingCurrent.map { [$0] } ?? [],
             earlyStart: { [weak self] firstBatch in
                 guard let self, self.sessionID == newSessionID, !firstBatch.isEmpty else { return }
                 let seedTracks = Array(firstBatch.prefix(6))
@@ -492,12 +497,16 @@ final class AggregateRoamingService: ObservableObject {
                 self.activeProviders = Array(Set(lanes.map(\.provider)))
                 self.totalTracksQueued = seedTracks.count
                 self.isActiveSession = true
-                player.play(
-                    tracks: seedTracks,
-                    source: .daily,
-                    context: .fm,
-                    isRecommendation: true
-                )
+                if let current = keepingCurrent ?? (keepCurrentTrack ? player.currentTrack : nil) {
+                    player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: seedTracks)
+                } else {
+                    player.play(
+                        tracks: seedTracks,
+                        source: .daily,
+                        context: .fm,
+                        isRecommendation: true
+                    )
+                }
             }
         )
 
@@ -538,7 +547,11 @@ final class AggregateRoamingService: ObservableObject {
             activeProviders = Array(Set(lanes.map(\.provider)))
             totalTracksQueued = merged.count
             isActiveSession = true
-            player.play(tracks: merged, source: .daily, context: .fm, isRecommendation: true)
+            if let current = keepingCurrent ?? (keepCurrentTrack ? player.currentTrack : nil) {
+                player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: merged)
+            } else {
+                player.play(tracks: merged, source: .daily, context: .fm, isRecommendation: true)
+            }
         } else {
             // Merge all remaining tracks from every lane into the tail after the currently playing song.
             let currentID = player.currentTrack?.id
@@ -1127,6 +1140,101 @@ final class AggregateRoamingService: ObservableObject {
                 fetchHomeSongs, fetchHomePlaylistTracks, fetchSimilar, fetchLikedShuffle
             ])
         }
+    }
+
+    /// Fetches personal recommendations strictly within a SINGLE music platform (e.g. NetEase
+    /// Personal FM/Daily, Kugou Daily/Recommended, QQ Personal FM/Daily, Qishui Personalized Feed)
+    /// without mixing in tracks from any other provider.
+    func fetchSinglePlatformPersonalRoaming(
+        provider: MusicProvider,
+        seedTrack: Track?,
+        excludingIDs: Set<Int>,
+        limit: Int = 20
+    ) async -> (tracks: [Track], label: String) {
+        var collected: [Track] = []
+        var seen = excludingIDs
+        var sourceLabel = "私人推荐"
+
+        func appendUnique(_ incoming: [Track]) {
+            for track in incoming {
+                guard track.provider == provider else { continue }
+                if seen.insert(track.id).inserted {
+                    collected.append(track)
+                    if collected.count >= limit { break }
+                }
+            }
+        }
+
+        if provider == .qishui,
+           let qishuiFeed = MusicProvider.qishui.platform as? any PlatformQishuiFeed {
+            let stateKey = "single:qishui"
+            let existingState = qishuiFeedStates[stateKey]
+                ?? QishuiFeedState(kind: .scene(.defaultRecommendation), startedAt: Int64(Date().timeIntervalSince1970))
+            if let page = try? await MusicProviderContext.scope(.qishui, {
+                try await qishuiFeed.continueQishuiFeed(
+                    existingState,
+                    excluding: [],
+                    played: recentQishuiPlayed
+                )
+            }), let tracks = try? PlatformCatalogStore.shared.tracks(page.songs) {
+                qishuiFeedStates[stateKey] = page.state
+                appendUnique(tracks)
+                sourceLabel = "汽水私人推荐"
+            }
+            return (Array(collected.prefix(limit)), sourceLabel)
+        }
+
+        // 1. Personal FM (preferred endless personal radio for NetEase / QQ / Kugou / etc.)
+        if provider.supports(.personalFM) {
+            for _ in 0..<2 {
+                if collected.count >= limit { break }
+                if let batch = try? await MusicProviderContext.scope(provider, {
+                    try await MusicLibrary.personalFM()
+                }), !batch.isEmpty {
+                    appendUnique(batch)
+                    sourceLabel = "私人 FM"
+                } else {
+                    break
+                }
+            }
+        }
+
+        // 2. Daily personalized songs
+        if collected.count < limit, provider.supports(.dailySongs) {
+            if let daily = try? await MusicProviderContext.scope(provider, {
+                try await MusicLibrary.dailyRecommendSongs()
+            }), !daily.isEmpty {
+                let before = collected.count
+                appendUnique(daily)
+                if before == 0 && !collected.isEmpty { sourceLabel = "每日私人推荐" }
+            }
+        }
+
+        // 3. Recommended songs
+        if collected.count < limit, provider.supports(.recommendedSongs) {
+            if let rec = try? await MusicProviderContext.scope(provider, {
+                try await MusicLibrary.capability((any PlatformRecommendedSongs).self).recommendedSongs()
+            }), !rec.isEmpty {
+                let before = collected.count
+                appendUnique(rec)
+                if before == 0 && !collected.isEmpty { sourceLabel = "个性推荐" }
+            }
+        }
+
+        // 4. Similar songs seeded by the current track on the same platform
+        if collected.count < limit,
+           provider.supports(.personalizedSuggestions),
+           let seedTrack, seedTrack.provider == provider, seedTrack.id > 0 {
+            if let sim = try? await MusicProviderContext.scope(provider, {
+                try await MusicLibrary.similarSongs(id: seedTrack.id, limit: 15)
+            }), !sim.isEmpty {
+                let before = collected.count
+                appendUnique(sim)
+                if before == 0 && !collected.isEmpty { sourceLabel = "相似推荐" }
+            }
+        }
+
+        return (Array(collected.prefix(limit)), sourceLabel)
     }
 
     private func pickSeedSongID(for provider: MusicProvider, likedIDs: Set<Int>, taste: UserTasteProfile) -> Int? {

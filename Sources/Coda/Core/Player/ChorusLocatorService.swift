@@ -96,11 +96,17 @@ final class ChorusLocatorService: ObservableObject {
     @Published private(set) var previewRemainingSeconds: Int?
     @Published private(set) var isFullSongOverrideForCurrentTrack = false
 
-    private var cache: [Int: ChorusSegment] = [:]
-    private var cacheOrder: [Int] = []
+    private struct ChorusCacheKey: Hashable {
+        let provider: String
+        let trackID: Int
+    }
+
+    private var cache: [ChorusCacheKey: ChorusSegment] = [:]
+    private var cacheOrder: [ChorusCacheKey] = []
     private let maxCacheSize = 256
     private var cancellables = Set<AnyCancellable>()
     private var resolveTask: Task<Void, Never>?
+    private var resolveGeneration: UInt64 = 0
     private var previewArmTask: Task<Void, Never>?
     private var previewTimer: Timer?
     private var isStarted = false
@@ -130,8 +136,15 @@ final class ChorusLocatorService: ObservableObject {
         activePreviewWindow != nil && previewRemainingSeconds != nil && !isFullSongOverrideForCurrentTrack
     }
 
+    private var needsAutomaticAnalysis: Bool {
+        let s = SettingsManager.shared
+        guard s.enhancedFeaturesEnabled else { return false }
+        return s.chorusPreviewModeEnabled || s.chorusHighlightStyle != .hidden
+    }
+
     func isPreviewApplicable(in player: PlayerService) -> Bool {
-        SettingsManager.shared.chorusPreviewModeEnabled
+        SettingsManager.shared.enhancedFeaturesEnabled
+            && SettingsManager.shared.chorusPreviewModeEnabled
             && previewScope.matches(isRecommendationPlayback: player.isRecommendationPlayback)
     }
 
@@ -143,19 +156,46 @@ final class ChorusLocatorService: ObservableObject {
 
         player.$currentTrack
             .sink { [weak self] track in
-                self?.scheduleResolve(track: track, lyrics: player.lyrics, duration: Self.effectiveDuration(track: track, playerDuration: player.duration))
+                guard let self else { return }
+                let matchingLyrics: ParsedLyrics? = (player.currentTrack?.id == track?.id && player.currentTrack?.provider == track?.provider)
+                    ? player.lyrics : nil
+                self.scheduleResolve(track: track, lyrics: matchingLyrics, duration: Self.effectiveDuration(track: track, playerDuration: player.duration))
             }
             .store(in: &cancellables)
 
         player.$lyrics
             .sink { [weak self] lyrics in
                 guard let self, let track = player.currentTrack else { return }
+                let key = Self.cacheKey(for: track)
                 // Upgrade estimated fallback with lyric-detected chorus once lyrics arrive,
                 // without overwriting a verified official chorus timestamp.
-                if self.cache[track.id]?.source == .official { return }
+                if self.cache[key]?.source == .official { return }
                 self.scheduleResolve(track: track, lyrics: lyrics, duration: Self.effectiveDuration(track: track, playerDuration: player.duration))
             }
             .store(in: &cancellables)
+
+        Publishers.Merge3(
+            settings.$enhancedFeaturesEnabled.map { _ in () }.eraseToAnyPublisher(),
+            settings.$chorusHighlightStyle.map { _ in () }.eraseToAnyPublisher(),
+            settings.$chorusPreviewModeEnabled.map { _ in () }.eraseToAnyPublisher()
+        )
+        .dropFirst()
+        .sink { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if !self.needsAutomaticAnalysis {
+                    self.resolveGeneration &+= 1
+                    self.resolveTask?.cancel()
+                    self.resolveTask = nil
+                    self.currentSegment = nil
+                    self.clearPreviewWindow()
+                } else if let track = player.currentTrack {
+                    let dur = Self.effectiveDuration(track: track, playerDuration: player.duration)
+                    self.scheduleResolve(track: track, lyrics: player.lyrics, duration: dur)
+                }
+            }
+        }
+        .store(in: &cancellables)
 
         player.$duration
             .removeDuplicates()
@@ -244,7 +284,14 @@ final class ChorusLocatorService: ObservableObject {
         if let current = currentSegment, current.trackID == trackID {
             return current
         }
-        return cache[trackID]
+        if let currentTrack = PlayerService.shared.currentTrack, currentTrack.id == trackID {
+            return cache[Self.cacheKey(for: currentTrack)]
+        }
+        return cache.first(where: { $0.key.trackID == trackID })?.value
+    }
+
+    private static func cacheKey(for track: Track) -> ChorusCacheKey {
+        ChorusCacheKey(provider: track.provider.rawValue, trackID: track.id)
     }
 
     /// Toggles automatic chorus-preview continuous playback on/off from any player or recommendation screen.
@@ -378,6 +425,7 @@ final class ChorusLocatorService: ObservableObject {
     ) {
         previewArmTask?.cancel()
         let trackID = track.id
+        let key = Self.cacheKey(for: track)
         previewArmTask = Task { @MainActor [weak self] in
             guard let self else { return }
             if waitForRefinement {
@@ -386,8 +434,8 @@ final class ChorusLocatorService: ObservableObject {
                 let maxWaitSteps = 15
                 for _ in 0..<maxWaitSteps {
                     if Task.isCancelled { return }
-                    if self.cache[trackID]?.source == .official { break }
-                    if self.cache[trackID]?.source == .lyrics && track.provider != .netease && self.resolveTask == nil { break }
+                    if self.cache[key]?.source == .official { break }
+                    if self.cache[key]?.source == .lyrics && track.provider != .netease && self.resolveTask == nil { break }
                     try? await Task.sleep(nanoseconds: 50_000_000)
                 }
             }
@@ -421,20 +469,21 @@ final class ChorusLocatorService: ObservableObject {
     }
 
     private func resolvedBestSegment(for track: Track, duration: TimeInterval, lyrics: ParsedLyrics?) -> ChorusSegment {
-        if let existing = segment(for: track.id),
+        let key = Self.cacheKey(for: track)
+        if let existing = cache[key],
            existing.source == .official || existing.source == .lyrics || existing.source == .audioEnergy {
             return existing
         }
         if let fromLyrics = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name) {
-            store(fromLyrics)
+            store(fromLyrics, for: key)
             currentSegment = fromLyrics
             return fromLyrics
         }
-        if let existing = segment(for: track.id) {
+        if let existing = cache[key] {
             return existing
         }
         let fallback = Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
-        store(fallback)
+        store(fallback, for: key)
         currentSegment = fallback
         return fallback
     }
@@ -510,47 +559,65 @@ final class ChorusLocatorService: ObservableObject {
 
     // MARK: - Resolution Pipeline
 
-    private func scheduleResolve(track: Track?, lyrics: ParsedLyrics?, duration: TimeInterval) {
+    private func scheduleResolve(track: Track?, lyrics: ParsedLyrics?, duration: TimeInterval, allowWhenDemandOff: Bool = false) {
+        resolveGeneration &+= 1
+        let gen = resolveGeneration
         resolveTask?.cancel()
         resolveTask = nil
-        guard let track else {
+        guard let track, duration > 10 else {
             currentSegment = nil
             return
         }
-        guard duration > 10 else {
+        guard allowWhenDemandOff || needsAutomaticAnalysis else {
             currentSegment = nil
             return
         }
 
+        let key = Self.cacheKey(for: track)
         // Instant hit if we already have an official verified chorus cached.
-        if let cached = cache[track.id], cached.source == .official {
+        if let cached = cache[key], cached.source == .official {
             currentSegment = cached
             return
         }
 
-        // Immediate offline structural lyric chorus or golden-section estimate so UI marker appears instantly.
-        let lyricMatch = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name)
-        let instant = lyricMatch ?? Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
-        if cache[track.id] == nil || (cache[track.id]?.source == .estimated && instant.source != .estimated) {
-            store(instant)
-            currentSegment = instant
-        } else if let existing = cache[track.id] {
+        // Publish estimated fallback immediately (or existing cached value) without blocking
+        // the main thread on O(N²) lyric repetition analysis.
+        let instantFallback = Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
+        if let existing = cache[key] {
             currentSegment = existing
+        } else {
+            store(instantFallback, for: key)
+            currentSegment = instantFallback
         }
 
         let trackID = track.id
         let trackTitle = track.name
         let trackArtist = track.artistNames
         let trackProvider = track.provider
-        let hadLyricMatch = lyricMatch != nil
         let snapshotLyrics = lyrics
 
         resolveTask = Task { [weak self] in
+            // Run fuzzy lyric repetition detection off the main thread.
+            let lyricMatch: ChorusSegment? = await Task.detached(priority: .utility) {
+                Self.detectFromLyrics(trackID: trackID, lyrics: snapshotLyrics, duration: duration, trackTitle: trackTitle)
+            }.value
+            guard !Task.isCancelled else { return }
+
+            if let lyricMatch {
+                await MainActor.run { [weak self] in
+                    guard let self, self.resolveGeneration == gen,
+                          let live = PlayerService.shared.currentTrack,
+                          live.id == trackID, live.provider == trackProvider else { return }
+                    if self.cache[key]?.source != .official {
+                        self.store(lyricMatch, for: key)
+                        self.currentSegment = lyricMatch
+                    }
+                }
+            }
+
+            let hadLyricMatch = lyricMatch != nil
+
             // 1. Official millisecond chorus lookup across ALL platforms:
-            //    - NetEase tracks query directly by song ID.
-            //    - Non-NetEase tracks (汽水 / 酷狗 / QQ / Spotify / 本地) strictly cross-match
-            //      on NetEase by (title + artist + duration ±4.5s, rejecting covers) to retrieve
-            //      human-locked `ugcLocked` official chorus timestamps!
             var official: ChorusSegment?
             if trackProvider == .netease && trackID > 0 {
                 official = await Self.fetchOfficialNeteaseChorus(songID: trackID, targetTrackID: trackID, duration: duration)
@@ -566,12 +633,12 @@ final class ChorusLocatorService: ObservableObject {
 
             if let official {
                 await MainActor.run { [weak self] in
-                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
+                    guard let self, self.resolveGeneration == gen,
+                          let live = PlayerService.shared.currentTrack,
+                          live.id == trackID, live.provider == trackProvider else { return }
                     let wasEstimated = (self.currentSegment?.source == .estimated)
-                    self.store(official)
+                    self.store(official, for: key)
                     self.currentSegment = official
-                    // If chorus-preview had already jumped on an estimated guess and official arrived
-                    // right after, smoothly refine to the verified official chorus start.
                     if wasEstimated,
                        self.activePreviewWindow?.trackID == trackID,
                        !self.isFullSongOverrideForCurrentTrack,
@@ -606,9 +673,11 @@ final class ChorusLocatorService: ObservableObject {
                ),
                !Task.isCancelled {
                 await MainActor.run { [weak self] in
-                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
-                    if self.cache[trackID]?.source != .official && self.cache[trackID]?.source != .lyrics {
-                        self.store(acoustic)
+                    guard let self, self.resolveGeneration == gen,
+                          let live = PlayerService.shared.currentTrack,
+                          live.id == trackID, live.provider == trackProvider else { return }
+                    if self.cache[key]?.source != .official && self.cache[key]?.source != .lyrics {
+                        self.store(acoustic, for: key)
                         self.currentSegment = acoustic
                     }
                     self.resolveTask = nil
@@ -617,22 +686,22 @@ final class ChorusLocatorService: ObservableObject {
             }
 
             await MainActor.run { [weak self] in
-                if self?.resolveTask != nil {
+                if self?.resolveGeneration == gen {
                     self?.resolveTask = nil
                 }
             }
         }
     }
 
-    private func store(_ segment: ChorusSegment) {
-        if cache[segment.trackID] == nil {
-            cacheOrder.append(segment.trackID)
+    private func store(_ segment: ChorusSegment, for key: ChorusCacheKey) {
+        if cache[key] == nil {
+            cacheOrder.append(key)
             if cacheOrder.count > maxCacheSize, let oldest = cacheOrder.first {
                 cacheOrder.removeFirst()
                 cache.removeValue(forKey: oldest)
             }
         }
-        cache[segment.trackID] = segment
+        cache[key] = segment
     }
 
     private static func effectiveDuration(track: Track?, playerDuration: TimeInterval) -> TimeInterval {
@@ -793,39 +862,57 @@ final class ChorusLocatorService: ObservableObject {
         guard let lines = lyrics?.lines, lines.count >= 6, duration > 25 else { return nil }
 
         let normalizedTitle = normalizeLine(MusicVideoMatchScorer.baseTitleWithoutParens(trackTitle))
-        var cleaned: [(time: TimeInterval, key: String)] = []
+        var cleaned: [(time: TimeInterval, key: String, charCount: Int, bigrams: [UInt32])] = []
         cleaned.reserveCapacity(lines.count)
         for line in lines {
             guard line.time.isFinite, line.time >= 0, line.time < duration - 4 else { continue }
             let norm = normalizeLine(line.text)
             guard norm.count >= 4, !isCreditLine(line.text), !isFillerAdLib(norm) else { continue }
-            cleaned.append((line.time, norm))
+            cleaned.append((line.time, norm, norm.count, sortedBigramHashes(norm)))
         }
         guard cleaned.count >= 6 else { return nil }
 
-        // Group structurally similar lines (exact OR bigram Dice >= 0.72) AND compute true distant
-        // recurrence count (only counting occurrences separated by >= 22 seconds so back-to-back
-        // verse repetitions or ad-libs never fool the chorus detector!).
+        // Precompute integer-hashed sorted bigram lists once per line and test each undirected
+        // pair (i < j) at most once, keeping the exact >=22s distant recurrence and >=20s
+        // deduplication semantics with zero heap Set allocations in the inner loop.
         let count = cleaned.count
-        var distantRecurrences = Array(repeating: 0, count: count)
-        var earliestMirrorIndex = Array(repeating: Int.max, count: count)
+        var distantTimesByLine = Array(repeating: [TimeInterval](), count: count)
+        var earliestMirrorIndex = Array(repeating: 0, count: count)
         for i in 0..<count {
-            var distantTimes: [TimeInterval] = [cleaned[i].time]
-            var firstIdx = i
-            for j in 0..<count where j != i {
-                if linesMatchForChorus(cleaned[i].key, cleaned[j].key) {
-                    if abs(cleaned[j].time - cleaned[i].time) >= 22.0 {
-                        // Avoid counting rapid duplicates inside the same chorus stanza twice
-                        if distantTimes.allSatisfy({ abs($0 - cleaned[j].time) >= 20.0 }) {
-                            distantTimes.append(cleaned[j].time)
-                        }
-                        firstIdx = min(firstIdx, j)
-                    }
-                }
-            }
-            distantRecurrences[i] = distantTimes.count
-            earliestMirrorIndex[i] = firstIdx
+            distantTimesByLine[i].append(cleaned[i].time)
+            earliestMirrorIndex[i] = i
         }
+        for i in 0..<count {
+            let ti = cleaned[i].time
+            let ki = cleaned[i].key
+            let ci = cleaned[i].charCount
+            let bi = cleaned[i].bigrams
+            guard (i + 1) < count else { break }
+            for j in (i + 1)..<count {
+                let tj = cleaned[j].time
+                guard abs(tj - ti) >= 22.0 else { continue }
+                let cj = cleaned[j].charCount
+                let minLen = min(ci, cj)
+                let maxLen = max(ci, cj)
+                guard Double(maxLen) <= Double(minLen) * 1.45 else { continue }
+                let matched: Bool
+                if ki == cleaned[j].key {
+                    matched = true
+                } else {
+                    matched = bigramDice(bi, cleaned[j].bigrams) >= 0.72
+                }
+                guard matched else { continue }
+                if distantTimesByLine[i].allSatisfy({ abs($0 - tj) >= 20.0 }) {
+                    distantTimesByLine[i].append(tj)
+                }
+                if distantTimesByLine[j].allSatisfy({ abs($0 - ti) >= 20.0 }) {
+                    distantTimesByLine[j].append(ti)
+                }
+                if i < earliestMirrorIndex[j] { earliestMirrorIndex[j] = i }
+                if j < earliestMirrorIndex[i] { earliestMirrorIndex[i] = j }
+            }
+        }
+        let distantRecurrences = distantTimesByLine.map(\.count)
 
         let minChorusTime = max(12.0, duration * 0.13)
         let maxChorusTime = min(duration - 16.0, duration * 0.75)
@@ -1018,28 +1105,51 @@ final class ChorusLocatorService: ObservableObject {
         return energies
     }
 
+    private nonisolated static func sortedBigramHashes(_ s: String) -> [UInt32] {
+        let scalars = Array(s.unicodeScalars)
+        guard scalars.count >= 2 else { return [] }
+        var out: [UInt32] = []
+        out.reserveCapacity(scalars.count - 1)
+        for i in 0..<(scalars.count - 1) {
+            let a = scalars[i].value
+            let b = scalars[i + 1].value
+            let h = (a &* 0x9E3779B1) ^ (b &* 0x85EBCA77) ^ (b >> 3)
+            out.append(h)
+        }
+        out.sort()
+        var unique: [UInt32] = []
+        unique.reserveCapacity(out.count)
+        for h in out where unique.last != h {
+            unique.append(h)
+        }
+        return unique
+    }
+
+    private nonisolated static func bigramDice(_ a: [UInt32], _ b: [UInt32]) -> Double {
+        guard !a.isEmpty, !b.isEmpty else { return 0 }
+        var i = 0
+        var j = 0
+        var common = 0
+        while i < a.count && j < b.count {
+            if a[i] == b[j] {
+                common += 1
+                i += 1
+                j += 1
+            } else if a[i] < b[j] {
+                i += 1
+            } else {
+                j += 1
+            }
+        }
+        return (2.0 * Double(common)) / Double(a.count + b.count)
+    }
+
     private nonisolated static func linesMatchForChorus(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
         let minLen = min(a.count, b.count)
         let maxLen = max(a.count, b.count)
         guard minLen >= 4, Double(maxLen) <= Double(minLen) * 1.45 else { return false }
-        let ba = bigrams(a)
-        let bb = bigrams(b)
-        guard !ba.isEmpty, !bb.isEmpty else { return false }
-        let intersection = ba.intersection(bb).count
-        let dice = (2.0 * Double(intersection)) / Double(ba.count + bb.count)
-        return dice >= 0.72
-    }
-
-    private nonisolated static func bigrams(_ s: String) -> Set<String> {
-        let chars = Array(s)
-        guard chars.count >= 2 else { return [] }
-        var out: Set<String> = []
-        out.reserveCapacity(chars.count - 1)
-        for i in 0..<(chars.count - 1) {
-            out.insert(String(chars[i...i + 1]))
-        }
-        return out
+        return bigramDice(sortedBigramHashes(a), sortedBigramHashes(b)) >= 0.72
     }
 
     private nonisolated static func isFillerAdLib(_ normalized: String) -> Bool {

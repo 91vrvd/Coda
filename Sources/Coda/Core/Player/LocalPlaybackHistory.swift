@@ -158,7 +158,9 @@ final class LocalHistoryRecorder {
     private let now: () -> Date
     private let isLoggingEnabled: () -> Bool
     private var track: Track?
-    private var listening = PlaybackListeningAccumulator()
+    private var historyListening = PlaybackListeningAccumulator()
+    private var statsListening = PlaybackListeningAccumulator()
+    private var wasStatsEnabled = false
     private var recorded = false
     private var event: ListeningEvent?
     private var loggedSeconds: TimeInterval = 0
@@ -181,7 +183,9 @@ final class LocalHistoryRecorder {
         guard self.track?.id != track.id else { return }
         finish()
         self.track = track
-        listening = PlaybackListeningAccumulator()
+        historyListening = PlaybackListeningAccumulator()
+        statsListening = PlaybackListeningAccumulator()
+        wasStatsEnabled = isLoggingEnabled()
         recorded = false
         event = nil
         loggedSeconds = 0
@@ -189,19 +193,39 @@ final class LocalHistoryRecorder {
 
     func sample(position: TimeInterval, advancing: Bool) {
         guard let track else { return }
-        listening.sample(position: position, advancing: advancing, uptime: clock())
-        guard listening.seconds >= 0.25 else { return }
-        if event == nil {
-            event = ListeningEvent(id: UUID(), trackID: track.id, startedAt: now(), seconds: 0, duration: track.duration)
-        }
-        if !recorded {
+        let uptime = clock()
+        historyListening.sample(position: position, advancing: advancing, uptime: uptime)
+        if historyListening.seconds >= 0.25 && !recorded {
             recorded = true
             history.record(track)
         }
-        if listening.seconds - loggedSeconds >= Self.logInterval { logListening() }
+
+        let statsOn = isLoggingEnabled()
+        if statsOn {
+            if !wasStatsEnabled {
+                // Re-enabled mid-track: start counting cleanly from NOW without backfilling muted time.
+                statsListening.discontinuity()
+                wasStatsEnabled = true
+            }
+            statsListening.sample(position: position, advancing: advancing, uptime: uptime)
+            if statsListening.seconds >= 0.25, event == nil {
+                event = ListeningEvent(id: UUID(), trackID: track.id, startedAt: now(), seconds: 0, duration: track.duration)
+            }
+            if statsListening.seconds - loggedSeconds >= Self.logInterval {
+                logListening(forceAuthorized: true)
+            }
+        } else if wasStatsEnabled {
+            // Turned off mid-track: flush authorized listening first, then break accumulator continuity.
+            logListening(forceAuthorized: true)
+            wasStatsEnabled = false
+            statsListening.discontinuity()
+        }
     }
 
-    func discontinuity() { listening.discontinuity() }
+    func discontinuity() {
+        historyListening.discontinuity()
+        statsListening.discontinuity()
+    }
 
     /// Saves the listening so far without ending the play, before the app may be suspended.
     func checkpoint() { logListening() }
@@ -210,14 +234,15 @@ final class LocalHistoryRecorder {
         logListening()
         track = nil
         event = nil
+        wasStatsEnabled = false
     }
 
-    private func logListening() {
-        guard isLoggingEnabled() else { return }
-        guard let track, var event, listening.seconds > loggedSeconds else { return }
-        event.seconds = listening.seconds
+    private func logListening(forceAuthorized: Bool = false) {
+        guard forceAuthorized || isLoggingEnabled() else { return }
+        guard let track, var event, statsListening.seconds > loggedSeconds else { return }
+        event.seconds = statsListening.seconds
         self.event = event
-        loggedSeconds = listening.seconds
+        loggedSeconds = statsListening.seconds
         log.record(event, track: track)
     }
 }

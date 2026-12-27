@@ -37,18 +37,66 @@ actor LockScreenArtworkVideoEncoder {
         return preview
     }
 
+    func squarePreviewData(fromVideoAt videoURL: URL) async throws -> Data {
+        try Task.checkCancellation()
+        let asset = AVURLAsset(url: videoURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .positiveInfinity
+        generator.requestedTimeToleranceAfter = .positiveInfinity
+        let (cgImage, _) = try await generator.image(at: .zero)
+        try Task.checkCancellation()
+        let ciImage = CIImage(cgImage: cgImage)
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+              let preview = context.pngRepresentation(
+                of: cropped(ciImage, detection: .center, targetSize: CGSize(width: 1_080, height: 1_080)),
+                format: .RGBA8,
+                colorSpace: colorSpace,
+                options: [:]
+              ) else {
+            throw URLError(.cannotDecodeContentData)
+        }
+        return preview
+    }
+
     /// Conforms a real Apple Music motion cover `.mp4` for the iOS 26+ Lock Screen 3:4 animated
     /// artwork slot (#28):
-    /// - If the source is already a portrait ~3:4 MP4, copies it directly with zero re-encoding.
-    /// - If the source is 1:1 square or another ratio, center-crops into a smooth 1080×1440 3:4
-    ///   H.264 `.mp4` using hardware-accelerated `AVAssetExportSession` so the Lock Screen animates.
+    /// - If the source is already a silent portrait ~3:4 MP4, copies it directly with zero re-encoding.
+    /// - Otherwise, center-crops into a clean silent 1080×1440 3:4 H.264 `.mp4` using
+    ///   hardware-accelerated `AVAssetExportSession` so MediaRemote accepts and loops it.
     func conformMotionVideo(from sourceURL: URL, to outputURL: URL) async throws {
+        try await conformVideo(
+            from: sourceURL,
+            to: outputURL,
+            targetSize: CGSize(width: 1_080, height: 1_440),
+            passthroughAspectRange: 0.68...0.82
+        )
+    }
+
+    /// Conforms a real Apple Music motion cover `.mp4` for the iOS 26+ 1:1 animated artwork slot
+    /// (Lock Screen compact card / StandBy).
+    func conformSquareMotionVideo(from sourceURL: URL, to outputURL: URL) async throws {
+        try await conformVideo(
+            from: sourceURL,
+            to: outputURL,
+            targetSize: CGSize(width: 1_080, height: 1_080),
+            passthroughAspectRange: 0.92...1.08
+        )
+    }
+
+    private func conformVideo(
+        from sourceURL: URL,
+        to outputURL: URL,
+        targetSize: CGSize,
+        passthroughAspectRange: ClosedRange<CGFloat>
+    ) async throws {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: sourceURL)
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         guard let sourceTrack = videoTracks.first else {
             throw URLError(.cannotDecodeContentData)
         }
+        let audioTracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
         let naturalSize = try await sourceTrack.load(.naturalSize)
         let preferredTransform = try await sourceTrack.load(.preferredTransform)
         let duration = try await asset.load(.duration)
@@ -60,8 +108,11 @@ actor LockScreenArtworkVideoEncoder {
         }
 
         let aspect = displayWidth / displayHeight
-        // Apple Music tall motion covers are natively ~3:4 (0.75). Copy verbatim when already 3:4.
-        if (0.68...0.82).contains(aspect), sourceURL.pathExtension.lowercased() == "mp4" {
+        // Only copy verbatim when container is MP4, aspect matches, and there is no audio track
+        // (MediaRemote can reject animated artwork assets carrying audio tracks).
+        if passthroughAspectRange.contains(aspect),
+           sourceURL.pathExtension.lowercased() == "mp4",
+           audioTracks.isEmpty {
             if FileManager.default.fileExists(atPath: outputURL.path) {
                 try? FileManager.default.removeItem(at: outputURL)
             }
@@ -69,8 +120,6 @@ actor LockScreenArtworkVideoEncoder {
             return
         }
 
-        // Square (1:1) or wider motion video: center-crop into crisp 3:4 (1080×1440) MP4.
-        let targetSize = CGSize(width: 1_080, height: 1_440)
         let composition = AVMutableComposition()
         guard let compTrack = composition.addMutableTrack(
             withMediaType: .video,
@@ -171,6 +220,7 @@ actor LockScreenArtworkVideoEncoder {
             let buffer = try pixelBuffer(for: image)
             try await receiver.append(buffer, with: CMTime(value: Int64(frame), timescale: 2))
         }
+        writer.endSession(atSourceTime: CMTime(value: 2, timescale: 2))
         receiver.finish()
         await writer.finishWriting()
         try Task.checkCancellation()
@@ -179,11 +229,12 @@ actor LockScreenArtworkVideoEncoder {
         }
     }
 
-    private func cropped(_ image: CIImage, detection: ArtworkFraming.Detection) -> CIImage {
+    private func cropped(_ image: CIImage, detection: ArtworkFraming.Detection, targetSize: CGSize? = nil) -> CIImage {
+        let outSize = targetSize ?? size
         let bounds = image.extent
         let rect = ArtworkFraming.cropRect(
             imageSize: bounds.size,
-            targetAspect: size.width / size.height,
+            targetAspect: outSize.width / outSize.height,
             detection: detection
         )
         let ciRect = CGRect(
@@ -192,12 +243,12 @@ actor LockScreenArtworkVideoEncoder {
             width: rect.width,
             height: rect.height
         )
-        let scale = size.width / rect.width
+        let scale = outSize.width / rect.width
         return image
             .cropped(to: ciRect)
             .transformed(by: CGAffineTransform(translationX: -ciRect.minX, y: -ciRect.minY))
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .cropped(to: CGRect(origin: .zero, size: size))
+            .cropped(to: CGRect(origin: .zero, size: outSize))
     }
 
     private func framedDetection(data: Data) -> ArtworkFraming.Detection {

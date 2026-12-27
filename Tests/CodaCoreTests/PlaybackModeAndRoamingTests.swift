@@ -19,14 +19,14 @@ private func makeTrack(
     return try JSONDecoder().decode(Track.self, from: JSONSerialization.data(withJSONObject: payload))
 }
 
-@Suite("Unified 7-mode playback and smart roaming")
+@Suite("Unified 5-mode playback and smart roaming")
 struct PlaybackModeAndRoamingTests {
-    @Test func allSevenModesAreMutuallyExclusiveAndCycleCleanly() {
+    @Test func allFiveModesAreMutuallyExclusiveAndMigrateLegacyValues() {
         let all = PlaybackMode.allCases
-        #expect(all.count == 7)
-        #expect(Set(all.map(\.rawValue)).count == 7)
-        #expect(Set(all.map(\.displayName)).count == 7)
-        #expect(Set(all.map(\.symbolName)).count == 7)
+        #expect(all.count == 5)
+        #expect(Set(all.map(\.rawValue)).count == 5)
+        #expect(Set(all.map(\.displayName)).count == 5)
+        #expect(Set(all.map(\.symbolName)).count == 5)
 
         // Legacy migration maps cleanly
         #expect(PlaybackMode(migratingRepeat: .off, shuffled: false, isFM: false) == .sequential)
@@ -34,6 +34,11 @@ struct PlaybackModeAndRoamingTests {
         #expect(PlaybackMode(migratingRepeat: .one, shuffled: false, isFM: false) == .singleLoop)
         #expect(PlaybackMode(migratingRepeat: .off, shuffled: true, isFM: false) == .shuffle)
         #expect(PlaybackMode(migratingRepeat: .all, shuffled: false, isFM: true) == .roaming)
+
+        // Removed 7-mode values migrate cleanly
+        #expect(PlaybackMode.fromPersisted("libraryShuffle") == .shuffle)
+        #expect(PlaybackMode.fromPersisted("stopAfterCurrent") == .sequential)
+        #expect(PlaybackMode.fromPersisted("roaming") == .roaming)
 
         // Cycle visits every mode once and wraps back
         var cursor: PlaybackMode = all[0]
@@ -46,21 +51,7 @@ struct PlaybackModeAndRoamingTests {
         #expect(cursor == all[0])
     }
 
-    @Test func stopAfterCurrentStopsOnlyOnNaturalEnd() {
-        let naturalEnd = PlaybackAdvancePlan.next(
-            queueCount: 5, currentIndex: 1, hasPlayNext: true, isFM: false,
-            offlineHasCandidates: false, playbackMode: .stopAfterCurrent,
-            userInitiated: false, qishuiFeed: nil, isLoadingQishuiFeed: false
-        )
-        #expect(naturalEnd == .endOfQueue)
-
-        let manualNext = PlaybackAdvancePlan.next(
-            queueCount: 5, currentIndex: 1, hasPlayNext: false, isFM: false,
-            offlineHasCandidates: false, playbackMode: .stopAfterCurrent,
-            userInitiated: true, qishuiFeed: nil, isLoadingQishuiFeed: false
-        )
-        #expect(manualNext == .queue(index: 2))
-
+    @Test func advanceRulesHandleSequentialLoopAndShuffleWrap() {
         let sequentialEnd = PlaybackAdvancePlan.next(
             queueCount: 3, currentIndex: 2, hasPlayNext: false, isFM: false,
             offlineHasCandidates: false, playbackMode: .sequential,
@@ -68,33 +59,31 @@ struct PlaybackModeAndRoamingTests {
         )
         #expect(sequentialEnd == .endOfQueue)
 
+        let listLoopWrap = PlaybackAdvancePlan.next(
+            queueCount: 3, currentIndex: 2, hasPlayNext: false, isFM: false,
+            offlineHasCandidates: false, playbackMode: .listLoop,
+            userInitiated: false, qishuiFeed: nil, isLoadingQishuiFeed: false
+        )
+        #expect(listLoopWrap == .queue(index: 0))
+
         let shuffleWrap = PlaybackAdvancePlan.next(
             queueCount: 3, currentIndex: 2, hasPlayNext: false, isFM: false,
             offlineHasCandidates: false, playbackMode: .shuffle,
             userInitiated: false, qishuiFeed: nil, isLoadingQishuiFeed: false
         )
         #expect(shuffleWrap == .queue(index: 0))
-
-        let libShuffleWrap = PlaybackAdvancePlan.next(
-            queueCount: 3, currentIndex: 2, hasPlayNext: false, isFM: false,
-            offlineHasCandidates: false, playbackMode: .libraryShuffle,
-            userInitiated: false, qishuiFeed: nil, isLoadingQishuiFeed: false
-        )
-        #expect(libShuffleWrap == .queue(index: 0))
     }
 
     @Test func reshuffledCycleDeduplicatesAndAvoidsBackToBackRepeat() throws {
         let queue = try [
             makeTrack(1), makeTrack(2), makeTrack(1), makeTrack(3), makeTrack(4)
         ]
-        // Keep current track pinned at index 0
         let keepFirst = try makeTrack(3)
         let kept = PlaybackQueuePlan.reshuffledCycle(from: queue, keepingFirst: keepFirst)
         #expect(kept.first?.id == 3)
         #expect(kept.count == 4)
         #expect(Set(kept.map(\.id)) == [1, 2, 3, 4])
 
-        // Avoid repeating the song that just ended across multiple random rounds
         for _ in 0..<25 {
             let nextCycle = PlaybackQueuePlan.reshuffledCycle(from: queue, avoidingFirstID: 2, keepingFirst: nil)
             #expect(nextCycle.count == 4)
@@ -133,7 +122,6 @@ struct PlaybackModeAndRoamingTests {
         #expect(recs.count == 4)
         #expect(recs[0].id == sameArtist.id)
         #expect(recs[1].id == crossFav.id)
-        // Skipped and recently played tracks are pushed to the back
         let tailIDs = Set(recs.suffix(2).map(\.id))
         #expect(tailIDs == [skippedTrack.id, recentTrack.id])
     }
@@ -153,49 +141,94 @@ struct PlaybackModeAndRoamingTests {
             automaticOrder: false,
             isFM: false,
             progress: 42,
-            playbackMode: PlaybackMode.stopAfterCurrent.rawValue,
+            playbackMode: PlaybackMode.roaming.rawValue,
             activePlaylistTitle: "我的收藏",
             activePlaylistID: "builtin:favorites"
         )
         let encoded = try JSONEncoder().encode(session)
         let decoded = try JSONDecoder().decode(PlaybackSession.self, from: encoded)
-        #expect(decoded.playbackMode == "stopAfterCurrent")
+        #expect(decoded.playbackMode == "roaming")
         #expect(decoded.activePlaylistTitle == "我的收藏")
         #expect(decoded.activePlaylistID == "builtin:favorites")
 
-        // Strip new fields to simulate an older checkpoint on disk
         var raw = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         raw.removeValue(forKey: "playbackMode")
         raw.removeValue(forKey: "activePlaylistTitle")
         raw.removeValue(forKey: "activePlaylistID")
         let legacyDecoded = try JSONDecoder().decode(PlaybackSession.self, from: JSONSerialization.data(withJSONObject: raw))
         #expect(legacyDecoded.playbackMode == nil)
-        #expect(legacyDecoded.activePlaylistTitle == nil)
         #expect(legacyDecoded.progress == 42)
     }
 
-    @Test func widgetPredictAdjacentHonorsAllSevenModes() throws {
+    @Test func widgetPredictAdjacentHonorsAllFiveModes() throws {
         let queue = try [makeTrack(1), makeTrack(2), makeTrack(3)]
-        let stopPred = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, playbackMode: .stopAfterCurrent)
-        #expect(stopPred.prev?.id == 1)
-        #expect(stopPred.next == nil)
-        #expect(stopPred.repeatModeCode == 0)
-
         let singlePred = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, playbackMode: .singleLoop)
         #expect(singlePred.next?.id == 2)
         #expect(singlePred.repeatModeCode == 2)
 
+        // activeQueue is already ordered for roaming & shuffle, so next/prev predict exact tracks
         let roamPred = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, playbackMode: .roaming)
-        #expect(roamPred.prev == nil)
-        #expect(roamPred.next == nil)
+        #expect(roamPred.prev?.id == 1)
+        #expect(roamPred.next?.id == 3)
 
-        let libShufflePred = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, playbackMode: .libraryShuffle)
-        #expect(libShufflePred.prev == nil)
-        #expect(libShufflePred.next == nil)
+        let shufflePred = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 1, playbackMode: .shuffle)
+        #expect(shufflePred.prev?.id == 1)
+        #expect(shufflePred.next?.id == 3)
+        #expect(shufflePred.repeatModeCode == 1)
 
         let loopWrap = WidgetSyncBridge.predictAdjacentTracks(queue: queue, currentIndex: 2, playbackMode: .listLoop)
         #expect(loopWrap.prev?.id == 2)
         #expect(loopWrap.next?.id == 1)
         #expect(loopWrap.repeatModeCode == 1)
+    }
+
+    @Test func stableCoverFileNameIsDeterministicAndCollisionFree() {
+        let a1 = WidgetSyncBridge.stableCoverFileName(for: "https://example.com/a.jpg")
+        let a2 = WidgetSyncBridge.stableCoverFileName(for: "https://example.com/a.jpg")
+        let b1 = WidgetSyncBridge.stableCoverFileName(for: "https://example.com/b.jpg")
+        #expect(a1 == a2)
+        #expect(a1 != b1)
+        #expect(a1.hasPrefix("art-") && a1.hasSuffix(".jpg"))
+    }
+
+    @Test func roamingScopeRoutesSinglePlatformAndMergedFavoritesCorrectly() throws {
+        func makeProviderTrack(_ id: Int, provider: MusicProvider) -> Track {
+            let song = ProviderSong(
+                id: id, name: "Song \(id)", artists: "Artist", album: "Album",
+                coverURL: nil, duration: 180, reference: .init(source: provider),
+                fee: 0
+            )
+            return Track(
+                id: id, song: song,
+                artists: [ArtistRef(id: id * 10, name: "Artist")],
+                album: AlbumRef(id: id * 100, name: "Album", picUrl: nil)
+            )
+        }
+
+        let neTrack = makeProviderTrack(101, provider: .netease)
+        let kgTrack = makeProviderTrack(202, provider: .kugou)
+        let qqTrack = makeProviderTrack(303, provider: .qq)
+        let qsTrack = makeProviderTrack(404, provider: .qishui)
+
+        // Single-platform tracks/playlists stay strictly inside their own platform
+        let nePlaylist = ActivePlaylistDescriptor(id: "playlist:1", kind: .userPlaylist, title: "网易云歌单", providerRaw: MusicProvider.netease.rawValue)
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: nePlaylist, currentTrack: neTrack, queue: [neTrack], fallbackProvider: .qq) == .singlePlatform(.netease))
+
+        let kgPlaylist = ActivePlaylistDescriptor(id: "playlist:2", kind: .userPlaylist, title: "酷狗歌单", providerRaw: MusicProvider.kugou.rawValue)
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: kgPlaylist, currentTrack: kgTrack, queue: [kgTrack], fallbackProvider: .netease) == .singlePlatform(.kugou))
+
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: nil, currentTrack: qqTrack, queue: [qqTrack], fallbackProvider: .netease) == .singlePlatform(.qq))
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: nil, currentTrack: qsTrack, queue: [qsTrack], fallbackProvider: .netease) == .singlePlatform(.qishui))
+
+        // Merged favorites playlist ALWAYS routes to cross-platform aggregate roaming even if current song is NetEase
+        let mergedDesc = ActivePlaylistDescriptor.mergedFavorites(count: 20)
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: mergedDesc, currentTrack: neTrack, queue: [neTrack], fallbackProvider: .netease) == .crossPlatformAggregate)
+
+        // Generic favorites descriptor with mixed multi-provider queue also routes to aggregate roaming
+        let genericFav = ActivePlaylistDescriptor.favorites(count: 2)
+        #expect(MusicRoamingEngine.resolveRoamingScope(activePlaylist: genericFav, currentTrack: neTrack, queue: [neTrack, kgTrack], fallbackProvider: .netease) == .crossPlatformAggregate)
+
+        // LockScreenLeftActionStyle options integrity
+        #expect(LockScreenLeftActionStyle.allCases == [.likeAndModeMenu, .modeCycleOnly, .likeOnly])
     }
 }

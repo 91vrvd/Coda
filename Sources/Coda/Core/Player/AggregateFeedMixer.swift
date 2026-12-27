@@ -372,22 +372,72 @@ struct UserTasteProfile: Sendable {
     }
 
     /// Prevents the same primary artist from appearing twice in a row when alternatives exist.
-    nonisolated static func spreadConsecutiveArtists(_ tracks: [Track]) -> [Track] {
-        guard tracks.count > 2 else { return tracks }
-        var remaining = tracks
+    /// Precomputes each track's artist key once and picks from per-artist FIFO queues so
+    /// single-artist libraries stay near-linear and honor an optional prefix `limit`.
+    nonisolated static func spreadConsecutiveArtists(_ tracks: [Track], limit: Int? = nil) -> [Track] {
+        let targetCount = max(0, min(tracks.count, limit ?? tracks.count))
+        guard targetCount > 0 else { return [] }
+        guard tracks.count > 2 else { return Array(tracks.prefix(targetCount)) }
+
+        var buckets: [String: [Int]] = [:]
+        var bucketHead: [String: Int] = [:]
+        var bucketOrder: [String] = []
+        buckets.reserveCapacity(min(tracks.count, 64))
+
+        for (index, track) in tracks.enumerated() {
+            let key = primaryArtistKey(track)
+            if buckets[key] == nil {
+                bucketOrder.append(key)
+                bucketHead[key] = 0
+                buckets[key] = [index]
+            } else {
+                buckets[key]!.append(index)
+            }
+        }
+
+        // Fast path: if only one artist exists, just return the prefix in original rank order.
+        if bucketOrder.count == 1 {
+            return Array(tracks.prefix(targetCount))
+        }
+
+        // Maintain active artist keys ordered by their current head track's original rank.
+        var active = bucketOrder.sorted { (buckets[$0]![0]) < (buckets[$1]![0]) }
         var result: [Track] = []
-        result.reserveCapacity(tracks.count)
+        result.reserveCapacity(targetCount)
         var lastArtistKey = ""
 
-        while !remaining.isEmpty {
-            if let nextIdx = remaining.firstIndex(where: { primaryArtistKey($0) != lastArtistKey || lastArtistKey.isEmpty }) {
-                let picked = remaining.remove(at: nextIdx)
-                lastArtistKey = primaryArtistKey(picked)
-                result.append(picked)
+        while result.count < targetCount && !active.isEmpty {
+            let pickPos: Int
+            if !lastArtistKey.isEmpty, active.count > 1, active[0] == lastArtistKey {
+                pickPos = 1
             } else {
-                let picked = remaining.removeFirst()
-                lastArtistKey = primaryArtistKey(picked)
-                result.append(picked)
+                pickPos = 0
+            }
+            let key = active.remove(at: pickPos)
+            let head = bucketHead[key] ?? 0
+            let list = buckets[key]!
+            let trackIndex = list[head]
+            result.append(tracks[trackIndex])
+            lastArtistKey = key
+
+            let nextHead = head + 1
+            if nextHead < list.count {
+                bucketHead[key] = nextHead
+                let nextRank = list[nextHead]
+                // Binary search insertion to keep `active` sorted by next head rank.
+                var lo = 0
+                var hi = active.count
+                while lo < hi {
+                    let mid = (lo + hi) / 2
+                    let midKey = active[mid]
+                    let midRank = buckets[midKey]![bucketHead[midKey]!]
+                    if midRank < nextRank {
+                        lo = mid + 1
+                    } else {
+                        hi = mid
+                    }
+                }
+                active.insert(key, at: lo)
             }
         }
         return result
