@@ -1,33 +1,33 @@
 {
-  "id": "2026-12-27-v160-tv-live-feedback",
+  "id": "2026-12-28-v161-mv-hotfix",
   "enabled": true,
-  "badge": "新版本上线 · TV 已适配",
-  "title": "新版本已上线（含 Android TV 适配），欢迎反馈",
-  "message": "Coda 7obu 增强版 v1.6.0 新版本已正式上线！\n\n📺 安卓端现已内置主流 Android TV / 电视盒子 / 投影仪大屏遥控适配（小米、雷鸟/TCL、索尼、海信、创维、当贝、极米、芝杜、Shield、Fire TV 等），手机和电视共用同一个 APK，支持遥控器五向键、客厅全屏滚动歌词与手机免打字同步账号插件。\n\n🐛 如果大家在使用中发现任何 Bug 或有改进建议，欢迎直接去 GitHub 提交问题，都会在下一个版本更新中解决。\n\n🪟🤖 特别说明：因为作者暂时没有 Windows、Android 手机和电视真机设备，这两端如果遇到 Bug，欢迎点下方按钮前往「Windows / 安卓端反馈 Bug」提交问题，附上截图或步骤能帮作者更快修好！",
-  "ctaTitle": "Mac / 苹果端反馈 Bug",
-  "ctaURL": "https://github.com/91vrvd/Coda/issues",
-  "secondaryCTATitle": "Windows / 安卓端反馈 Bug",
-  "secondaryCTAURL": "https://github.com/91vrvd/Coda-CrossPlatform/issues",
+  "badge": "紧急修复 · v1.6.1",
+  "title": "不好意思打扰大家了 · 紧急修复 MV 无法播放（v1.6.1）",
+  "message": "不好意思，确实打扰大家了！刚收到大家反馈并紧急修复了一个 MV 无法播放的严重问题，现已推出最新版本 v1.6.1。\n\n🎬 如果你的 MV 一直播不了（总是提示「暂无官方 MV」），请直接下载更新到最新版本 v1.6.1：\n• 公开版现已开箱即用支持多平台高清 MV，无需更换任何社区插件，在设置里打开「多平台 MV」即可播放；\n• 同步修好了 Spotify / Apple Music 繁体歌名与歌手名、双语标题（如《最伟大的作品 / Greatest Works of Art》）以及安卓端酷狗/QQ MV 的解析匹配问题。\n\n🐛 大家平时使用中遇到任何问题或 Bug，欢迎直接发到 GitHub，作者看到都会第一时间修复！",
+  "ctaTitle": "下载苹果版 v1.6.1",
+  "ctaURL": "https://github.com/91vrvd/Coda/releases/tag/v1.6.1",
+  "secondaryCTATitle": "有问题发给 GitHub",
+  "secondaryCTAURL": "https://github.com/91vrvd/Coda/issues",
   "dismissTitle": "我知道了",
   "actions": [
     {
-      "title": "Mac / 苹果端反馈 Bug",
-      "url": "https://github.com/91vrvd/Coda/issues",
-      "icon": "exclamationmark.bubble.fill",
+      "title": "下载苹果版 v1.6.1（iOS / Mac）",
+      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.6.1",
+      "icon": "arrow.down.circle.fill",
       "style": "primary",
       "dismissOnTap": false
     },
     {
-      "title": "Windows / 安卓端反馈 Bug",
-      "url": "https://github.com/91vrvd/Coda-CrossPlatform/issues",
+      "title": "下载 Win / 安卓版 v1.6.1",
+      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/latest",
       "icon": "desktopcomputer",
       "style": "secondary",
       "dismissOnTap": false
     },
     {
-      "title": "关注作者 GitHub 主页",
-      "url": "https://github.com/91vrvd",
-      "icon": "person.crop.circle.badge.plus",
+      "title": "有问题发给 GitHub（都会修复）",
+      "url": "https://github.com/91vrvd/Coda/issues",
+      "icon": "exclamationmark.bubble.fill",
       "style": "secondary",
       "dismissOnTap": false
     }
