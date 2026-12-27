@@ -20,19 +20,19 @@ Enhanced fork of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) (AGPL-3.0
 ## Downloads
 
 <!-- DOWNLOADS:START -->
-**Latest Release: v1.6.1 · Apple Platforms**
+**Latest Release: v1.6.2 · Apple Platforms**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · Home Screen widgets included<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.1/Coda-1.6.1-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple Silicon & Intel Universal<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.1/Coda-1.6.1-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -46,11 +46,13 @@ macOS 15+ · Apple Silicon & Intel Universal<br>
 
 ## Features at a Glance
 
-Built natively in SwiftUI for iPhone, iPad, and Mac, Coda 7obu Enhanced brings together: **unified 5-mode playback & quick playlist switching**, **merged multi-platform favorites & platform-aware Roaming 2.0**, **19 offline Folia kinetic lyric stages & WebGL lyric share cards**, **48kHz Karaoke Studio with local/online AI stem separation**, **pro pitch/stepless varispeed tuning & 38 DSP presets with 10-band EQ**, **on-demand multi-platform HD MV cinema**, **chorus detection & rapid chorus preview**, **dual-engine song recognition & local offline library scanning**, **Metal ripple transitions & custom app-wide wallpapers**, **Lock Screen controls, Dynamic Island & 120Hz Home Screen widgets**, **smart Car/Headphone Bluetooth classification, Driving Mode & CarPlay lyrics**, **3-scope Listening Report & cross-platform history import**, **customizable Now Playing toolbar & 3 bottom bar styles**, **7obu AI Assistant & precision Settings search**, **re-login-free `.codabackup` local sync**, **cross-platform Listen Together rooms**, **Pure Original power-saving mode & one-tap crash reporting**.
+Built natively in SwiftUI for iPhone, iPad, and Mac, Coda 7obu Enhanced brings together: **unified 5-mode playback & quick playlist switching**, **merged multi-platform favorites & platform-aware Roaming 2.0**, **19 offline Folia kinetic lyric stages & WebGL lyric share cards**, **48kHz Karaoke Studio with local/online AI stem separation**, **pro pitch/stepless varispeed tuning & 38 DSP presets with 10-band EQ**, **on-demand multi-platform HD MV cinema**, **chorus detection & rapid chorus preview**, **dual-engine song recognition & local offline library scanning**, **Metal ripple transitions & custom app-wide wallpapers**, **Lock Screen controls, Dynamic Island & 120Hz Home Screen widgets**, **smart Car/Headphone Bluetooth classification, Driving Mode & CarPlay lyrics**, **3-scope Listening Report & cross-platform history import**, **customizable Now Playing toolbar & 3 bottom bar styles**, **precision Settings search**, **re-login-free `.codabackup` local sync**, **cross-platform Listen Together rooms**, **Pure Original power-saving mode & one-tap crash reporting**.
+
+**Fix in v1.6.2**: Fixed the iPhone/iPad `SIGTRAP` crash when tapping "Play MV" from track list menus (#42, #36), removed the built-in AI Assistant feature and related config keys for a cleaner footprint, and added POSIX signal backtrace capture plus real Git commit reporting in iOS crash logs.
 
 **Hotfix in v1.6.1**: Fixed Music Video playback failing on clean public builds using standard community plugins (added built-in native multi-platform MV fallback resolver with zero extra plugin setup); fixed Traditional Chinese titles/artists (e.g. Spotify / Apple Music HK/TW catalogs), bilingual slash titles, and English artist aliases failing to match; added portrait iPhone MV error feedback and automatic candidate failover.
 
-**New in v1.6.0**: Redesigned Settings with precision search, native custom wallpapers across pages, Small/Medium/Large 120Hz iOS & iPadOS widgets, unified 5-mode controls & platform-aware roaming, All/Local/Cloud Listening Report scopes, `.codabackup` re-login-free local backup, cross-platform Listen Together rooms, built-in 7obu AI Assistant, one-tap crash reporting, and 3-tier autoplay policies.
+**New in v1.6.0**: Redesigned Settings with precision search, native custom wallpapers across pages, Small/Medium/Large 120Hz iOS & iPadOS widgets, unified 5-mode controls & platform-aware roaming, All/Local/Cloud Listening Report scopes, `.codabackup` re-login-free local backup, cross-platform Listen Together rooms, one-tap crash reporting, and 3-tier autoplay policies.
 
 ## Preview
 
@@ -79,7 +81,7 @@ Built natively in SwiftUI for iPhone, iPad, and Mac, Coda 7obu Enhanced brings t
 - **Folia kinetic lyrics, Karaoke & Pro Audio DSP**: 19 offline dynamic lyric stages, 48kHz Karaoke Studio with AI stem separation, pitch/stepless varispeed tuning, and 38 presets + 10-band EQ.
 - **Lock Screen controls, 120Hz widgets & CarPlay**: Native translucent Lock Screen mode switching, clean Dynamic Island, Small / Medium / Large widgets, smart Bluetooth classification, and CarPlay lyrics.
 - **Local Sync & `.codabackup` backup**: Migrate accounts, settings, playlists, history, and custom wallpaper without signing in again.
-- **7obu AI Assistant, 3-scope Report & Listen Together**: Offline product FAQ plus daily free AI queries (BYOK supported) with Settings deep links, All/Local/Cloud listening stats, and rooms synced with Windows & Android.
+- **3-scope Report & Listen Together**: All/Local/Cloud listening stats and rooms synced with Windows & Android.
 
 <sub>Compliance: no third-party plugins, audio source scripts, or hardcoded API keys are bundled. Services come from plugins installed by the user.</sub>
 

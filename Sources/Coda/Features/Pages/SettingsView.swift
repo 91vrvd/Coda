@@ -323,18 +323,6 @@ struct SettingsView: View {
             SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
         case .guide:
             SettingsPageLink(page: .featureGuide, title: "使用说明与功能百科", systemImage: "book.fill")
-        case .aiAssistant:
-            Button {
-                CodaAIAssistantService.shared.isSheetPresented = true
-            } label: {
-                Label("7obuAI助手", systemImage: "sparkles")
-            }
-            .sheet(isPresented: Binding(
-                get: { CodaAIAssistantService.shared.isSheetPresented },
-                set: { CodaAIAssistantService.shared.isSheetPresented = $0 }
-            )) {
-                CodaAIAssistantSheet()
-            }
         case .sponsor:
             SettingsPageLink(page: .sponsor, title: "赞助与定制", systemImage: "heart.fill") {
                 Text("爱发电")

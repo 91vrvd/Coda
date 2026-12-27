@@ -20,19 +20,19 @@
 ## 下载
 
 <!-- DOWNLOADS:START -->
-**最新版本：v1.6.1 · Apple 端**
+**最新版本：v1.6.2 · Apple 端**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · 含桌面小组件<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.1/Coda-1.6.1-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple 芯片与 Intel 通用<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.1/Coda-1.6.1-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -46,11 +46,13 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 
 ## 功能一览
 
-本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 120Hz 桌面小组件**、**车载蓝牙分级/驾驶模式与 CarPlay 同步歌词**、**三维度听歌报告与全平台听歌数据导入**、**自定义播放页功能栏与 3 套底栏样式**、**7obuAI 助手与设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 120Hz 桌面小组件**、**车载蓝牙分级/驾驶模式与 CarPlay 同步歌词**、**三维度听歌报告与全平台听歌数据导入**、**自定义播放页功能栏与 3 套底栏样式**、**设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+
+**v1.6.2 修复**：修复 iPhone / iPad 在歌曲列表长按或点击 `...` →「播放 MV」时触发 `SIGTRAP` 闪退的问题（#42、#36），精简移除内置 AI 助手及相关配置，并增强 POSIX 信号崩溃堆栈采集与 iOS Commit 信息上报。
 
 **v1.6.1 紧急修复**：修复公开版在常规社区插件下 MV 无法播放的问题（内置原生多平台 MV 兜底解析，无需更换插件，开开关即可直接播放）；修复 Spotify / Apple Music 繁体中文歌名与歌手名、双语斜杠标题（如《最伟大的作品 / Greatest Works of Art》）与英文歌手别名匹配失败的问题；补齐 iPhone 竖屏 MV 错误提示与播放流自动切源兜底。
 
-**v1.6.0 新增**：设置页全面重构与精准搜索、全端原生自定义壁纸、iPhone/iPad 小中大号 120Hz 桌面小组件、统一五模式播控与按平台精准漫游、听歌报告全部/本机/云端三维度、`.codabackup` 免重登本地备份、跨端「一起听」房间、主页「7obuAI助手」、闪退一键上报与三档自动播放策略。
+**v1.6.0 新增**：设置页全面重构与精准搜索、全端原生自定义壁纸、iPhone/iPad 小中大号 120Hz 桌面小组件、统一五模式播控与按平台精准漫游、听歌报告全部/本机/云端三维度、`.codabackup` 免重登本地备份、跨端「一起听」房间、闪退一键上报与三档自动播放策略。
 
 ## 界面预览
 
@@ -79,7 +81,7 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 - **Folia 动态歌词、K 歌与专业调音**：内置 19 套离线动态歌词舞台、48kHz K 歌录音棚与 AI 分轨伴奏、升降调/变速无极补偿及 38 套音效 10 段 EQ。
 - **锁屏控制、桌面小组件与车载生态**：透明锁屏卡片快捷切模式、清爽灵动岛、iPhone/iPad 小中大号 120Hz 小组件、智能车载蓝牙分级与 CarPlay 实时歌词。
 - **本地同步与免重登备份**：导出导入 `.codabackup` 或本地文件夹，换机重装一键恢复账号、设置、歌单、听歌记录与自定义壁纸。
-- **7obuAI助手、三维度报告与跨端一起听**：常见功能离线秒答与在线问答直达设置；分开查看全部 / 本机 / 云端听歌时长；支持局域网与远程房间和朋友同步听歌，可与 Windows / Android 端互通。
+- **三维度报告与跨端一起听**：分开查看全部 / 本机 / 云端听歌时长；支持局域网与远程房间和朋友同步听歌，可与 Windows / Android 端互通。
 
 <sub>合规声明：本公开版不包含任何内置第三方插件、音源脚本或硬编码密钥。平台能力由用户自行安装的插件提供。</sub>
 
@@ -94,7 +96,7 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 
 - [全量功能与画廊](docs/FEATURES.md) — 完整功能清单、历史截图与全部细节
 - [安装与构建指南](docs/INSTALL.md) — Apple 端安装、AltStore 源、免重登迁移与源码编译
-- [常见问题（FAQ）](docs/FAQ.md) — 插件说明、小组件排查、AI 助手与闪退反馈
+- [常见问题（FAQ）](docs/FAQ.md) — 插件说明、小组件排查与闪退反馈
 - [更新日志](CHANGELOG.md) — 历次版本改动记录
 - [Windows / Android 独立仓库](https://github.com/91vrvd/Coda-CrossPlatform) — Windows 10/11 与 Android 8.0+ 跨平台版本
 

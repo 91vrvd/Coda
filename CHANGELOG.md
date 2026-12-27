@@ -5,6 +5,20 @@
 
 ---
 
+## v1.6.2（2026-12-28 · 修复 iOS 列表播放 MV 闪退并精简移除 AI 助手）
+
+紧急修复 `v1.6.1` 在 iPhone / iPad 歌曲列表点击「播放 MV」时必现 `SIGTRAP` 闪退的问题（Build 135）：
+
+### 核心修复与精简
+- **修复 iOS / iPadOS 歌曲列表点击「播放 MV」闪退（#42、#36）**：
+  - `MusicVideoPresentationHost` 此前在 `IOSMainWindow` 中挂在 `.environmentObject(player)` 作用域外层，触发 SwiftUI 读取环境变量失败并抛出 `SIGTRAP`。现已改为直接传入 `PlayerService.shared`，并避免 iPad 在 `MainWindow` 与 `IOSMainWindow` 重复挂载弹窗宿主，所有入口的 MV 现均可正常播放。
+- **精简移除「7obuAI助手」**：
+  - 移除首页与设置页中的「7obuAI助手」入口、相关源码/测试文件及构建配置中的 AI 密钥占位项，应用更纯净轻量（不影响 AI 分轨伴奏功能）。
+- **增强崩溃日志采集**：
+  - 为 POSIX 信号崩溃（如 `SIGTRAP`、`SIGSEGV`、`SIGABRT`）新增异步信号安全的调用栈采集（`backtrace` / `backtrace_symbols_fd`），并在 iOS 构建的 `Info.plist` 中写入真实 `CodaGitCommit`，方便后续快速精准定位。
+
+---
+
 ## v1.6.1（2026-12-27 · 紧急修复公开版 MV 无法播放与繁体/双语歌名匹配问题）
 
 针对公开版用户反馈 MV 始终提示「暂无官方 MV」无法播放的紧急修复版本（Build 134）：

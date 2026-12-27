@@ -238,8 +238,8 @@ struct MainWindow: View {
             .loginSheet(isPresented: $showLogin)
             .modifier(FirstLaunchOnboarding())
             .modifier(RemoteAnnouncementHost())
-            .modifier(MusicVideoPresentationHost())
             #if os(macOS)
+            .modifier(MusicVideoPresentationHost())
             // iOS presents Now Playing exclusively in IOSMainWindow. Adding it
             // here as well leaves a second player visible behind a dragged cover.
             .overlay {

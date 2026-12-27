@@ -132,7 +132,6 @@ enum SettingsTopic: String, CaseIterable {
     case power = "性能省电与运行模式 诊断 轻量 增强版 纯净原版 耗电 发热"
     case log = "运行日志 错误 排查"
     case guide = "使用说明与功能百科 教程 帮助 手势 指南"
-    case aiAssistant = "7obuAI助手 7obu AI 助手 问答 知识库 搜索 客服 帮助"
     case sponsor = "赞助与定制 赞助支持与专属定制 爱发电"
     case about = "关于 版本 更新 开源 许可 反馈 GitHub"
     #if os(macOS)
@@ -162,7 +161,7 @@ enum SettingsTopic: String, CaseIterable {
             Group(title: "听歌与播放", tint: Theme.accent, items: [.transition, .studio, .library, .listenTogether, .devices]),
             Group(title: "外观与视频", tint: .indigo, items: appearance),
             Group(title: "音源与数据", tint: Color(red: 0.05, green: 0.56, blue: 0.55), items: library + [.storage, .sync]),
-            Group(title: "系统与支持", tint: .secondary, items: system + [.log, .guide, .aiAssistant, .sponsor, .about])
+            Group(title: "系统与支持", tint: .secondary, items: system + [.log, .guide, .sponsor, .about])
         ]
         guard !search.isEmpty else { return groups }
         return groups.compactMap { group in

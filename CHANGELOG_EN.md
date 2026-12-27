@@ -5,6 +5,20 @@
 
 ---
 
+## v1.6.2 (2026-12-28 · Fix iOS Track-List MV `SIGTRAP` Crash & Remove AI Assistant)
+
+A focused hotfix release resolving the iPhone/iPad `SIGTRAP` crash when playing an MV from track-list menus (Build 135):
+
+### Key Changes
+- **Fixed iOS / iPadOS `SIGTRAP` crash when tapping "Play MV" from track lists (#42, #36)**:
+  - `MusicVideoPresentationHost` was mounted outside `IOSMainWindow`'s `.environmentObject(player)` scope, causing SwiftUI to trap on missing `PlayerService`. It now injects `PlayerService.shared` directly, and `MainWindow` no longer mounts a duplicate host on iPad.
+- **Removed the built-in 7obu AI Assistant**:
+  - Removed the Home entry card, Settings item, source/test files, and AI build config keys (`CodaAIEndpointURL` / `CodaAIAPIKey` / `CodaAIModel` / `CodaAIUnlimited`) for a cleaner, lighter public build. (AI vocal stem separation is untouched.)
+- **Enhanced signal crash reporting**:
+  - Added async-signal-safe backtrace capture (`backtrace` + `backtrace_symbols_fd`) for POSIX signal crashes and wired `CodaGitCommit` into the iOS build `Info.plist`.
+
+---
+
 ## v1.6.1 (2026-12-27 · Hotfix: Public Build MV Playback & Traditional/Bilingual Track Matching)
 
 An urgent hotfix release resolving Music Video playback failures reported on clean public builds (Build 134):

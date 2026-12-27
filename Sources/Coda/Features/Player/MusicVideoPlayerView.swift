@@ -1835,13 +1835,12 @@ struct NowPlayingMVBackgroundLayer: View {
 /// On macOS uses a full-window overlay (instead of a constrained sheet) so native macOS fullscreen works cleanly.
 struct MusicVideoPresentationHost: ViewModifier {
     @ObservedObject private var controller = MusicVideoPresentationController.shared
-    @EnvironmentObject private var player: PlayerService
 
     func body(content: Content) -> some View {
         #if os(iOS)
         content.fullScreenCover(item: $controller.presentedTrack) { track in
             MusicVideoPlayerSheet(track: track, startInFullScreen: controller.startInFullScreen)
-                .environmentObject(player)
+                .environmentObject(PlayerService.shared)
         }
         #else
         ZStack {
@@ -1852,7 +1851,7 @@ struct MusicVideoPresentationHost: ViewModifier {
                     startInFullScreen: controller.startInFullScreen,
                     onClose: { controller.close() }
                 )
-                .environmentObject(player)
+                .environmentObject(PlayerService.shared)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .transition(.opacity)
                 .zIndex(999)

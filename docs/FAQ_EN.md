@@ -13,9 +13,6 @@ For strict compliance, this public edition ships with **no built-in third-party 
 ### How do I switch devices or reinstall without logging in again?
 Open **Settings › Local Sync**, export a `.codabackup` backup file, and import it on your new device or reinstall. It restores accounts, settings, playlists, history, and custom wallpaper, and rescues legacy `Devices/` sync folders.
 
-### Is the built-in 7obu AI Assistant free?
-Offline product FAQs are instant, local, and unlimited. Online AI answers offer 7 free queries per day (resetting daily at 00:00 UTC). You can also add your own compatible API key for unlimited usage. No API keys are hardcoded in the repository.
-
 ### Where did the classic separate shuffle/repeat buttons go?
 v1.6.0 unifies them into a single clean 5-mode button (Sequence, List Loop, Single Loop, Shuffle, Roaming): tap to cycle, long-press for the menu. You can switch back to the classic two-button layout anytime in Settings.
 
