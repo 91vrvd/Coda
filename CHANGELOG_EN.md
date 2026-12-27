@@ -19,7 +19,7 @@ A major cross-device quality, customization, and stability release (**strictly c
 - **Listening Report: All / Local / Cloud Duration Scopes**:
   - Added dedicated **All / Local / Cloud** duration summary cards and filters to separate on-device listening history from synced and imported cloud history.
 - **Listen Together Synced Playback Rooms (LAN + Remote WebSocket)**:
-  - Direct Bonjour discovery (`_coda-together._tcp`) plus optional WebSocket relay (`Scripts/listen-together-worker.js`) compatible with Windows & Android `v0.3.0`, complete with 1.5s drift compensation, invite links, reactions, and live chat.
+  - Direct Bonjour discovery (`_coda-together._tcp`) plus optional WebSocket relay (`Scripts/listen-together-worker.js`) compatible with Windows & Android `v1.6.0`, complete with 1.5s drift compensation, invite links, reactions, and live chat.
 - **Automatic Crash Capture & One-Tap GitHub Issue Reporter**:
   - Async-signal-safe POSIX + `NSException` crash capture prompts users on next launch to copy the full log and open a pre-filled `91vrvd/Coda` GitHub Issue (with 24h per-fingerprint cooldown and a permanent mute toggle).
 - **3-Mode Auto-Play, Safari Bar Polish, Plugin Capability Controls & Storage Budget**:

@@ -56,7 +56,7 @@
 - **Reorganized Settings & Exact Switch Search**: 4 clear sections, centralized collapsible Feature Controls page, and exact keyword search to unique live toggles.
 - **Native Full-App Custom Background (OFF by Default)**: Opacity, blur, zoom, and framing rendered cleanly behind Home, Explore, Library, Search, track lists, and nav bars.
 - **iOS / iPadOS Home Screen Widgets (Small / Medium / Large)**: Native `CodaWidget` (`group.wow.caicai.coda`) with blend/square covers, vinyl spin modes, and live lyrics.
-- **Listening Report: All / Local / Cloud Scopes** + **Listen Together** (Bonjour LAN + WebSocket relay compatible with Windows & Android `v0.3.0`).
+- **Listening Report: All / Local / Cloud Scopes** + **Listen Together** (Bonjour LAN + WebSocket relay compatible with Windows & Android `v1.6.0`).
 - **One-Tap Crash Reporter** (24h dedupe + mute toggle, pre-filled `91vrvd/Coda` GitHub Issue), **3-Mode Auto-Play**, **Plugin Capability Controls**, **Storage Budget**, **Local Playlist M3U/CUE**, and community fixes (#33 / #35 / #36 / #37 / #38).
 - **Local Sync & One-Tap Backup/Restore**: Fixes spinning folder sync (15s timeout guard) and adds `.codabackup` / folder export & import restoring accounts, settings, playlists, and wallpaper without re-login.
 - **Home 7obuAI助手**: 0-token offline knowledge base + pluggable `deepseek-v4.1-flash` proxy (`Scripts/coda-ai-worker.js`, 7/day resetting 08:00 BJT, 15s cooldown) with one-tap deep-link action buttons.
