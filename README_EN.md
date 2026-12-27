@@ -20,19 +20,19 @@ Enhanced fork of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) (AGPL-3.0
 ## Downloads
 
 <!-- DOWNLOADS:START -->
-**Latest Release: v1.6.2 · Apple Platforms**
+**Latest Release: v1.6.3 · Apple Platforms**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · Home Screen widgets included<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple Silicon & Intel Universal<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -47,6 +47,8 @@ macOS 15+ · Apple Silicon & Intel Universal<br>
 ## Features at a Glance
 
 Built natively in SwiftUI for iPhone, iPad, and Mac, Coda 7obu Enhanced brings together: **unified 5-mode playback & quick playlist switching**, **merged multi-platform favorites & platform-aware Roaming 2.0**, **19 offline Folia kinetic lyric stages & WebGL lyric share cards**, **48kHz Karaoke Studio with local/online AI stem separation**, **pro pitch/stepless varispeed tuning & 38 DSP presets with 10-band EQ**, **on-demand multi-platform HD MV cinema**, **chorus detection & rapid chorus preview**, **dual-engine song recognition & local offline library scanning**, **Metal ripple transitions & custom app-wide wallpapers**, **Lock Screen controls, Dynamic Island & 120Hz Home Screen widgets**, **smart Car/Headphone Bluetooth classification, Driving Mode & CarPlay lyrics**, **3-scope Listening Report & cross-platform history import**, **customizable Now Playing toolbar & 3 bottom bar styles**, **precision Settings search**, **re-login-free `.codabackup` local sync**, **cross-platform Listen Together rooms**, **Pure Original power-saving mode & one-tap crash reporting**.
+
+**Improved in v1.6.3**: Enabled `foreignSongs` plugin audio sources now stay persistently visible in the Audio Source Picker across track switches and restarts, with clean platform headers instead of "Not Signed In".
 
 **Fix in v1.6.2**: Fixed the iPhone/iPad `SIGTRAP` crash when tapping "Play MV" from track list menus (#42, #36), removed the built-in AI Assistant feature and related config keys for a cleaner footprint, and added POSIX signal backtrace capture plus real Git commit reporting in iOS crash logs.
 

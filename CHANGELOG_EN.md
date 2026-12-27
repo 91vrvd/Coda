@@ -5,6 +5,19 @@
 
 ---
 
+## v1.6.3 (2026-12-28 · Persistent Foreign-Songs Plugin Sources in Audio Source Picker)
+
+Improves how source-only (`foreignSongs: true`) streaming plugins appear in **PlaybackSourcePicker** (Build 136):
+
+### Key Improvements
+- **Keep enabled `foreignSongs` plugin sources persistent in the Audio Source Picker**:
+  - Enabled, available `PluginManager.shared.foreignAudioSources` (such as region-switched Apple Music source-only plugins) now stay persistently listed in the Audio Source Picker instead of only appearing while actively serving the current track — remaining visible across track switches and app restarts, and disappearing automatically when the plugin is disabled or removed.
+  - Preserves quick quality mode, file size labels, and automatic custom-source queries without changing automatic source-selection behavior.
+- **Cleaner section headers for account-free plugin sources**:
+  - Displays the platform display name directly instead of showing a misleading "Not Signed In" header when a source-only plugin has no platform account.
+
+---
+
 ## v1.6.2 (2026-12-28 · Fix iOS Track-List MV `SIGTRAP` Crash & Remove AI Assistant)
 
 A focused hotfix release resolving the iPhone/iPad `SIGTRAP` crash when playing an MV from track-list menus (Build 135):
