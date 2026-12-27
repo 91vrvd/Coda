@@ -3,7 +3,7 @@
 > Language: [中文](FEATURES.md) · **English** ｜ [Back to Home](../README_EN.md)
 
 <p align="center">
-  <img src="docs/assets/icon.png" width="128" alt="Coda Icon">
+  <img src="assets/icon.png" width="128" alt="Coda Icon">
 </p>
 
 <h1 align="center">Coda 7obu Enhanced · Coda 7obu 增强版</h1>
@@ -11,7 +11,7 @@
 <h3 align="center">Great Music, Without Walls · Pro DSP, Folia Dynamic Lyrics, Karaoke Studio & Chorus Surfing Edition (91vrvd Fork)</h3>
 
 <p align="center">
-  <a href="README.md">中文</a> · <b>English</b> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">Downloads</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 Report Bug / Request Feature</a> · <a href="https://ifdian.net/a/91vrvd">❤️ Sponsor / Custom Dev (Afdian)</a>
+  <a href="../README.md">中文</a> · <b>English</b> · <a href="../CHANGELOG.md">更新日志 (中文)</a> · <a href="../CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">Downloads</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 Report Bug / Request Feature</a> · <a href="https://ifdian.net/a/91vrvd">❤️ Sponsor / Custom Dev (Afdian)</a>
 </p>
 
 <p align="center">
@@ -34,21 +34,21 @@
 
 <p align="center">
   <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4">
-    <img src="docs/assets/promo-v150-poster.jpg" width="88%" alt="Watch Coda 7obu Enhanced v1.5.0 1080p60 Launch Film">
+    <img src="assets/promo-v150-poster.jpg" width="88%" alt="Watch Coda 7obu Enhanced v1.5.0 1080p60 Launch Film">
   </a>
 </p>
 <p align="center"><sub>🎬 <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4"><b>Watch / Download v1.5.0 Official 1080p60 Launch Film (28s · Real Mac & iPhone Showcase)</b></a></sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 Kinetic Lyric Stages (05 Hanabi)">
+  <img src="assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 Kinetic Lyric Stages (05 Hanabi)">
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 Kinetic Dynamic Lyrics">
-  <img src="docs/assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz Karaoke Studio & Stem Separation">
-  <img src="docs/assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="Pro Pitch & 0%-100% Stepless Varispeed Tuning">
-  <img src="docs/assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="Full-Bleed Driving Mode & Chorus Jump">
-  <img src="docs/assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="Smart Bluetooth Classification & Apple CarPlay">
+  <img src="assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 Kinetic Dynamic Lyrics">
+  <img src="assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz Karaoke Studio & Stem Separation">
+  <img src="assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="Pro Pitch & 0%-100% Stepless Varispeed Tuning">
+  <img src="assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="Full-Bleed Driving Mode & Chorus Jump">
+  <img src="assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="Smart Bluetooth Classification & Apple CarPlay">
 </p>
 <p align="center"><sub>Mac Folia Kinetic Lyrics Stage · iPhone Highlights: Dynamic Effect Lyrics / Karaoke Studio / Pro Pitch Tuning / Driving Mode / Smart Bluetooth & CarPlay</sub></p>
 
@@ -131,7 +131,7 @@
 
 ## ✨ 22 Major Additions, Upgrades & Deep Fixes (Full Overview)
 
-> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **30 major feature areas / 75+ upgrades & real-device fixes** (latest release **`v1.5.0`**; full milestone history in [CHANGELOG_EN.md](CHANGELOG_EN.md), and searchable step-by-step guides built directly into **Settings → Feature Guide**):
+> Built atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) while keeping the clean Apple-native experience intact — **30 major feature areas / 75+ upgrades & real-device fixes** (latest updates in [CHANGELOG_EN.md](../CHANGELOG_EN.md); full milestone history in [CHANGELOG_EN.md](../CHANGELOG_EN.md), and searchable step-by-step guides built directly into **Settings → Feature Guide**):
 
 1. **🎛️ 38 Pro Audio DSP Presets + 10-Band EQ**: Vocal enhance, deep bass, 3D/8D spatial soundstage, hall/studio/arena/cinema rooms, Apple Mastering Hi-Fi, Harman 2019, and iPhone/MacBook/AirPods calibrations — 100% local DSP with bit-transparent zero-overhead dry bypass when OFF.
 2. **🎚️ Pro Pitch / Tempo Engine + Stepless Varispeed Compensation (0%–100%)**: Semitone pitch shifting, fine cents detuning (432 Hz), target BPM tempo solver, vocal formant shaping, L/R balance, per-track memory, A-B loop & metronome, plus continuous `AVAudioUnitVarispeed` compensation eliminating pitch-down metallic artifacts.
@@ -255,22 +255,22 @@ Built incrementally atop [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) a
 Every enhancement follows clean native SwiftUI design and runs smoothly at 120Hz ProMotion while tucking pro controls neatly into dedicated panels:
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL Kinetic Lyric Share Card">
-  <img src="docs/assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 Pro DSP Presets & 10-Band EQ">
-  <img src="docs/assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari Compact Capsule Bar & Song Recognition">
-  <img src="docs/assets/screenshots/ios/feature-action-bar.png" width="23%" alt="Customizable 15-Action Player Bar">
+  <img src="assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL Kinetic Lyric Share Card">
+  <img src="assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 Pro DSP Presets & 10-Band EQ">
+  <img src="assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari Compact Capsule Bar & Song Recognition">
+  <img src="assets/screenshots/ios/feature-action-bar.png" width="23%" alt="Customizable 15-Action Player Bar">
 </p>
 <p align="center"><sub>Folia WebGL Lyric Share Cards · 38 Pro DSP Presets & 10-Band EQ · Safari Compact Bar & Song Recognition · Customizable Player Action Bar</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac Pro Audio DSP & 10-Band EQ Studio">
-  <img src="docs/assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz Karaoke Studio">
+  <img src="assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac Pro Audio DSP & 10-Band EQ Studio">
+  <img src="assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz Karaoke Studio">
 </p>
 <p align="center"><sub>macOS Pro DSP & 10-Band EQ Studio · 48kHz Karaoke Studio</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac Aggregate Roaming 2.0 Multi-Lane Taste Engine">
-  <img src="docs/assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac Driving / Big-Control Mode & Chorus Jump">
+  <img src="assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac Aggregate Roaming 2.0 Multi-Lane Taste Engine">
+  <img src="assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac Driving / Big-Control Mode & Chorus Jump">
 </p>
 <p align="center"><sub>macOS Aggregate Roaming 2.0 Multi-Lane Taste Engine · Big-Control Driving Mode & Chorus Jump</sub></p>
 
@@ -330,8 +330,8 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 ## 5. Version Iteration History
 
 See the full, milestone-by-milestone engineering history from `v0.1.4-Studio` through `v0.1.7-studio.1`, `v1.1.1`, `v1.2.0`, `v1.2.1`, `v1.3.0`, and `v1.4.0`:
-- English Changelog: [CHANGELOG_EN.md](CHANGELOG_EN.md)
-- 中文更新日志: [CHANGELOG.md](CHANGELOG.md)
+- English Changelog: [CHANGELOG_EN.md](../CHANGELOG_EN.md)
+- 中文更新日志: [CHANGELOG.md](../CHANGELOG.md)
 
 ---
 
@@ -354,14 +354,14 @@ Coda 7obu Enhanced is free and open-source. If you enjoy using it, you can suppo
 
 ## 6. Credits & Open-Source License (AGPL-3.0)
 
-Standing on the shoulders of awesome open-source work (see [ThirdPartyNotices/README.md](ThirdPartyNotices/README.md) for full license texts and modification details):
+Standing on the shoulders of awesome open-source work (see [ThirdPartyNotices/README.md](../ThirdPartyNotices/README.md) for full license texts and modification details):
 
 | Repository | Role in Coda Studio | License |
 | :--- | :--- | :--- |
 | **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** | **Direct upstream project** (native SwiftUI architecture, Cover Flow, plugin runtime, aggregate library) | AGPL-3.0 |
-| **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | Embedded offline **19-mode kinetic lyric visualizer & 6 background renderers** (v0.8.4, see [Folia.md](ThirdPartyNotices/Folia.md)) & plugin capability schema | AGPL-3.0 |
-| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal water-ripple cover transitions, Vision full-screen Lock Screen framing & open-source NetEase WASM AFP recognition reference (see [Heartbeat.md](ThirdPartyNotices/Heartbeat.md)) | MIT / AGPL-3.0 |
-| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | Local CoreML & online dual-path AI stem separation engine & mirror-first downloader (see [CodaAIStems.md](ThirdPartyNotices/CodaAIStems.md)) | AGPL-3.0 |
+| **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | Embedded offline **19-mode kinetic lyric visualizer & 6 background renderers** (v0.8.4, see [Folia.md](../ThirdPartyNotices/Folia.md)) & plugin capability schema | AGPL-3.0 |
+| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal water-ripple cover transitions, Vision full-screen Lock Screen framing & open-source NetEase WASM AFP recognition reference (see [Heartbeat.md](../ThirdPartyNotices/Heartbeat.md)) | MIT / AGPL-3.0 |
+| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | Local CoreML & online dual-path AI stem separation engine & mirror-first downloader (see [CodaAIStems.md](../ThirdPartyNotices/CodaAIStems.md)) | AGPL-3.0 |
 | [missuo/kumone](https://github.com/missuo/kumone) | Upstream ancestor project | LGPL-3.0 |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | Dual-deck playback engine, AutoMix, verbatim lyrics & scroll transitions | GPL-3.0-only |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | Beat-tracking Core ML model for AutoMix (converted via MeloX) | CC BY 4.0 |
@@ -371,4 +371,4 @@ Standing on the shoulders of awesome open-source work (see [ThirdPartyNotices/RE
 | [sodahub-org/libresoda](https://github.com/sodahub-org/libresoda) · [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api) | Audio/lyric format decryption | AGPL-3.0 |
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) · [lucide-icons/lucide](https://github.com/lucide-icons/lucide) · [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle) | Models, icons & macOS components | MIT / ISC |
 
-Released under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** (adapted GPL-3.0 files retain their original license; see [COPYING](COPYING)). Secondary development & maintenance by **[91vrvd](https://github.com/91vrvd)**. All media rights belong to their respective copyright holders.
+Released under the **[GNU Affero General Public License v3.0 (AGPL-3.0)](../LICENSE)** (adapted GPL-3.0 files retain their original license; see [COPYING](../COPYING)). Secondary development & maintenance by **[91vrvd](https://github.com/91vrvd)**. All media rights belong to their respective copyright holders.

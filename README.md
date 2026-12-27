@@ -2,16 +2,16 @@
 
 <img src="docs/assets/icon.png" width="88" height="88" alt="Coda 7obu 增强版图标">
 
-# Coda 7obu 增强版
+# Coda 7obu 增强版 · Apple
 
-原生多平台音乐客户端，覆盖 iPhone / iPad、macOS、Windows 与 Android。
+原生 iPhone / iPad / macOS 音乐客户端（iOS 16+ · macOS 15+）。
 
-基于 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 的开源增强版（AGPL-3.0）· 四端同号同步维护
+基于 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 的开源增强版（AGPL-3.0）
 
 **中文** | [English](README_EN.md)
 
 [![AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square)](LICENSE)
-[![Platforms](https://img.shields.io/badge/Platform-iOS_%7C_macOS_%7C_Win_%7C_Android-black?style=flat-square)](#下载)
+[![Platforms](https://img.shields.io/badge/Platform-iOS_%7C_iPadOS_%7C_macOS-black?style=flat-square)](#下载)
 
 </div>
 
@@ -20,13 +20,13 @@
 ## 下载
 
 <!-- DOWNLOADS:START -->
-**最新版本：v1.6.0 · 全平台**
+**最新版本：v1.6.0 · Apple 端**
 
-<table>
+<table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
-iOS 16+ · 含桌面小组件<br>
+iOS / iPadOS 16+ · 含桌面小组件<br>
 <a href="https://github.com/91vrvd/Coda/releases/download/v1.6.0/Coda-1.6.0-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
 </td>
 <td width="50%" valign="top">
@@ -35,24 +35,20 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 <a href="https://github.com/91vrvd/Coda/releases/download/v1.6.0/Coda-1.6.0-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
 </td>
 </tr>
-<tr>
-<td width="50%" valign="top">
-<b>Windows</b><br>
-Windows 10 / 11 x64<br>
-<a href="https://github.com/91vrvd/Coda-CrossPlatform/releases/download/v1.6.0/Coda-Studio-1.6.0-win-x64-Setup.exe"><b>安装版</b></a> · <a href="https://github.com/91vrvd/Coda-CrossPlatform/releases/download/v1.6.0/Coda-Studio-1.6.0-win-x64-Portable.exe"><b>便携版</b></a>
-</td>
-<td width="50%" valign="top">
-<b>Android</b><br>
-Android 8.0+<br>
-<a href="https://github.com/91vrvd/Coda-CrossPlatform/releases/download/v1.6.0/Coda-Studio-1.6.0-android.apk"><b>下载 APK</b></a>
-</td>
-</tr>
 </table>
 
-<sub>累计下载 2,075 · iOS 1,916 · macOS 136 · Windows 8 · Android 15 · 每日更新</sub>
+<sub>累计下载 2,078 · iOS 1,940 · macOS 138 · 每日更新</sub>
 <!-- DOWNLOADS:END -->
 
+> 需要 Windows 10/11 或 Android 8.0+ 版本？请前往独立仓库：[91vrvd/Coda-CrossPlatform](https://github.com/91vrvd/Coda-CrossPlatform)
+
 <sub>iOS 安装提醒：侧载签名时请勿开启「移除 embedded」，改主 Bundle ID 请同步修改小组件 ID。详见 [安装指南](docs/INSTALL.md)。</sub>
+
+## 功能一览
+
+本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 120Hz 桌面小组件**、**车载蓝牙分级/驾驶模式与 CarPlay 同步歌词**、**三维度听歌报告与全平台听歌数据导入**、**自定义播放页功能栏与 3 套底栏样式**、**7obuAI 助手与设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+
+**v1.6.0 新增**：设置页全面重构与精准搜索、全端原生自定义壁纸、iPhone/iPad 小中大号 120Hz 桌面小组件、统一五模式播控与按平台精准漫游、听歌报告全部/本机/云端三维度、`.codabackup` 免重登本地备份、跨端「一起听」房间、主页「7obuAI助手」、闪退一键上报与三档自动播放策略。
 
 ## 界面预览
 
@@ -60,7 +56,7 @@ Android 8.0+<br>
   <img src="docs/assets/hero-mac.jpg" width="100%" alt="Coda 7obu 增强版 macOS 主界面">
 </p>
 
-<table>
+<table width="100%">
 <tr>
 <td width="50%" align="center"><img src="docs/assets/hero-ios-1.jpg" width="260" alt="动态歌词界面"></td>
 <td width="50%" align="center"><img src="docs/assets/hero-ios-2.jpg" width="260" alt="K 歌与播放控制界面"></td>
@@ -69,18 +65,19 @@ Android 8.0+<br>
 
 <p align="center">
   <a href="https://github.com/91vrvd/Coda/releases/tag/v1.5.0">
-    <img src="docs/assets/promo-v150-poster.jpg" width="72%" alt="观看宣传演示视频（跳转 Release 页面）">
-  </a>
+    <img src="docs/assets/promo-v150-poster.jpg" width="72%" alt="观看 v1.5.0 功能宣传片（跳转 Release 页面）">
+  </a><br>
+  <sub>点击封面观看 v1.5.0 功能宣传片（28s · Mac & iPhone 双端实机画面）</sub>
 </p>
 
 ## 核心功能
 
 - **简洁五模式播控与快捷歌单切换**：顺序、列表循环、单曲循环、随机、漫游五模式合一，轻点切换、长按选单，支持一键切回经典布局。
-- **按平台精准的音乐漫游**：单平台听歌自动播放该平台私人推荐，全平台收藏歌单自动开启跨平台混合漫游，避开重复与跳过曲目。
-- **锁屏控制与桌面小组件**：透明锁屏卡片左侧快捷切模式、清爽默认灵动岛、iPhone / iPad 小中大号小组件与 120Hz 丝滑刷新。
-- **本地同步与一键备份免重登**：导出导入 `.codabackup` 或本地文件夹，换机重装一键恢复账号、设置、歌单、听歌记录与自定义壁纸。
-- **7obuAI助手与设置搜索**：常见功能离线秒答、免费额度在线问答（支持填入自有 Key），附一键直达设置入口与精准开关搜索。
-- **听歌报告三维度与跨端一起听**：分开查看全部 / 本机 / 云端听歌时长；支持局域网与远程房间和朋友同步听歌，互通 Windows / Android。
+- **按平台精准的音乐漫游与全平台收藏**：单平台听歌自动播放该平台私人推荐，全平台收藏歌单自动开启跨平台聚合漫游 2.0，避开重复与跳过曲目。
+- **Folia 动态歌词、K 歌与专业调音**：内置 19 套离线动态歌词舞台、48kHz K 歌录音棚与 AI 分轨伴奏、升降调/变速无极补偿及 38 套音效 10 段 EQ。
+- **锁屏控制、桌面小组件与车载生态**：透明锁屏卡片快捷切模式、清爽灵动岛、iPhone/iPad 小中大号 120Hz 小组件、智能车载蓝牙分级与 CarPlay 实时歌词。
+- **本地同步与免重登备份**：导出导入 `.codabackup` 或本地文件夹，换机重装一键恢复账号、设置、歌单、听歌记录与自定义壁纸。
+- **7obuAI助手、三维度报告与跨端一起听**：常见功能离线秒答与在线问答直达设置；分开查看全部 / 本机 / 云端听歌时长；支持局域网与远程房间和朋友同步听歌，可与 Windows / Android 端互通。
 
 <sub>合规声明：本公开版不包含任何内置第三方插件、音源脚本或硬编码密钥。平台能力由用户自行安装的插件提供。</sub>
 
@@ -89,23 +86,22 @@ Android 8.0+<br>
 | 平台 | 最低要求 |
 | --- | --- |
 | iPhone / iPad | iOS / iPadOS 16+ |
-| macOS | macOS 15+（Apple Silicon / Intel） |
-| Windows | Windows 10 / 11（64 位） |
-| Android | Android 8.0+ |
+| macOS | macOS 15+（Apple Silicon / Intel 通用） |
 
 ## 文档
 
-- [全量功能与画廊](docs/FEATURES.md) — 原版完整功能清单、历史截图与全部细节
-- [安装与构建指南](docs/INSTALL.md) — 四端安装、AltStore 源、免重登迁移与源码编译
+- [全量功能与画廊](docs/FEATURES.md) — 完整功能清单、历史截图与全部细节
+- [安装与构建指南](docs/INSTALL.md) — Apple 端安装、AltStore 源、免重登迁移与源码编译
 - [常见问题（FAQ）](docs/FAQ.md) — 插件说明、小组件排查、AI 助手与闪退反馈
 - [更新日志](CHANGELOG.md) — 历次版本改动记录
-- [Windows / Android 配套源码仓](https://github.com/91vrvd/Coda-CrossPlatform)
+- [Windows / Android 独立仓库](https://github.com/91vrvd/Coda-CrossPlatform) — Windows 10/11 与 Android 8.0+ 跨平台版本
 
 ---
 
 <p align="center">
   <a href="LICENSE">AGPL-3.0</a> ·
   致谢 <a href="https://github.com/Wow-CaiCai/Coda">Wow-CaiCai/Coda</a> ·
+  <a href="https://github.com/91vrvd/Coda-CrossPlatform">Windows / Android 仓库</a> ·
   <a href="https://github.com/91vrvd/Coda/issues">问题反馈</a> ·
   <a href="https://ifdian.net/a/91vrvd">爱发电赞助</a>
 </p>

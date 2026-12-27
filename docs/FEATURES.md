@@ -3,7 +3,7 @@
 > 语言切换：**中文** · [English](FEATURES_EN.md) ｜ [返回主页](../README.md)
 
 <p align="center">
-  <img src="docs/assets/icon.png" width="128" alt="Coda 图标">
+  <img src="assets/icon.png" width="128" alt="Coda 图标">
 </p>
 
 <h1 align="center">Coda 7obu 增强版 · Coda 7obu Enhanced</h1>
@@ -11,7 +11,7 @@
 <h3 align="center">好的音乐，没有“围墙” · 全场景专业听歌、动态歌词、K 歌与高潮速听增强版（91vrvd Fork）</h3>
 
 <p align="center">
-  <b>中文</b> · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志 (中文)</a> · <a href="CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">下载安装包</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 问题反馈 / 提建议</a> · <a href="https://ifdian.net/a/91vrvd">❤️ 爱发电赞助 / 专属定制</a>
+  <b>中文</b> · <a href="../README_EN.md">English</a> · <a href="../CHANGELOG.md">更新日志 (中文)</a> · <a href="../CHANGELOG_EN.md">Changelog (EN)</a> · <a href="https://github.com/91vrvd/Coda/releases">下载安装包</a> · <a href="https://github.com/91vrvd/Coda/issues/new/choose">🐛 问题反馈 / 提建议</a> · <a href="https://ifdian.net/a/91vrvd">❤️ 爱发电赞助 / 专属定制</a>
 </p>
 
 <p align="center">
@@ -34,21 +34,21 @@
 
 <p align="center">
   <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4">
-    <img src="docs/assets/promo-v150-poster.jpg" width="88%" alt="点击观看 Coda 7obu 增强版 v1.5.0 官方 1080p60 功能宣传片">
+    <img src="assets/promo-v150-poster.jpg" width="88%" alt="点击观看 Coda 7obu 增强版 v1.5.0 官方 1080p60 功能宣传片">
   </a>
 </p>
 <p align="center"><sub>🎬 <a href="https://github.com/91vrvd/Coda/releases/download/v1.5.0/Coda-7obu-Enhanced-v1.5.0-Launch-1080p60.mp4"><b>点击观看 / 下载 v1.5.0 全功能 1080p60 宣传片（28s · Mac & iPhone 双端实机画面）</b></a></sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 套动态特效歌词舞台（05 · 花火）">
+  <img src="assets/screenshots/mac/folia-stage.png" width="88%" alt="Mac Folia 19 套动态特效歌词舞台（05 · 花火）">
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 套特效动态歌词">
-  <img src="docs/assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz K 歌房与伴奏分轨">
-  <img src="docs/assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="专业调音：升降调与 0%–100% 变速无极补偿">
-  <img src="docs/assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="车载驾驶模式：全屏大按钮与高潮直达">
-  <img src="docs/assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="智能蓝牙分级（车载 vs 耳机）与 CarPlay 动态歌词">
+  <img src="assets/screenshots/ios/feature-folia-lyrics.png" width="19%" alt="Folia 19 套特效动态歌词">
+  <img src="assets/screenshots/ios/feature-karaoke.png" width="19%" alt="48kHz K 歌房与伴奏分轨">
+  <img src="assets/screenshots/ios/feature-pro-tuning.png" width="19%" alt="专业调音：升降调与 0%–100% 变速无极补偿">
+  <img src="assets/screenshots/ios/feature-driving-mode.png" width="19%" alt="车载驾驶模式：全屏大按钮与高潮直达">
+  <img src="assets/screenshots/ios/feature-bluetooth-smart.png" width="19%" alt="智能蓝牙分级（车载 vs 耳机）与 CarPlay 动态歌词">
 </p>
 <p align="center"><sub>Mac 版 Folia 动态特效歌词舞台 · iPhone 特色功能实拍：特效动态歌词 / K 歌房 / 专业升降调调音 / 车载驾驶模式 / 智能蓝牙与 CarPlay</sub></p>
 
@@ -134,7 +134,7 @@
 
 ## ✨ 22 大核心新增与重磅升级一览（全量亮点）
 
-> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **30 大方向 / 75+ 项重磅升级与底层修复**（最新版本 **`v1.5.0`**，完整版本演进详见 [CHANGELOG.md](CHANGELOG.md)，详细入口与用法也可在 App 内「设置 → 使用说明与功能百科」随时搜索）：
+> 基于原版 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) 深度二次开发，完整保留简洁流畅的苹果原生体验，同时做了 **30 大方向 / 75+ 项重磅升级与底层修复**（最新版本详见 [更新日志](../CHANGELOG.md)，完整版本演进与说明亦见 [CHANGELOG.md](../CHANGELOG.md)，详细入口与用法也可在 App 内「设置 → 使用说明与功能百科」随时搜索）：
 
 1. **🎛️ 38 套专业音乐音效 + 10 段均衡器**：内置人声增强、重低音、3D/8D 空间声场、音乐厅/录音室/演唱会、苹果母带 Hi-Fi、哈曼 2019 及 iPhone/MacBook/AirPods 专属声学校准，本地 DSP 实时处理，关音效零开销原声直通。
 2. **🎚️ 专业升降调 / 变速 + 独家「变速无极补偿（0%～100%）」**：支持按半音升降调、精细音分微调（含 432Hz）、目标 BPM 变速、人声共振峰、声道平衡、单曲记忆、AB 段落循环与节拍器；独创 `AVAudioUnitVarispeed` 无极补偿滑块，大幅消除降调电音。
@@ -258,22 +258,22 @@
 本版本延续原生 SwiftUI 视觉语言，所有特色增强功能均按需收纳在直观的二级入口或弹出面板中，日常听歌简洁、轻快、120Hz 丝滑流畅：
 
 <p align="center">
-  <img src="docs/assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL 特效歌词分享卡片">
-  <img src="docs/assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 套专业音效与 10 段 EQ 均衡器">
-  <img src="docs/assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari 极简胶囊底栏与听歌识曲">
-  <img src="docs/assets/screenshots/ios/feature-action-bar.png" width="23%" alt="自定义播放页功能栏（15 项实用小功能）">
+  <img src="assets/screenshots/ios/feature-lyric-share.png" width="23%" alt="Folia WebGL 特效歌词分享卡片">
+  <img src="assets/screenshots/ios/feature-pro-eq.png" width="23%" alt="38 套专业音效与 10 段 EQ 均衡器">
+  <img src="assets/screenshots/ios/feature-safari-bar.png" width="23%" alt="Safari 极简胶囊底栏与听歌识曲">
+  <img src="assets/screenshots/ios/feature-action-bar.png" width="23%" alt="自定义播放页功能栏（15 项实用小功能）">
 </p>
 <p align="center"><sub>Folia WebGL 特效歌词分享卡片 · 38 套专业音效与 10 段 EQ · Safari 极简胶囊底栏与听歌识曲 · 播放页功能栏自定义</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac 专业音效与 10 段 EQ 调音台">
-  <img src="docs/assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz K 歌录音棚">
+  <img src="assets/screenshots/mac/studio-tuning.png" width="48%" alt="Mac 专业音效与 10 段 EQ 调音台">
+  <img src="assets/screenshots/mac/karaoke-studio.png" width="48%" alt="Mac 48kHz K 歌录音棚">
 </p>
 <p align="center"><sub>macOS 专业音效与 10 段 EQ 调音台 · 48kHz K 歌录音棚</sub></p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac 聚合漫游 2.0 多通道精准口味配置">
-  <img src="docs/assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac 车载/桌面大字播控与高潮直达">
+  <img src="assets/screenshots/mac/roaming-2.png" width="48%" alt="Mac 聚合漫游 2.0 多通道精准口味配置">
+  <img src="assets/screenshots/mac/driving-mode.png" width="48%" alt="Mac 车载/桌面大字播控与高潮直达">
 </p>
 <p align="center"><sub>macOS 跨平台聚合漫游 2.0 多通道口味引擎 · 车载/桌面大字播控与高潮直达</sub></p>
 
@@ -333,8 +333,8 @@ xcodebuild -project ios/CodaIOS.xcodeproj -scheme CodaIOS \
 ## 五、迭代版本历史
 
 完整的版本迭代历程（涵盖 `v0.1.4-Studio → v0.1.7-studio.1 → v1.1.1 → v1.2.0 → v1.2.1 → v1.3.0 → v1.4.0` 每一轮功能升级与真机 Bug 根治记录）请查看：
-- 中文更新日志：[CHANGELOG.md](CHANGELOG.md)
-- English Changelog：[CHANGELOG_EN.md](CHANGELOG_EN.md)
+- 中文更新日志：[CHANGELOG.md](../CHANGELOG.md)
+- English Changelog：[CHANGELOG_EN.md](../CHANGELOG_EN.md)
 
 ---
 
@@ -357,14 +357,14 @@ Coda 7obu 增强版坚持开源免费更新维护。如果这个软件让你的�
 
 ## 六、致谢与开源协议（AGPL-3.0）
 
-本项目严格遵循开源精神与原作者授权协议，向以下优秀开源项目致以诚挚感谢（完整版本、改动记录与许可全文见 [ThirdPartyNotices/README.md](ThirdPartyNotices/README.md)）：
+本项目严格遵循开源精神与原作者授权协议，向以下优秀开源项目致以诚挚感谢（完整版本、改动记录与许可全文见 [ThirdPartyNotices/README.md](../ThirdPartyNotices/README.md)）：
 
 | 开源仓库 | 在本项目中的作用 | 协议 |
 | :--- | :--- | :--- |
 | **[Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)** | **直接上游原版项目**（原生 SwiftUI 架构、聚合视图、Cover Flow、插件体系等） | AGPL-3.0 |
-| **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | 离线内嵌原版 **19 套沉浸式动态歌词舞台与 6 套背景渲染器**（v0.8.4，详见 [Folia.md](ThirdPartyNotices/Folia.md)）及插件接口规范 | AGPL-3.0 |
-| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal 切歌封面水波纹着色器、Vision 锁屏全屏封面框选与开源网易云 WASM 声纹识曲思路（详见 [Heartbeat.md](ThirdPartyNotices/Heartbeat.md)） | MIT / AGPL-3.0 |
-| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | AI 本地 CoreML 与在线双路径分轨伴奏引擎及镜像加速架构（详见 [CodaAIStems.md](ThirdPartyNotices/CodaAIStems.md)） | AGPL-3.0 |
+| **[chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)** | 离线内嵌原版 **19 套沉浸式动态歌词舞台与 6 套背景渲染器**（v0.8.4，详见 [Folia.md](../ThirdPartyNotices/Folia.md)）及插件接口规范 | AGPL-3.0 |
+| **[5suodiaowei/Heartbeat](https://github.com/5suodiaowei/Heartbeat)** | Metal 切歌封面水波纹着色器、Vision 锁屏全屏封面框选与开源网易云 WASM 声纹识曲思路（详见 [Heartbeat.md](../ThirdPartyNotices/Heartbeat.md)） | MIT / AGPL-3.0 |
+| **[Linwf2004/Coda](https://github.com/Linwf2004/Coda)** | AI 本地 CoreML 与在线双路径分轨伴奏引擎及镜像加速架构（详见 [CodaAIStems.md](../ThirdPartyNotices/CodaAIStems.md)） | AGPL-3.0 |
 | [missuo/kumone](https://github.com/missuo/kumone) | 上游派生来源 | LGPL-3.0 |
 | [youshen2/MeloX](https://github.com/youshen2/MeloX) | 播放引擎、AutoMix、逐字歌词与滚动动效 | GPL-3.0-only |
 | [mjhydri/BeatNet](https://github.com/mjhydri/BeatNet) | AutoMix 节拍分析模型（经 MeloX 转为 Core ML） | CC BY 4.0 |
@@ -374,4 +374,4 @@ Coda 7obu 增强版坚持开源免费更新维护。如果这个软件让你的�
 | [sodahub-org/libresoda](https://github.com/sodahub-org/libresoda) · [Mintcolour/bodian-music-api](https://github.com/Mintcolour/bodian-music-api) | 音频/歌词格式解码 | AGPL-3.0 |
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music) · [lucide-icons/lucide](https://github.com/lucide-icons/lucide) · [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle) | 数据模型、界面图标与桌面组件 | MIT / ISC |
 
-本仓库整体以 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 开源发布（改编自 GPL-3.0 的文件保留原许可证，详见 [COPYING](COPYING)）。二次开发维护者：**[91vrvd](https://github.com/91vrvd)**。内容版权归原权利人所有，本项目仅供技术学习与个人本地播放体验研究使用。
+本仓库整体以 **[GNU Affero General Public License v3.0 (AGPL-3.0)](../LICENSE)** 开源发布（改编自 GPL-3.0 的文件保留原许可证，详见 [COPYING](../COPYING)）。二次开发维护者：**[91vrvd](https://github.com/91vrvd)**。内容版权归原权利人所有，本项目仅供技术学习与个人本地播放体验研究使用。

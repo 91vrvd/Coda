@@ -17,7 +17,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Refresh download links and stats
+      - name: Refresh Apple download links and stats
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -28,7 +28,7 @@ jobs:
           HEADERS = {
               "Accept": "application/vnd.github+json",
               "Authorization": f"Bearer {TOKEN}",
-              "User-Agent": "coda-downloads-updater",
+              "User-Agent": "coda-apple-downloads-updater",
           }
 
           def api_get(url):
@@ -49,12 +49,7 @@ jobs:
               return out
 
           apple_latest = api_get("https://api.github.com/repos/91vrvd/Coda/releases/latest")
-          cross_latest = api_get("https://api.github.com/repos/91vrvd/Coda-CrossPlatform/releases/latest")
-
           apple_tag = apple_latest.get("tag_name", "")
-          cross_tag = cross_latest.get("tag_name", "")
-          if apple_tag != cross_tag:
-              print(f"::warning::Release tag mismatch: Apple={apple_tag}, CrossPlatform={cross_tag}")
 
           def pick_asset(assets, pred):
               for a in assets:
@@ -67,43 +62,25 @@ jobs:
               return ""
 
           apple_assets = apple_latest.get("assets", [])
-          cross_assets = cross_latest.get("assets", [])
-
           ipa_url = pick_asset(apple_assets, lambda n: n.endswith(".ipa"))
           mac_url = pick_asset(apple_assets, lambda n: n.endswith(".zip") and ("mac" in n or "universal" in n or "arm64" in n))
-          win_setup_url = pick_asset(cross_assets, lambda n: n.endswith(".exe") and "setup" in n)
-          win_portable_url = pick_asset(cross_assets, lambda n: n.endswith(".exe") and "portable" in n)
-          apk_url = pick_asset(cross_assets, lambda n: n.endswith(".apk"))
 
-          missing = [
-              k for k, v in {
-                  "ios_ipa": ipa_url,
-                  "macos_zip": mac_url,
-                  "win_setup": win_setup_url,
-                  "win_portable": win_portable_url,
-                  "android_apk": apk_url,
-              }.items() if not v
-          ]
+          missing = [k for k, v in {"ios_ipa": ipa_url, "macos_zip": mac_url}.items() if not v]
           if missing:
-              print(f"::error::Missing release assets: {', '.join(missing)}. Keeping existing download block.")
+              print(f"::error::Missing Apple release assets: {', '.join(missing)}. Keeping existing download block.")
               sys.exit(1)
 
-          counts = {"ios": 0, "macos": 0, "windows": 0, "android": 0}
-          for repo in ("91vrvd/Coda", "91vrvd/Coda-CrossPlatform"):
-              for rel in get_all_releases(repo):
-                  for a in rel.get("assets", []):
-                      lower = a.get("name", "").lower()
-                      dl = int(a.get("download_count", 0))
-                      if lower.endswith(".json") or lower.endswith(".mp4") or lower.endswith(".tar.gz") or "source" in lower:
-                          continue
-                      if lower.endswith(".ipa"):
-                          counts["ios"] += dl
-                      elif lower.endswith(".zip") and ("mac" in lower or "universal" in lower or "arm64" in lower):
-                          counts["macos"] += dl
-                      elif lower.endswith(".exe"):
-                          counts["windows"] += dl
-                      elif lower.endswith(".apk"):
-                          counts["android"] += dl
+          counts = {"ios": 0, "macos": 0}
+          for rel in get_all_releases("91vrvd/Coda"):
+              for a in rel.get("assets", []):
+                  lower = a.get("name", "").lower()
+                  dl = int(a.get("download_count", 0))
+                  if lower.endswith(".json") or lower.endswith(".mp4") or lower.endswith(".tar.gz") or "source" in lower:
+                      continue
+                  if lower.endswith(".ipa"):
+                      counts["ios"] += dl
+                  elif lower.endswith(".zip") and ("mac" in lower or "universal" in lower or "arm64" in lower):
+                      counts["macos"] += dl
 
           total = sum(counts.values())
           altstore_url = "https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json"
@@ -111,58 +88,38 @@ jobs:
           def build_zh():
               return (
                   f"<!-- DOWNLOADS:START -->\n"
-                  f"**最新版本：{apple_tag} · 全平台**\n\n"
-                  f"<table>\n<tr>\n"
+                  f"**最新版本：{apple_tag} · Apple 端**\n\n"
+                  f"<table width=\"100%\">\n<tr>\n"
                   f"<td width=\"50%\" valign=\"top\">\n"
                   f"<b>iPhone / iPad</b><br>\n"
-                  f"iOS 16+ · 含桌面小组件<br>\n"
+                  f"iOS / iPadOS 16+ · 含桌面小组件<br>\n"
                   f"<a href=\"{ipa_url}\"><b>下载 IPA</b></a> · <a href=\"{altstore_url}\">AltStore 源</a>\n"
                   f"</td>\n"
                   f"<td width=\"50%\" valign=\"top\">\n"
                   f"<b>macOS</b><br>\n"
                   f"macOS 15+ · Apple 芯片与 Intel 通用<br>\n"
                   f"<a href=\"{mac_url}\"><b>下载 Universal ZIP</b></a>\n"
-                  f"</td>\n</tr>\n<tr>\n"
-                  f"<td width=\"50%\" valign=\"top\">\n"
-                  f"<b>Windows</b><br>\n"
-                  f"Windows 10 / 11 x64<br>\n"
-                  f"<a href=\"{win_setup_url}\"><b>安装版</b></a> · <a href=\"{win_portable_url}\"><b>便携版</b></a>\n"
-                  f"</td>\n"
-                  f"<td width=\"50%\" valign=\"top\">\n"
-                  f"<b>Android</b><br>\n"
-                  f"Android 8.0+<br>\n"
-                  f"<a href=\"{apk_url}\"><b>下载 APK</b></a>\n"
                   f"</td>\n</tr>\n</table>\n\n"
-                  f"<sub>累计下载 {total:,} · iOS {counts['ios']:,} · macOS {counts['macos']:,} · Windows {counts['windows']:,} · Android {counts['android']:,} · 每日更新</sub>\n"
+                  f"<sub>累计下载 {total:,} · iOS {counts['ios']:,} · macOS {counts['macos']:,} · 每日更新</sub>\n"
                   f"<!-- DOWNLOADS:END -->"
               )
 
           def build_en():
               return (
                   f"<!-- DOWNLOADS:START -->\n"
-                  f"**Latest Release: {apple_tag} · All Platforms**\n\n"
-                  f"<table>\n<tr>\n"
+                  f"**Latest Release: {apple_tag} · Apple Platforms**\n\n"
+                  f"<table width=\"100%\">\n<tr>\n"
                   f"<td width=\"50%\" valign=\"top\">\n"
                   f"<b>iPhone / iPad</b><br>\n"
-                  f"iOS 16+ · Home Screen widgets included<br>\n"
+                  f"iOS / iPadOS 16+ · Home Screen widgets included<br>\n"
                   f"<a href=\"{ipa_url}\"><b>Download IPA</b></a> · <a href=\"{altstore_url}\">AltStore Source</a>\n"
                   f"</td>\n"
                   f"<td width=\"50%\" valign=\"top\">\n"
                   f"<b>macOS</b><br>\n"
                   f"macOS 15+ · Apple Silicon & Intel Universal<br>\n"
                   f"<a href=\"{mac_url}\"><b>Download Universal ZIP</b></a>\n"
-                  f"</td>\n</tr>\n<tr>\n"
-                  f"<td width=\"50%\" valign=\"top\">\n"
-                  f"<b>Windows</b><br>\n"
-                  f"Windows 10 / 11 x64<br>\n"
-                  f"<a href=\"{win_setup_url}\"><b>Installer</b></a> · <a href=\"{win_portable_url}\"><b>Portable</b></a>\n"
-                  f"</td>\n"
-                  f"<td width=\"50%\" valign=\"top\">\n"
-                  f"<b>Android</b><br>\n"
-                  f"Android 8.0+<br>\n"
-                  f"<a href=\"{apk_url}\"><b>Download APK</b></a>\n"
                   f"</td>\n</tr>\n</table>\n\n"
-                  f"<sub>Total downloads {total:,} · iOS {counts['ios']:,} · macOS {counts['macos']:,} · Windows {counts['windows']:,} · Android {counts['android']:,} · Updated daily</sub>\n"
+                  f"<sub>Total downloads {total:,} · iOS {counts['ios']:,} · macOS {counts['macos']:,} · Updated daily</sub>\n"
                   f"<!-- DOWNLOADS:END -->"
               )
 
@@ -189,5 +146,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add README.md README_EN.md
-          git commit -m "docs: auto-update downloads & stats"
+          git commit -m "docs: auto-update Apple downloads & stats"
           git push
