@@ -18,13 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "1.6.1",
-          "buildVersion": "134",
-          "marketingVersion": "1.6.1",
+          "version": "1.6.2",
+          "buildVersion": "135",
+          "marketingVersion": "1.6.2",
           "date": "2026-12-27",
-          "localizedDescription": "# Coda 7obu 增强版 v1.6.1（紧急修复 MV 无法播放）\n\n> 不好意思打扰大家了！刚紧急定位并彻底修复了此前公开版用户 MV 无法播放的问题，如果你之前点 MV 一直提示「暂无官方 MV」，请直接下载覆盖升级本版本（Build `134`）。使用中遇到任何问题都欢迎直接发到 GitHub Issues，作者看到都会一一修复！\n\n### 本次紧急修复内容\n1. **彻底修复公开版 MV 无法播放（开箱即用，无需换插件）**\n   - 此前公开版合规移除了内置魔改插件，而普通社区插件不含 `media.mv@1` 扩展，导致点 MV 直接短路提示「暂无官方 MV」。\n   - `v1.6.1` 新增「已装插件优先 + 原生多平台兜底」MV 解析（网易云 + QQ 音乐免登录接口 + 酷狗保留原始 HTTP CDN 协议），只要打开「设置 › 多平台 MV」，无需更换任何社区插件即可正常播放。\n2. **修复 Spotify / Apple Music 繁体歌名、双语标题与英文歌手名匹配失败**\n   - 全链路支持系统原生繁简统一转换（彻底解决《最偉大的作品》《聽媽媽的話》《楓》及繁体歌手 `周杰倫` 等匹配失败的问题）。\n   - 支持 `/`、`｜`、` - ` 双语/副标题拆分（如《最伟大的作品 / Greatest Works of Art》《周杰伦 - 枫》）、兼容常见华语歌手英文别名（如 `Jay Chou`、`Eason Chan`、`JJ Lin` 等），自动过滤 13 秒正售宣传 ID 并优化正版剧情 MV 时长容忍度。\n3. **更稳的播放容错与竖屏反馈**\n   - 视频流加载失败时自动切换备用候选源（最多自动故障转移 2 次）；\n   - 补齐 iPhone 竖屏无可用 MV 时的中文 Toast 提示与按钮自动复位；\n   - 未安装对应平台插件时也能正常显示中文平台角标（`网易云 MV` / `QQ音乐 MV` / `酷狗 MV`），并在运行日志补充 MV 诊断记录方便后续排查。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.6.1-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.6.1-iOS.ipa`（未签名，已内置桌面小组件）。签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源直接更新。\n- 遇到任何 Bug 或建议，请直接前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.1/Coda-1.6.1-iOS.ipa",
-          "size": 26268488,
+          "localizedDescription": "# Coda 7obu 增强版 v1.6.2（修复 iOS 列表播放 MV 闪退）\n\n> 不好意思又打扰大家更新一下！刚才收到反馈发现了一个在歌曲列表点「播放 MV」会导致闪退的 Bug，现已火速修复并发布正式版 **v1.6.2（Build 135）**。现在无论从歌曲列表还是播放页点击 MV 都可以正常播放了！使用中遇到任何问题都欢迎直接发到 GitHub Issues，作者看到都会第一时间修复！\n\n### 本次修复与精简内容\n1. **彻底修复 iOS / iPadOS 歌曲列表点击「播放 MV」闪退（#42、#36）**\n   - 此前 `MusicVideoPresentationHost` 在 `IOSMainWindow` 中挂在 `.environmentObject(player)` 作用域外层，在歌曲列表长按或点 `...` →「播放 MV」时会因找不到环境变量触发 `SIGTRAP` 闪退。\n   - 现已改为直接传入 `PlayerService.shared`，并避免 iPad 重复挂载弹窗宿主，**覆盖升级后各个入口的 MV 都可以正常播放**。\n2. **精简移除内置 AI 助手**\n   - 移除首页与设置页中的「7obuAI助手」入口、相关代码及构建配置中的 AI 密钥占位项，界面更简洁、安装包更纯净轻量（不影响 AI 分轨伴奏功能）。\n3. **增强崩溃上报信息**\n   - 为 POSIX 信号崩溃（如 `SIGTRAP`、`SIGSEGV`、`SIGABRT`）新增异步信号安全的调用栈采集，并在 iOS 构建包内写入真实 Git Commit 号，方便后续更精准排查问题。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.6.2-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.6.2-iOS.ipa`（未签名，已内置桌面小组件）。签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源直接覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，请直接前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-iOS.ipa",
+          "size": 26157749,
           "minOSVersion": "16.0"
         }
       ],
