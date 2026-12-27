@@ -18,13 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "1.6.2",
-          "buildVersion": "135",
-          "marketingVersion": "1.6.2",
+          "version": "1.6.3",
+          "buildVersion": "136",
+          "marketingVersion": "1.6.3",
           "date": "2026-12-27",
-          "localizedDescription": "# Coda 7obu 增强版 v1.6.2（修复 iOS 列表播放 MV 闪退）\n\n> 不好意思又打扰大家更新一下！刚才收到反馈发现了一个在歌曲列表点「播放 MV」会导致闪退的 Bug，现已火速修复并发布正式版 **v1.6.2（Build 135）**。现在无论从歌曲列表还是播放页点击 MV 都可以正常播放了！使用中遇到任何问题都欢迎直接发到 GitHub Issues，作者看到都会第一时间修复！\n\n### 本次修复与精简内容\n1. **彻底修复 iOS / iPadOS 歌曲列表点击「播放 MV」闪退（#42、#36）**\n   - 此前 `MusicVideoPresentationHost` 在 `IOSMainWindow` 中挂在 `.environmentObject(player)` 作用域外层，在歌曲列表长按或点 `...` →「播放 MV」时会因找不到环境变量触发 `SIGTRAP` 闪退。\n   - 现已改为直接传入 `PlayerService.shared`，并避免 iPad 重复挂载弹窗宿主，**覆盖升级后各个入口的 MV 都可以正常播放**。\n2. **精简移除内置 AI 助手**\n   - 移除首页与设置页中的「7obuAI助手」入口、相关代码及构建配置中的 AI 密钥占位项，界面更简洁、安装包更纯净轻量（不影响 AI 分轨伴奏功能）。\n3. **增强崩溃上报信息**\n   - 为 POSIX 信号崩溃（如 `SIGTRAP`、`SIGSEGV`、`SIGABRT`）新增异步信号安全的调用栈采集，并在 iOS 构建包内写入真实 Git Commit 号，方便后续更精准排查问题。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.6.2-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.6.2-iOS.ipa`（未签名，已内置桌面小组件）。签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源直接覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，请直接前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.2/Coda-1.6.2-iOS.ipa",
-          "size": 26157749,
+          "localizedDescription": "# Coda 7obu 增强版 v1.6.3（音源优选常驻插件供流源）\n\n优化纯供流插件在「音源优选」面板中的展示与切换体验（Build `136`）：\n\n### 本次改进内容\n1. **音源优选常驻展示已启用的 `foreignSongs` 插件供流源**\n   - 此前像 Apple Music 换区版这类声明了 `foreignSongs: true` 的纯供流插件，只有在「当前歌曲正好由它供流」时才会临时出现在音源优选列表中，切歌再切回就会消失。\n   - `v1.6.3` 改为只要该供流插件已启用且可用，就在「音源优选」面板中**常驻显示**（自动排除歌曲自身所属平台避免重复），切歌、切回上一首、杀进程重进都保持可见；禁用或卸载插件后自动隐藏。\n   - 不改动自动选源策略，同时完整保留快速音质面板、文件大小显示与自定义音源自动查询，并支持参与「切换到最佳音源」比对。\n2. **优化供流插件区块标题**\n   - 无平台账号的纯供流插件不再显示误导性的「未登录」，直接展示清晰的平台名称。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.6.3-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.6.3-iOS.ipa`（未签名，已内置桌面小组件）。签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源直接覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，请直接前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-iOS.ipa",
+          "size": 26161311,
           "minOSVersion": "16.0"
         }
       ],
