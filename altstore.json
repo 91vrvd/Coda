@@ -19,12 +19,12 @@
       "versions": [
         {
           "version": "1.6.0",
-          "buildVersion": "128",
+          "buildVersion": "129",
           "marketingVersion": "1.6.0",
-          "date": "2026-12-26",
+          "date": "2026-12-27",
           "localizedDescription": "## Coda 7obu 增强版 v1.6.0（macOS Universal & iOS / iPadOS）\n\n基于上游 [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda)（AGPL-3.0）持续深度二次开发。本公开版严格遵循最高合规标准：**零内置第三方平台插件（`.codaplugin`）、零内置自定义音源脚本、零预设外部仓库地址、零硬编码 API Key**。\n\n### 核心新增\n- **本地同步与一键备份恢复（免重登账号 + 修复旧版转圈）**：原「iCloud 同步」重构为「本地同步」，支持一键导出/导入本地文件夹或 `.codabackup` 备份文件（恢复全部账号凭据、设置、歌单、听歌记录、自定义壁纸与插件数据，兼容救回旧版 `Devices/` 目录）；进阶文件夹自动同步新增 15 秒超时保护。\n- **主页内置「7obuAI助手」（产品知识库 + 一键直达）**：内置离线秒答知识库（0 Token 不限次）+ 预留 `deepseek-v4.1-flash` 代理（`Scripts/coda-ai-worker.js`，每人每天 7 次 / 北京时间 08:00 重置 / 15s 冷却），只解答本 App 功能并附带一键直达设置按钮、GitHub 反馈与作者 `91vrvd` 主页入口。\n- **设置页全面重构 & 精准开关搜索**：重构为 4 大清晰分区，新增可折叠「功能开关」集中页与精准关键词搜索，直达唯一实时开关。\n- **全端原生自定义背景壁纸（默认关闭）**：支持相册/本地选图、不透明度、模糊度、缩放与构图微调，原生穿透首页推荐、探索、音乐库、歌单详情、搜索与导航栏。\n- **iPhone / iPad 原生桌面小组件（小 / 中 / 大号）**：内置 `CodaWidget` 拓展（`group.wow.caicai.coda`），支持融色/方形封面、黑胶转动模式与实时歌词。\n- **听歌报告「全部 / 本机 / 云端」三维度统计**：清晰拆分本机时长与跨设备同步/导入云端时长，支持一键筛选。\n- **「一起听」跨端实时同步房间**：支持局域网 Bonjour 自动发现（`_coda-together._tcp`）与远程 WebSocket Relay（附 `Scripts/listen-together-worker.js`），与 Windows / Android `v0.3.0` 互通。\n- **闪退 / 异常自动捕获与一键上报 GitHub**：下次启动弹窗提示一键复制日志并打开 `91vrvd/Coda` Issue 提交页（24 小时同指纹防刷屏 + 「以后不再提示」开关）。\n- **三档自动播放、Safari 胶囊精修、插件权限控制、存储预算与本地歌单（M3U / M3U8 / CUE）导入导出**。\n\n### 稳定性与社区修复\n- 打通「自定义源未命中时回退原平台」开关到实际音源解析管线（消除无效开关）。\n- 切歌即时清理旧封面、稳定锁屏播控、修复漫游回退与 macOS 滚动后首页卡片点击失灵，并落地社区修复（#33 / #35 / #36 / #37 / #38）。\n\n### 安装提示\n- **macOS**：下载 `Coda-1.6.0-macOS-Universal.zip`（支持 Apple Silicon 与 Intel 双架构）。\n- **iOS / iPadOS**：下载 `Coda-1.6.0-iOS.ipa`（未签名，已内置 `CodaWidget.appex` 与 `group.wow.caicai.coda`；使用侧载工具签名时**请勿开启「移除 embedded / Remove extensions」**，若修改主 Bundle ID 请同步修改小组件 Bundle ID）。也可通过 AltStore / SideStore 添加本仓 `altstore.json` 自动检查更新。",
           "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.0/Coda-1.6.0-iOS.ipa",
-          "size": 25931619,
+          "size": 26258143,
           "minOSVersion": "16.0"
         }
       ],
