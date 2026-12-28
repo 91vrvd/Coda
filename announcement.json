@@ -1,47 +1,47 @@
 {
-  "id": "2026-12-28-v162-mv-crash-fix",
+  "id": "2026-12-28-v170-major-upgrade",
   "enabled": true,
-  "badge": "紧急修复 · v1.6.2",
-  "title": "不好意思又更新一下 · 修复 MV 闪退（v1.6.2）",
-  "message": "不好意思，又打扰大家更新一下！刚才收到反馈发现了一个在歌曲列表点「播放 MV」会导致闪退的 Bug，现已火速修复并发布 v1.6.2，现在各个入口的 MV 都可以正常播放了，同时也顺手精简移除了 AI 助手让界面更清爽。\n\n✨ 另外如果你想看看作者最近新做的其他 iPhone 离线小软件，也一并放在下面，点按钮就能直接免费下载体验：\n• 青译翻译：iPhone 本地离线翻译，支持画中画译屏、智能镜头与实时语音字幕；\n• 三星计算器：三星风格 iPhone 离线计算器，支持实时历史记录、普通话播报与单位换算。\n\n🐛 使用中遇到任何问题，欢迎随时到 GitHub 反馈，都会第一时间修复！",
-  "ctaTitle": "下载 Coda 苹果版 v1.6.2（iOS / Mac）",
-  "ctaURL": "https://github.com/91vrvd/Coda/releases/tag/v1.6.2",
-  "secondaryCTATitle": "下载青译翻译（iPhone 离线翻译）",
-  "secondaryCTAURL": "https://github.com/91vrvd/qingyi/releases/latest",
+  "badge": "重磅更新 · v1.7.0",
+  "title": "Coda 7obu 增强版 v1.7.0 四端已更新",
+  "message": "Coda 7obu 增强版 v1.7.0 现已在 Mac、iPhone/iPad、Windows 和 Android 四端同步发布！这次更新重点解决了车载蓝牙音量与社区高频问题，主要更新内容：\n\n1. 车载蓝牙与系统音量真同步 + 打断恢复：修复 iOS 蓝牙与物理按键音量不同步、内部默认衰减问题；固定音量车机如实提示「音量由外设控制」；语音/导航/电话打断后平滑恢复。Android 同步补齐 AudioFocus 状态机与系统音量联动。\n2. 驾驶模式 / CarPlay / TV 单击直切 5 模式：去掉弹窗选择，点一下图标直接循环切换（顺序/列表循环/单曲循环/随机/漫游），开车操作更顺手安全。\n3. 云端双向同步与听歌报告 v2：新增离线待发补传队列（支持网易云原生兜底、酷狗、波点、汽水与 YouTube Music 真实上传，QQ/Spotify 诚实降级）；听歌报告新增「今日」维度、专辑榜、10 秒跨源去重及 JSON v2 / CSV 导出。\n4. 社区高频修复：修复 TrollStore 桌面小组件与灵动岛返回权限；修复 iOS 16 折叠按钮、网易云播客刷新、识曲图标空白、列表「...」误切歌及设置页快捷中心；新增竖屏歌词「显示控制栏」胶囊、隐藏音乐库歌单与大封面点封面切歌词开关。\n5. Windows 端增强：新增自定义在线缓存目录与下载目录设置，完善系统媒体控制（SMTC）进度/状态与快进快退，并默认关闭全局媒体键避免抢占其他软件。\n\n使用中遇到任何问题，欢迎随时到 GitHub 反馈，都会尽快修复！",
+  "ctaTitle": "下载 Coda 苹果版 v1.7.0（iOS / Mac）",
+  "ctaURL": "https://github.com/91vrvd/Coda/releases/tag/v1.7.0",
+  "secondaryCTATitle": "下载 Coda Win / 安卓版 v1.7.0",
+  "secondaryCTAURL": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.0",
   "dismissTitle": "我知道了",
   "actions": [
     {
-      "title": "下载 Coda 苹果版 v1.6.2（iOS / Mac）",
-      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.6.2",
+      "title": "下载 Coda 苹果版 v1.7.0（iOS / Mac）",
+      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.7.0",
       "icon": "arrow.down.circle.fill",
       "style": "primary",
       "dismissOnTap": false
     },
     {
-      "title": "下载青译翻译（iPhone 离线翻译）",
-      "url": "https://github.com/91vrvd/qingyi/releases/latest",
-      "icon": "globe",
-      "style": "secondary",
-      "dismissOnTap": false
-    },
-    {
-      "title": "下载三星计算器（iPhone 离线计算器）",
-      "url": "https://github.com/91vrvd/samsung-calculator-ios/releases/latest",
-      "icon": "plus.forwardslash.minus",
-      "style": "secondary",
-      "dismissOnTap": false
-    },
-    {
-      "title": "下载 Coda Win / 安卓版",
-      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/latest",
+      "title": "下载 Coda Win / 安卓版 v1.7.0",
+      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.0",
       "icon": "desktopcomputer",
-      "style": "subtle",
+      "style": "secondary",
       "dismissOnTap": false
     },
     {
       "title": "有问题发给 GitHub（都会修复）",
       "url": "https://github.com/91vrvd/Coda/issues",
       "icon": "exclamationmark.bubble.fill",
+      "style": "subtle",
+      "dismissOnTap": false
+    },
+    {
+      "title": "下载青译翻译（iPhone 离线翻译）",
+      "url": "https://github.com/91vrvd/qingyi/releases/latest",
+      "icon": "globe",
+      "style": "subtle",
+      "dismissOnTap": false
+    },
+    {
+      "title": "下载三星计算器（iPhone 离线计算器）",
+      "url": "https://github.com/91vrvd/samsung-calculator-ios/releases/latest",
+      "icon": "plus.forwardslash.minus",
       "style": "subtle",
       "dismissOnTap": false
     }

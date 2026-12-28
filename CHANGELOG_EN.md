@@ -5,6 +5,28 @@
 
 ---
 
+## v1.7.0 (2026-12-28 · Car Bluetooth Volume Sync, Cloud Bidirectional Sync, Report v2 & iOS 16 / TrollStore Fixes)
+
+A major maintenance and experience upgrade across car Bluetooth audio, cloud listening sync, reporting, and community-reported fixes (Build 138):
+
+### Key Changes
+- **True Car Bluetooth & System Volume Sync + Interruption Recovery (#44 / #49)**:
+  - Defaults to real iOS system volume sync (`AVAudioSession.outputVolume`) with unity `1.0` in-app gain, removing the hidden `0.8` attenuation that desynced hardware keys and Car Bluetooth.
+  - Adds 250ms AVRCP route-change re-reads, media-services-reset recovery, 5-step HFP→A2DP interruption recovery backoff with gentle fade-in after Siri/navigation/calls, and an honest "Controlled by external device" indicator when hardware forbids OS volume writes.
+- **One-Tap 5-Mode Cycle in Driving Mode & CarPlay**:
+  - Removed modal sheets in Driving Mode and CarPlay; tapping the mode icon directly cycles all 5 unified modes (Sequence / List Loop / Single Loop / Shuffle / Roaming) in sync with Now Playing & Lock Screen. Adds a Driving Mode volume card (long-press keeps direct selection).
+- **Platform Cloud Bidirectional Sync Queue**:
+  - Persistent offline outbox (`cloud_sync_outbox.json`, 500 cap / 7d TTL), UUID + 10s deduplication, account-switch isolation, and exponential backoff with automatic flush on reconnect.
+  - Tracks real listened seconds (skips `<5s`) for NetEase (plugin `reports@1` + native `/feedback/weblog` fallback), KuGou, Bodian, Qishui, and YouTube Music. **QQ Music & Spotify expose no safe public play-history write API and are honestly degraded without faking success.**
+- **Listening Report v2 & Backup/Export**:
+  - Adds daily (`day`) period, hourly chart axis, Top Albums ranking, 10s cross-source deduplication, UTF-8 BOM CSV export, JSON v2 backup import/export, and an inline cloud-sync status strip.
+- **Community Fixes & TrollStore Packaging Gate**:
+  - **TrollStore Widgets & Live Activity Return (#45 / #48.2)**: Added `Scripts/build-ios-ipa.sh` to embed and verify `group.wow.caicai.coda` on both `CodaIOS.app` and `PlugIns/CodaWidget.appex`, aligning extension `CFBundleVersion` with the host app.
+  - **iOS 16 Fixes (#46 / #47 / #48.1 / #48.3)**: Fixed Library collapse & NetEase podcast refresh taps swallowed by horizontal scrollers; fixed blank song-recognition symbol on iOS 16 (`waveform.and.magnifyingglass`); separated track row `...` menu from play tap; presented Settings Quick Hub from a local sheet.
+  - **UX Improvements (#39 / #43 / #40)**: Added translucent "Show Controls" pill in collapsed portrait lyrics; added hide/restore for Library playlists & NetEase podcasts; added "Tap Cover to Toggle Lyrics" toggle; tightened single-source timeouts for faster failover.
+
+---
+
 ## v1.6.3 (2026-12-28 · Persistent Foreign-Songs Plugin Sources in Audio Source Picker)
 
 Improves how source-only (`foreignSongs: true`) streaming plugins appear in **PlaybackSourcePicker** (Build 136):

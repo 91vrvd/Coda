@@ -20,19 +20,19 @@
 ## 下载
 
 <!-- DOWNLOADS:START -->
-**最新版本：v1.6.3 · Apple 端**
+**最新版本：v1.7.0 · Apple 端**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · 含桌面小组件<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple 芯片与 Intel 通用<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -46,7 +46,9 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 
 ## 功能一览
 
-本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 120Hz 桌面小组件**、**车载蓝牙分级/驾驶模式与 CarPlay 同步歌词**、**三维度听歌报告与全平台听歌数据导入**、**自定义播放页功能栏与 3 套底栏样式**、**设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 120Hz 桌面小组件**、**车载蓝牙系统音量真同步/打断恢复、驾驶模式与 CarPlay 单击切模式**、**平台云端双向同步队列**、**听歌报告 v2（日维度/专辑榜/跨源去重/CSV 与 JSON v2 备份）**、**自定义播放页功能栏与 3 套底栏样式**、**设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+
+**v1.7.0 更新**：默认开启真实 iOS 系统音量同步（消除车载蓝牙/按键不同步）与语音/导航/电话打断后 5 步重连恢复，固定音量车机诚实提示外设控音；驾驶模式与 CarPlay 改为单击直切 5 种播放模式（去弹窗）；新增平台云端双向同步离线补传队列（网易云原生兜底，QQ/Spotify 诚实降级）；听歌报告升级 v2（今日维度/专辑榜/10s 跨源去重/BOM CSV/JSON v2）；修复 TrollStore 小组件与灵动岛 `group.wow.caicai.coda` 内嵌权限、iOS 16 折叠/播客刷新/识曲图标/三点菜单/设置页快捷中心，并新增竖屏歌词「显示控制栏」胶囊、隐藏歌单/播客与大封面切歌词开关。
 
 **v1.6.3 改进**：音源优选页常驻展示已启用的 `foreignSongs` 插件供流源（如 Apple Music 换区版等纯供流插件），切歌/切回/重启后不再消失，区块标题直接显示平台名不再误标「未登录」。
 
