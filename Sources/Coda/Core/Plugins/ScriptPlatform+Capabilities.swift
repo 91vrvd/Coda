@@ -454,38 +454,164 @@ extension ScriptPlatform: PlatformPlayback, PlatformAudioQualities, PlatformPlay
 }
 
 /// Hands the start and end of each of the platform's own playbacks to
-/// `reports@1.reportPlayback`.
+/// `reports@1.reportPlayback`, tracking real audible duration via `PlaybackListeningAccumulator`
+/// and falling back to `PlatformCloudSyncManager` (native NetEase weblog + persistent retry outbox).
 @MainActor
 final class ScriptPlayReporter: PlatformPlayReporter {
     private weak var platform: ScriptPlatform?
-    private var current: JSONValue?
+    private var currentTrack: Track?
+    private var currentSongJSON: JSONValue?
+    private var currentSourceID: Int = 0
+    private var currentDuration: TimeInterval = 0
+    private var currentAccountUID: String?
+    private var accumulator = PlaybackListeningAccumulator()
+    private var pendingTask: Task<Void, Never>?
 
     init(platform: ScriptPlatform) { self.platform = platform }
 
     func begin(_ report: PlaybackReport) {
-        guard let platform, platform.has("reports@1", "reportPlayback"), let song = platform.store.song(of: report.track),
-              song.source == platform.provider else { current = nil; return }
-        let json = PluginModels.json(song)
-        current = json
-        send(["type": "start", "song": json, "position": .number(report.position),
-              "quality": report.quality.map(JSONValue.string) ?? .null])
+        guard let platform, report.track.provider == platform.provider else {
+            clearCurrent()
+            return
+        }
+        currentTrack = report.track
+        currentSourceID = report.sourceID
+        currentDuration = report.track.duration
+        currentAccountUID = PlatformCloudSyncManager.shared.currentAccountUserID(for: platform.provider)
+        accumulator = PlaybackListeningAccumulator()
+
+        if platform.has("reports@1", "reportPlayback"),
+           let song = platform.store.song(of: report.track),
+           song.source == platform.provider {
+            let json = PluginModels.json(song)
+            currentSongJSON = json
+            sendPlugin([
+                "type": "start",
+                "song": json,
+                "position": .number(report.position),
+                "quality": report.quality.map(JSONValue.string) ?? .null,
+            ], provider: platform.provider)
+        } else {
+            currentSongJSON = nil
+        }
+    }
+
+    func sample(position: TimeInterval, advancing: Bool) {
+        guard currentTrack != nil else { return }
+        accumulator.sample(position: position, advancing: advancing, uptime: ProcessInfo.processInfo.systemUptime)
+    }
+
+    func willSeek(position: TimeInterval) {
+        accumulator.discontinuity()
+    }
+
+    func restart() {
+        clearCurrent()
     }
 
     func finish(_ end: PlaybackEnd) {
-        guard let song = current else { return }
-        current = nil
-        send(["type": "end", "song": song, "position": .number(end.position), "progress": .number(end.progress),
-              "duration": .number(end.duration), "completed": .bool(end.completed)])
+        guard let track = currentTrack, let platform else {
+            clearCurrent()
+            return
+        }
+        let heardSeconds = Int(accumulator.seconds.rounded())
+        let effectiveDuration = end.duration > 0 ? end.duration : currentDuration
+        let effectiveProgress = heardSeconds > 0 ? TimeInterval(heardSeconds) : end.progress
+        let songJSON = currentSongJSON
+        let sourceID = currentSourceID
+        let accountUID = currentAccountUID
+        let provider = platform.provider
+        let completed = end.completed || (effectiveDuration > 0 && Double(heardSeconds) >= effectiveDuration * 0.85)
+        clearCurrent()
+
+        guard SettingsManager.shared.platformCloudSyncEnabled else { return }
+        // Only send real heard seconds (skip accidental <5s clicks).
+        guard heardSeconds >= PlatformCloudSyncManager.minimumScrobbleSeconds else { return }
+
+        let prev = pendingTask
+        pendingTask = Task { @MainActor in
+            await prev?.value
+            if let songJSON, platform.has("reports@1", "reportPlayback") {
+                do {
+                    _ = try await platform.call("reports@1", "reportPlayback", [
+                        "type": "end",
+                        "song": songJSON,
+                        "position": .number(end.position),
+                        "progress": .number(effectiveProgress),
+                        "duration": .number(effectiveDuration),
+                        "completed": .bool(completed),
+                    ])
+                    PlatformCloudSyncManager.shared.recordUploadSuccess(provider: provider)
+                    return
+                } catch {
+                    let msg = error.localizedDescription
+                    PlatformCloudSyncManager.shared.recordUploadFailure(provider: provider, message: msg)
+                    if provider == .netease {
+                        _ = await PlatformCloudSyncManager.shared.submitNeteaseFallbackIfPossible(
+                            track: track,
+                            sourceID: sourceID,
+                            heardSeconds: heardSeconds,
+                            completed: completed
+                        )
+                        return
+                    }
+                    if let uid = accountUID, !uid.isEmpty {
+                        PlatformCloudSyncManager.shared.enqueuePlaybackLog(
+                            provider: provider,
+                            accountUserID: uid,
+                            trackID: track.id,
+                            trackName: track.name,
+                            sourceID: sourceID,
+                            heardSeconds: heardSeconds,
+                            durationSeconds: Int(max(0, effectiveDuration)),
+                            completed: completed,
+                            lastError: msg
+                        )
+                    }
+                    return
+                }
+            }
+            if provider == .netease {
+                _ = await PlatformCloudSyncManager.shared.submitNeteaseFallbackIfPossible(
+                    track: track,
+                    sourceID: sourceID,
+                    heardSeconds: heardSeconds,
+                    completed: completed
+                )
+            }
+        }
     }
 
     func flush(position: TimeInterval) {
-        finish(.init(position: position, progress: 0, duration: 0, completed: false))
+        let elapsed = max(accumulator.seconds, 0)
+        finish(.init(position: position, progress: elapsed, duration: currentDuration, completed: false))
     }
 
-    func skipCurrent() { current = nil }
+    func waitForPendingSubmissions(timeout: TimeInterval) async {
+        guard let task = pendingTask else { return }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await task.value }
+            group.addTask { try? await Task.sleep(for: .seconds(max(0.1, timeout))) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
 
-    private func send(_ event: JSONValue) {
-        guard let platform else { return }
+    func skipCurrent() {
+        clearCurrent()
+    }
+
+    private func clearCurrent() {
+        currentTrack = nil
+        currentSongJSON = nil
+        currentSourceID = 0
+        currentDuration = 0
+        currentAccountUID = nil
+        accumulator = PlaybackListeningAccumulator()
+    }
+
+    private func sendPlugin(_ event: JSONValue, provider: MusicProvider) {
+        guard let platform, SettingsManager.shared.platformCloudSyncEnabled else { return }
         Task { _ = try? await platform.call("reports@1", "reportPlayback", event) }
     }
 }

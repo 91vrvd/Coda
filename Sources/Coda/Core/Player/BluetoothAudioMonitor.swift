@@ -4,6 +4,92 @@ import CoreAudio
 #endif
 import Foundation
 
+/// Honest representation of how playback volume can be controlled for the active audio route.
+public enum AudioVolumeControlCapability: Equatable, Sendable {
+    /// OS exposes a live, writable system media volume slider (synced with hardware buttons & AVRCP).
+    case systemControllable(routeLabel: String?)
+    /// External hardware / fixed-volume output owns volume (e.g. USB DAC, HDMI, fixed CarPlay / car deck).
+    /// Do NOT fake a writable slider or inject hidden software attenuation.
+    case externalHardwareControlled(deviceName: String, reason: String)
+}
+
+/// Pure, unit-testable policy deciding whether an output route should show a live system volume
+/// slider or an honest read-only external-hardware notice.
+public enum BluetoothVolumeRoutingPolicy {
+    public enum RoutePortKind: String, Equatable, Sendable {
+        case builtInSpeaker
+        case builtInReceiver
+        case wiredHeadphones
+        case bluetoothA2DP
+        case bluetoothHFP
+        case bluetoothLE
+        case carAudio
+        case airPlay
+        case usbAudio
+        case hdmi
+        case other
+    }
+
+    public static func evaluate(
+        ports: [RoutePortKind],
+        deviceName: String,
+        sliderIsEnabled: Bool,
+        sliderIsHidden: Bool,
+        sliderWidth: Double
+    ) -> AudioVolumeControlCapability {
+        let trimmedName = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = trimmedName.isEmpty ? "外部音频设备" : trimmedName
+        let isExternalFixedCandidate = ports.contains(.carAudio)
+            || ports.contains(.hdmi)
+            || ports.contains(.usbAudio)
+            || ports.contains(.airPlay)
+        let isBluetooth = ports.contains(.bluetoothA2DP)
+            || ports.contains(.bluetoothHFP)
+            || ports.contains(.bluetoothLE)
+
+        let sliderWritable = sliderIsEnabled && !sliderIsHidden && sliderWidth > 1
+
+        if !sliderWritable {
+            let reason: String
+            if ports.contains(.carAudio) || isBluetooth {
+                reason = "当前车载/蓝牙设备独立控制硬件音量，请使用方向盘或车机旋钮调节"
+            } else if ports.contains(.hdmi) {
+                reason = "HDMI 输出由电视/功放直接控制音量"
+            } else if ports.contains(.usbAudio) {
+                reason = "当前外接音频设备锁定了系统音量，请使用设备旋钮调节"
+            } else if isExternalFixedCandidate {
+                reason = "当前输出设备由外部硬件直接控制音量"
+            } else {
+                reason = "系统当前不允许直接调节此输出设备音量"
+            }
+            return .externalHardwareControlled(deviceName: fallbackName, reason: reason)
+        }
+
+        if ports.contains(.carAudio) {
+            return .systemControllable(routeLabel: "车载")
+        } else if ports.contains(.bluetoothHFP) {
+            return .systemControllable(routeLabel: "通话通道")
+        } else if ports.contains(.bluetoothA2DP) || ports.contains(.bluetoothLE) {
+            return .systemControllable(routeLabel: "蓝牙")
+        } else if ports.contains(.airPlay) {
+            return .systemControllable(routeLabel: "隔空播放")
+        }
+        return .systemControllable(routeLabel: nil)
+    }
+
+    public static func shouldRetryInterruptionRecovery(
+        attempt: Int,
+        maxAttempts: Int,
+        isInterrupted: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasVoiceMicRoute: Bool,
+        otherAudioPlaying: Bool
+    ) -> Bool {
+        guard !isInterrupted, wasPlayingBeforeInterruption, attempt < maxAttempts else { return false }
+        return hasVoiceMicRoute || otherAudioPlaying
+    }
+}
+
 /// Monitors the active audio output route across iOS and macOS to detect
 /// Bluetooth headphones, speakers, and car head units (A2DP / HFP / CarAudio),
 /// powering Car Driving Mode auto-entry and Bluetooth AVRCP metadata refreshes.
@@ -14,6 +100,7 @@ final class BluetoothAudioMonitor: ObservableObject {
     @Published private(set) var isBluetoothConnected: Bool = false
     @Published private(set) var isCarAudioConnected: Bool = false
     @Published private(set) var outputDeviceName: String = ""
+    @Published private(set) var activePortKinds: [BluetoothVolumeRoutingPolicy.RoutePortKind] = []
     /// Stable token representing the current Bluetooth/Car audio connection session.
     /// Does NOT change on minor route flickers for the same device, so exiting Driving Mode
     /// stays dismissed for the entire trip until the user actually disconnects and reconnects.
@@ -64,27 +151,52 @@ final class BluetoothAudioMonitor: ObservableObject {
         var bt = false
         var car = false
         var name = ""
+        var kinds: [BluetoothVolumeRoutingPolicy.RoutePortKind] = []
         for port in outputs {
             if name.isEmpty { name = port.portName }
             switch port.portType {
             case .carAudio:
                 car = true
                 name = port.portName
-            case .bluetoothA2DP, .bluetoothHFP, .bluetoothLE:
+                kinds.append(.carAudio)
+            case .bluetoothA2DP:
                 bt = true
                 name = port.portName
+                kinds.append(.bluetoothA2DP)
+            case .bluetoothHFP:
+                bt = true
+                name = port.portName
+                kinds.append(.bluetoothHFP)
+            case .bluetoothLE:
+                bt = true
+                name = port.portName
+                kinds.append(.bluetoothLE)
+            case .headphones, .headsetMic:
+                kinds.append(.wiredHeadphones)
+            case .airPlay:
+                kinds.append(.airPlay)
+            case .usbAudio:
+                kinds.append(.usbAudio)
+            case .HDMI:
+                kinds.append(.hdmi)
+            case .builtInSpeaker:
+                kinds.append(.builtInSpeaker)
+            case .builtInReceiver:
+                kinds.append(.builtInReceiver)
             default:
-                break
+                kinds.append(.other)
             }
         }
         isBluetoothConnected = bt
         isCarAudioConnected = car
         outputDeviceName = name
+        activePortKinds = kinds
         #else
         let info = Self.detectMacOutputDevice()
         isBluetoothConnected = info.isBluetooth
         isCarAudioConnected = false
         outputDeviceName = info.name
+        activePortKinds = info.isBluetooth ? [.bluetoothA2DP] : [.builtInSpeaker]
         #endif
 
         let isNowBluetooth = isRouteBluetoothOrCar

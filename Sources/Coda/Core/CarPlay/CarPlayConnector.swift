@@ -281,12 +281,10 @@ public final class CarPlayConnector: NSObject {
 
         var buttons: [CPNowPlayingButton] = [likeButton]
         buttons.append(makePlaylistSwitchButton())
+        buttons.append(makePlaybackModeButton(mode: player.playbackMode))
         if isFMMode {
             buttons.append(dislikeButton)
-        } else {
-            buttons.append(makePlaybackModeButton(mode: player.playbackMode))
-        }
-        if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
+        } else if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
             buttons.append(makeLyricsButton())
         }
 
@@ -302,26 +300,10 @@ public final class CarPlayConnector: NSObject {
 
     private func makePlaybackModeButton(mode: PlaybackMode) -> CPNowPlayingImageButton {
         let image = nowPlayingGlyph(mode.symbolName, active: mode.isHighlighted)
-        return CPNowPlayingImageButton(image: image) { [weak self] _ in
-            self?.showPlaybackModePicker()
+        return CPNowPlayingImageButton(image: image) { _ in
+            // Single-tap direct cycle avoids distracting modal picker lists while driving.
+            PlayerService.shared.cyclePlaybackModeForExternalControl()
         }
-    }
-
-    private func showPlaybackModePicker() {
-        let current = PlayerService.shared.playbackMode
-        let items: [CPListItem] = PlaybackMode.allCases.map { mode in
-            let item = CPListItem(text: mode.displayName, detailText: mode.subtitle)
-            item.isPlaying = (mode == current)
-            item.setImage(nowPlayingGlyph(mode.symbolName, active: mode == current))
-            item.handler = { [weak self] _, completion in
-                PlayerService.shared.setPlaybackMode(mode, triggeredByUser: true)
-                self?.interfaceController?.popTemplate(animated: true, completion: nil)
-                completion()
-            }
-            return item
-        }
-        let template = CPListTemplate(title: "播放模式", sections: [CPListSection(items: items)])
-        interfaceController?.pushTemplate(template, animated: true, completion: nil)
     }
 
     private func showQuickPlaylistSwitcher() {

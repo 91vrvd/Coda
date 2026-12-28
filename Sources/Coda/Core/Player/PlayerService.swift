@@ -300,10 +300,73 @@ final class PlayerService: ObservableObject {
     }
     @Published var volume: Float = 1 {
         didSet {
+            cancelVolumeFade()
             engine.volume = volume
             externalMVTransport?.setVolume(volume)
+            #if os(iOS)
+            if SettingsManager.shared.preferSystemVolumeHUD {
+                UserDefaults.standard.set(volume, forKey: "player.inAppGain")
+            }
+            #else
             UserDefaults.standard.set(volume, forKey: "player.volume")
+            #endif
         }
+    }
+    private var volumeFadeTask: Task<Void, Never>?
+    private var volumeModeObservation: AnyCancellable?
+    private var inAppGain: Float {
+        let saved = UserDefaults.standard.object(forKey: "player.inAppGain") as? Float
+            ?? UserDefaults.standard.object(forKey: "player.volume") as? Float
+            ?? 0.8
+        return min(max(saved, 0), 1)
+    }
+
+    private func cancelVolumeFade() {
+        volumeFadeTask?.cancel()
+        volumeFadeTask = nil
+    }
+
+    /// Gently ramps in-app software gain after an interruption / HFP→A2DP switch without ever
+    /// modifying the device's system hardware volume.
+    private func applySafeResumeVolumeFade(target: Float, durationMS: Int = 220) {
+        cancelVolumeFade()
+        let clampedTarget = min(max(target, 0), 1)
+        guard clampedTarget > 0.16 else {
+            engine.volume = clampedTarget
+            externalMVTransport?.setVolume(clampedTarget)
+            return
+        }
+        let startLevel = min(clampedTarget, 0.15)
+        let steps = 8
+        let stepMS = max(16, durationMS / steps)
+        engine.volume = startLevel
+        externalMVTransport?.setVolume(startLevel)
+        volumeFadeTask = Task { @MainActor [weak self] in
+            for i in 1...steps {
+                try? await Task.sleep(for: .milliseconds(stepMS))
+                guard !Task.isCancelled, let self, self.isPlaying else { return }
+                let progress = Float(i) / Float(steps)
+                let eased = progress * (2 - progress)
+                let next = startLevel + (clampedTarget - startLevel) * eased
+                self.engine.volume = next
+                self.externalMVTransport?.setVolume(next)
+            }
+            self?.volumeFadeTask = nil
+        }
+    }
+
+    /// Ensures engine gain stays strictly at 1.0 (Unity) in iOS System Volume Sync mode so we never
+    /// stack a hidden software attenuation underneath the hardware/car Bluetooth volume.
+    private func syncEffectiveEngineVolume() {
+        #if os(iOS)
+        let target: Float = SettingsManager.shared.preferSystemVolumeHUD ? inAppGain : 1.0
+        if abs(volume - target) > 0.001 {
+            volume = target
+        } else {
+            engine.volume = target
+            externalMVTransport?.setVolume(target)
+        }
+        #endif
     }
 
     @Published private(set) var isUsingExternalMVAudio = false
@@ -450,8 +513,9 @@ final class PlayerService: ObservableObject {
     /// Each served platform's reporter, made once per platform as plugins come.
     private var platformReporters: [any PlatformPlayReporter] {
         for provider in MusicProvider.allCases where reportersByProvider[provider] == nil {
-            guard let reporter = (provider.platform as? any PlatformPlaybackReporting)?.makePlayReporter() else { continue }
-            reportersByProvider[provider] = reporter
+            if let reporter = (provider.platform as? any PlatformPlaybackReporting)?.makePlayReporter() {
+                reportersByProvider[provider] = reporter
+            }
         }
         return MusicProvider.allCases.compactMap { reportersByProvider[$0] }
     }
@@ -505,11 +569,21 @@ final class PlayerService: ObservableObject {
             if state == .endOfCurrentTrack { self?.cancelAutoMixPreparation() }
         }
         #endif
-        // The iPad uses the system volume control; avoid a second persisted
-        // gain underneath it. Other layouts retain their in-app volume control.
+        // On iOS, default to System Volume Sync (`preferSystemVolumeHUD == false`) and keep engine
+        // gain strictly at 1.0 (Unity) so hardware keys & car Bluetooth AVRCP control volume cleanly
+        // without double attenuation. When the user explicitly opts into independent software gain,
+        // restore `player.inAppGain`.
         #if os(iOS)
-        volume = UIDevice.current.userInterfaceIdiom == .pad
-            ? 1 : (UserDefaults.standard.object(forKey: "player.volume") as? Float ?? 0.8)
+        volume = SettingsManager.shared.preferSystemVolumeHUD ? inAppGain : 1.0
+        volumeModeObservation = SettingsManager.shared.$preferSystemVolumeHUD
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.syncEffectiveEngineVolume()
+                    IOSSystemVolumeMonitor.shared.refresh()
+                }
+            }
         #else
         volume = UserDefaults.standard.object(forKey: "player.volume") as? Float ?? 0.8
         #endif
@@ -618,10 +692,13 @@ final class PlayerService: ObservableObject {
                 PlaybackDiagnostics.note("route change reason=\(reasonValue) outputs=\(outputs) playing=\(self.isPlaying)")
                 switch reason {
                 case .oldDeviceUnavailable:
+                    self.cancelVolumeFade()
+                    IOSSystemVolumeMonitor.shared.refresh()
                     if self.isPlaying {
                         self.pauseForHeadphoneRemoval(reason: "ios-route-old-device-unavailable")
                     }
                 case .newDeviceAvailable:
+                    IOSSystemVolumeMonitor.shared.refresh()
                     let session = AVAudioSession.sharedInstance()
                     let isHeadphones = Self.isIOSCurrentRouteHeadphones()
                     let otherAudio = session.isOtherAudioPlaying
@@ -645,6 +722,7 @@ final class PlayerService: ObservableObject {
                         isInterrupted: self.isAudioSessionInterrupted,
                         hasVoiceMicRoute: hasVoiceMic
                     ) {
+                        self.syncEffectiveEngineVolume()
                         self.applyMixSetting()
                         self.ensureAudioSessionActiveForPlayback()
                         self.refreshCarBluetoothNowPlaying(userInitiated: false)
@@ -728,7 +806,11 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.attach(to: self)
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
+            if network.connected {
+                PlatformCloudSyncManager.shared.scheduleFlushIfNeeded()
+            }
         }
+        PlatformCloudSyncManager.shared.autoPullIfStale()
         observePrefetchInputs()
         setUpAutoMix()
         // The cache keeps its default limit until something writes to it, and
@@ -966,13 +1048,18 @@ final class PlayerService: ObservableObject {
         }
         #if os(iOS)
         ensureAudioSessionActiveForPlayback()
+        syncEffectiveEngineVolume()
         #endif
+        let resumeTargetVolume = volume
         engine.play()
         isPlaying = engine.state == .playing || engine.state == .loading
         if !isPlaying {
             // Audio engine stopped after hardware route reset: re-open cleanly at current timestamp.
             startPlaying(track, resumeAt: progress)
             return
+        }
+        if reason.contains("reconnect") || reason.contains("recovery") || reason.contains("interruption") {
+            applySafeResumeVolumeFade(target: resumeTargetVolume, durationMS: 220)
         }
         scrobbleStartIfNeeded()
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
@@ -1261,23 +1348,44 @@ final class PlayerService: ObservableObject {
             // the interruption — otherwise brief chime→mic transitions in WeChat/QQ get hijacked.
             guard wasPlaying else { return }
 
-            let settleDelayNS: UInt64 = hasShouldResume ? 250_000_000 : 650_000_000
+            let settleDelaysMS: [Int] = hasShouldResume ? [250, 300, 450, 600, 800] : [650, 350, 500, 700, 900]
             Task { @MainActor [weak self] in
-                if settleDelayNS > 0 {
-                    try? await Task.sleep(nanoseconds: settleDelayNS)
-                }
-                guard let self, !self.isAudioSessionInterrupted else { return }
-                let session = AVAudioSession.sharedInstance()
-                if AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
-                    smartCoexistence: smartCoexist,
-                    wasPlayingBeforeInterruption: wasPlaying,
-                    hasShouldResumeOption: hasShouldResume,
-                    interruptionDuration: elapsed,
-                    otherAudioPlaying: session.isOtherAudioPlaying,
-                    secondaryAudioShouldBeSilenced: session.secondaryAudioShouldBeSilencedHint,
-                    hasVoiceMicRoute: Self.isIOSRouteUsingVoiceMicrophone()
-                ) {
-                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                for (attempt, delayMS) in settleDelaysMS.enumerated() {
+                    if delayMS > 0 {
+                        try? await Task.sleep(for: .milliseconds(delayMS))
+                    }
+                    guard let self, !self.isAudioSessionInterrupted else { return }
+                    BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
+                    IOSSystemVolumeMonitor.shared.refresh()
+                    let session = AVAudioSession.sharedInstance()
+                    let hasVoiceMic = Self.isIOSRouteUsingVoiceMicrophone()
+                    let otherAudio = session.isOtherAudioPlaying
+                    let silenced = session.secondaryAudioShouldBeSilencedHint
+                    if AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+                        smartCoexistence: smartCoexist,
+                        wasPlayingBeforeInterruption: wasPlaying,
+                        hasShouldResumeOption: hasShouldResume,
+                        interruptionDuration: elapsed,
+                        otherAudioPlaying: otherAudio,
+                        secondaryAudioShouldBeSilenced: silenced,
+                        hasVoiceMicRoute: hasVoiceMic
+                    ) {
+                        self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                        return
+                    }
+                    // Car Bluetooth head units frequently take 0.3s–1.2s to drop HFP after a call,
+                    // Siri request, or WeChat voice message finishes. Retry gracefully instead of leaving
+                    // music dead silent.
+                    guard BluetoothVolumeRoutingPolicy.shouldRetryInterruptionRecovery(
+                        attempt: attempt + 1,
+                        maxAttempts: settleDelaysMS.count,
+                        isInterrupted: self.isAudioSessionInterrupted,
+                        wasPlayingBeforeInterruption: wasPlaying,
+                        hasVoiceMicRoute: hasVoiceMic,
+                        otherAudioPlaying: otherAudio || silenced
+                    ) else {
+                        return
+                    }
                 }
             }
         @unknown default:
@@ -1290,6 +1398,7 @@ final class PlayerService: ObservableObject {
               let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
         switch hint {
         case .begin:
+            cancelVolumeFade()
             carRefreshTask?.cancel()
             carRefreshTask = nil
             endBackgroundTransitionGuard()
@@ -1310,6 +1419,8 @@ final class PlayerService: ObservableObject {
                   !Self.isIOSRouteUsingVoiceMicrophone() else { return }
             wasPlayingBeforeInterruption = false
             interruptionBeganAt = nil
+            BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
+            IOSSystemVolumeMonitor.shared.refresh()
             reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
         @unknown default:
             break
@@ -1377,13 +1488,22 @@ final class PlayerService: ObservableObject {
     }
 
     private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+        BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
+        IOSSystemVolumeMonitor.shared.refresh()
+        syncEffectiveEngineVolume()
         ensureAudioSessionActiveForPlayback()
         NowPlayingManager.shared.reassertRemoteCommands()
         if resumePlayback && hasCurrentTrack {
-            engine.play()
-            isPlaying = engine.state == .playing || engine.state == .loading
+            let targetVolume = volume
+            resumePlaybackReliably(reason: "interruption-recovery")
+            if isPlaying {
+                applySafeResumeVolumeFade(target: targetVolume, durationMS: 220)
+            }
         }
         NowPlayingManager.shared.forceRefresh(player: self)
+        if BluetoothAudioMonitor.shared.isRouteBluetoothOrCar {
+            refreshCarBluetoothNowPlaying(userInitiated: false)
+        }
     }
     #else
     @discardableResult

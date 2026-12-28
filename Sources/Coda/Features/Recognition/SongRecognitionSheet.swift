@@ -197,7 +197,7 @@ struct SongRecognitionSheet: View {
                             .fill(Theme.accentGradient)
                             .frame(width: 84, height: 84)
                             .shadow(color: Theme.accent.opacity(0.35), radius: 14, y: 4)
-                        Image(systemName: isListening ? "waveform" : "waveform.badge.magnifyingglass")
+                        Image(systemName: isListening ? "waveform" : CodaSymbols.songRecognition)
                             .font(.system(size: 30, weight: .semibold))
                             .foregroundStyle(.white)
                     }

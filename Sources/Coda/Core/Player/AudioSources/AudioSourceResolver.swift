@@ -31,9 +31,10 @@ enum AudioSourceResolver {
     /// A platform's own interface.
     static let sourceTimeout: TimeInterval = 8
     /// Imported scripts load, search and call their own servers in turn.
-    static let importedTimeout: TimeInterval = 18
+    /// Capped at 10s so an unresponsive source fails over quickly (Issue #40).
+    static let importedTimeout: TimeInterval = 10
     /// Qishui fetches and decrypts the whole file before it answers.
-    static let qishuiTimeout: TimeInterval = 16
+    static let qishuiTimeout: TimeInterval = 12
 
     /// How many winning streams that cannot be decrypted are set aside, one
     /// after another, before the song gives up.

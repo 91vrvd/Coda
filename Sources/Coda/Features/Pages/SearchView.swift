@@ -458,7 +458,7 @@ struct SearchView: View {
                     showSongRecognition = true
                 } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "waveform.badge.magnifyingglass")
+                        Image(systemName: CodaSymbols.songRecognition)
                             .font(.system(size: 14, weight: .semibold))
                         if searchText.isEmpty && !phoneLayout.isEnabled {
                             Text("听歌识曲")

@@ -405,7 +405,10 @@ struct AggregateLibrarySections: View {
     private func platformShelves(_ entries: [LibraryPlaylistEntry]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.section) {
             ForEach(mode.providers) { provider in
-                platformShelf(provider, entries: entries.filter { $0.provider == provider })
+                let visible = entries.filter {
+                    $0.provider == provider && !settings.isLibraryPlaylistHidden(provider: provider, id: $0.playlist.id)
+                }
+                platformShelf(provider, entries: visible)
                     .opacity(draggingProvider == provider ? 0.55 : 1)
                     .onDrop(
                         of: [UTType.text],
@@ -468,11 +471,13 @@ struct AggregateLibrarySections: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(Color.primary.opacity(0.06), in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(collapsed ? "展开\(provider.name)歌单" : "收起\(provider.name)歌单")
             }
             .padding(.horizontal, inset)
+            .aboveHorizontalScroller()
             if !collapsed {
                 if entries.isEmpty {
                     Group {
@@ -623,6 +628,10 @@ struct AggregateLibrarySections: View {
                 renaming = entry
             } label: { Label("重命名", systemImage: "pencil") }
         }
+        Button {
+            settings.setLibraryPlaylistHidden(true, provider: entry.provider, id: entry.playlist.id)
+            ToastCenter.shared.show("已在音乐库中隐藏「\(entry.playlist.name)」")
+        } label: { Label("在音乐库中隐藏", systemImage: "eye.slash") }
         if canDelete(entry) {
             Button(role: .destructive) { removing = entry } label: {
                 Label("删除歌单", systemImage: "trash")

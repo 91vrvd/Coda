@@ -32,7 +32,6 @@ struct DrivingModePlayerView: View {
     @State private var showSleepTimer = false
     @State private var showRecognition = false
     @State private var showQueueDrawer = false
-    @State private var showModePicker = false
     @State private var showPlaylistSwitcher = false
 
     private static let quickPresetIDs: [String] = [
@@ -84,6 +83,7 @@ struct DrivingModePlayerView: View {
                 scrubberOnlyCard
                 transportRow
                 quickActionsRow
+                drivingVolumeCard
                 centeredEffectsModule
                 centeredTuningModule
             }
@@ -131,10 +131,6 @@ struct DrivingModePlayerView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 #endif
-        }
-        .sheet(isPresented: $showModePicker) {
-            PlaybackModePickerSheet()
-                .environmentObject(player)
         }
         .sheet(isPresented: $showPlaylistSwitcher) {
             QuickPlaylistSwitcherSheet()
@@ -235,7 +231,7 @@ struct DrivingModePlayerView: View {
             Button {
                 showRecognition = true
             } label: {
-                Image(systemName: "waveform.badge.magnifyingglass")
+                Image(systemName: CodaSymbols.songRecognition)
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 40, height: 40)
@@ -1051,8 +1047,60 @@ struct DrivingModePlayerView: View {
                 label: player.playbackMode.shortTitle,
                 tint: player.playbackMode.isHighlighted ? Theme.accent : .white.opacity(0.84)
             ) {
-                showModePicker = true
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                player.cyclePlaybackModeForExternalControl()
             }
+            .contextMenu {
+                ForEach(PlaybackMode.allCases) { mode in
+                    Button {
+                        player.setPlaybackMode(mode, triggeredByUser: true)
+                    } label: {
+                        if player.playbackMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Label(mode.displayName, systemImage: mode.symbolName)
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel("播放模式：\(player.playbackMode.displayName)，轻点直接切换，长按选择特定模式")
+        }
+    }
+
+    @ViewBuilder
+    private var drivingVolumeCard: some View {
+        if settings.showInAppVolumeControl {
+            Group {
+                #if os(iOS) && !targetEnvironment(simulator)
+                if settings.preferSystemVolumeHUD {
+                    InAppVolumeControlBar(
+                        player: player,
+                        trackHeight: 7,
+                        buttonSize: 32,
+                        badgeText: "应用内增益"
+                    )
+                } else {
+                    IOSSystemVolumeSlider(
+                        trackHeight: 7,
+                        showsLevelIcon: false,
+                        showsStepButtons: true,
+                        showsPercentage: true
+                    )
+                }
+                #else
+                InAppVolumeControlBar(
+                    player: player,
+                    trackHeight: 7,
+                    buttonSize: 32
+                )
+                #endif
+            }
+            .frame(minHeight: 40)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 

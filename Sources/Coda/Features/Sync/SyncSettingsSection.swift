@@ -9,6 +9,8 @@ import AppKit
 struct SyncSettingsSection: View {
     @ObservedObject private var backup = LocalSyncBackupManager.shared
     @ObservedObject private var sync = SyncService.shared
+    @ObservedObject private var cloudSync = PlatformCloudSyncManager.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @ObservedObject private var plugins = PluginManager.shared
     @EnvironmentObject private var fileImporter: FilePicker
     @State private var localMessage: String?
@@ -16,11 +18,101 @@ struct SyncSettingsSection: View {
     @State private var connectionError: String?
     @State private var confirmsPlugins = false
     @State private var showAdvancedFolderSync = false
+    @State private var showCloudCapabilities = false
 
     private var errorMessage: String? { connectionError ?? sync.errorMessage }
 
     var body: some View {
-        // MARK: Primary — Direct Local Export / Import (Zero Spinning)
+        // MARK: Primary — Music Platform Bidirectional Cloud Sync
+        Section {
+            Toggle(isOn: $settings.platformCloudSyncEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("音乐平台云端双向同步")
+                        .font(.subheadline.weight(.semibold))
+                    Text("播放真实听歌行为时自动上传至支持该能力的平台账号（离线自动入队重传），并定期增量拉取云端历史与常听榜")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(Theme.accent)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("已上报 \(cloudSync.totalUploadedCount) 次 · 待重试 \(cloudSync.totalPendingCount) 条")
+                        .font(.caption.weight(.medium).monospacedDigit())
+                    if let summary = cloudSync.lastSyncSummary {
+                        Text(summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                Button {
+                    Task {
+                        let msg = await cloudSync.syncAllBidirectional(forcePull: true)
+                        ToastCenter.shared.show(msg)
+                    }
+                } label: {
+                    if cloudSync.isBidirectionalSyncing {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("立即同步")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .controlSize(.small)
+                .disabled(cloudSync.isBidirectionalSyncing || !settings.platformCloudSyncEnabled)
+            }
+
+            DisclosureGroup("查看各平台同步能力与状态", isExpanded: $showCloudCapabilities) {
+                ForEach(cloudSync.statuses()) { status in
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(status.provider.name)
+                                .font(.subheadline.weight(.semibold))
+                            Text(status.isLoggedIn ? "已登录" : "未登录")
+                                .font(.caption2)
+                                .foregroundStyle(status.isLoggedIn ? .green : .secondary)
+                            Spacer()
+                            Text(status.capability.uploadLevelTitle)
+                                .font(.caption2.weight(.medium))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(
+                                    (status.capability.uploadsPlaybackLog ? Color.green : (status.capability.uploadsRecentPlay ? Color.orange : Color.secondary)).opacity(0.14),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(status.capability.uploadsPlaybackLog ? .green : (status.capability.uploadsRecentPlay ? .orange : .secondary))
+                        }
+                        if let note = status.capability.limitationNote {
+                            Text(note)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        if status.pendingCount > 0 || status.authPaused {
+                            Text(status.authPaused ? "登录态已过期，请重新登录以恢复同步" : "离线待上传：\(status.pendingCount) 条")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                        } else if let err = status.lastError {
+                            Text("最近异常：\(err)")
+                                .font(.caption2)
+                                .foregroundStyle(.red)
+                                .lineLimit(2)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        } header: {
+            Text("平台云端双向同步")
+        } footer: {
+            Text("仅向支持官方/协议上报的平台同步真实听歌数据；QQ 音乐、Spotify 等暂不支持行为上传的平台会如实标注，绝不伪造同步成功。")
+        }
+
+        // MARK: Local Export / Import (Zero Spinning)
         Section {
             VStack(alignment: .leading, spacing: 6) {
                 Label("一键导出与导入（免重登账号）", systemImage: "externaldrive.badge.timemachine")

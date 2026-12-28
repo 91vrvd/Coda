@@ -562,6 +562,7 @@ final class SettingsManager: ObservableObject {
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
         static let showInAppVolumeControl = "settings.showInAppVolumeControl"
         static let preferSystemVolumeHUD = "settings.preferSystemVolumeHUD"
+        static let volumeSyncMigratedV164 = "settings.volumeSyncMigratedV164"
         static let enforceBluetoothCarControl = "settings.enforceBluetoothCarControl"
         static let autoSkipUnplayableInBackground = "settings.autoSkipUnplayableInBackground"
         static let backgroundTransitionKeepAlive = "settings.backgroundTransitionKeepAlive"
@@ -579,6 +580,10 @@ final class SettingsManager: ObservableObject {
         static let safariCompactBottomBar = "settings.safariCompactBottomBar"
         static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
         static let listeningStatsEnabled = "settings.listeningStatsEnabled"
+        static let platformCloudSyncEnabled = "settings.platformCloudSyncEnabled"
+        static let tapArtworkToToggleLyrics = "settings.tapArtworkToToggleLyrics"
+        static let hiddenLibraryPlaylistIDs = "settings.hiddenLibraryPlaylistIDs"
+        static let hiddenLibraryPodcastIDs = "settings.hiddenLibraryPodcastIDs"
         static let compactFeaturedCards = "settings.compactFeaturedCards"
         static let featuredCardOrder = "settings.featuredCardOrder"
         static let reportPosterAuthorName = "settings.reportPosterAuthorName"
@@ -1256,6 +1261,62 @@ final class SettingsManager: ObservableObject {
 
     @Published var preferSystemVolumeHUD: Bool {
         didSet { UserDefaults.standard.set(preferSystemVolumeHUD, forKey: Keys.preferSystemVolumeHUD) }
+    }
+
+    @Published var platformCloudSyncEnabled: Bool {
+        didSet {
+            RunLog.setting("平台云端双向同步", oldValue, platformCloudSyncEnabled)
+            UserDefaults.standard.set(platformCloudSyncEnabled, forKey: Keys.platformCloudSyncEnabled)
+        }
+    }
+
+    @Published var tapArtworkToToggleLyrics: Bool {
+        didSet {
+            RunLog.setting("点击大封面切换歌词页", oldValue, tapArtworkToToggleLyrics)
+            UserDefaults.standard.set(tapArtworkToToggleLyrics, forKey: Keys.tapArtworkToToggleLyrics)
+        }
+    }
+
+    @Published var hiddenLibraryPlaylistIDs: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(hiddenLibraryPlaylistIDs).sorted(), forKey: Keys.hiddenLibraryPlaylistIDs)
+        }
+    }
+
+    @Published var hiddenLibraryPodcastIDs: Set<Int> {
+        didSet {
+            UserDefaults.standard.set(Array(hiddenLibraryPodcastIDs).sorted(), forKey: Keys.hiddenLibraryPodcastIDs)
+        }
+    }
+
+    func isLibraryPlaylistHidden(provider: MusicProvider, id: Int) -> Bool {
+        hiddenLibraryPlaylistIDs.contains("\(provider.rawValue):\(id)")
+    }
+
+    func setLibraryPlaylistHidden(_ hidden: Bool, provider: MusicProvider, id: Int) {
+        let key = "\(provider.rawValue):\(id)"
+        if hidden {
+            hiddenLibraryPlaylistIDs.insert(key)
+        } else {
+            hiddenLibraryPlaylistIDs.remove(key)
+        }
+    }
+
+    func isLibraryPodcastHidden(id: Int) -> Bool {
+        hiddenLibraryPodcastIDs.contains(id)
+    }
+
+    func setLibraryPodcastHidden(_ hidden: Bool, id: Int) {
+        if hidden {
+            hiddenLibraryPodcastIDs.insert(id)
+        } else {
+            hiddenLibraryPodcastIDs.remove(id)
+        }
+    }
+
+    func restoreAllHiddenLibraryItems() {
+        hiddenLibraryPlaylistIDs.removeAll()
+        hiddenLibraryPodcastIDs.removeAll()
     }
 
     @Published var enforceBluetoothCarControl: Bool {
@@ -2191,7 +2252,17 @@ final class SettingsManager: ObservableObject {
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
         showInAppVolumeControl = defaults.object(forKey: Keys.showInAppVolumeControl) as? Bool ?? true
-        preferSystemVolumeHUD = defaults.object(forKey: Keys.preferSystemVolumeHUD) as? Bool ?? true
+        if !defaults.bool(forKey: Keys.volumeSyncMigratedV164) {
+            defaults.set(true, forKey: Keys.volumeSyncMigratedV164)
+            defaults.set(false, forKey: Keys.preferSystemVolumeHUD)
+            preferSystemVolumeHUD = false
+        } else {
+            preferSystemVolumeHUD = defaults.object(forKey: Keys.preferSystemVolumeHUD) as? Bool ?? false
+        }
+        platformCloudSyncEnabled = defaults.object(forKey: Keys.platformCloudSyncEnabled) as? Bool ?? true
+        tapArtworkToToggleLyrics = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool ?? false
+        hiddenLibraryPlaylistIDs = Set(defaults.stringArray(forKey: Keys.hiddenLibraryPlaylistIDs) ?? [])
+        hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         enforceBluetoothCarControl = defaults.object(forKey: Keys.enforceBluetoothCarControl) as? Bool ?? true
         autoSkipUnplayableInBackground = defaults.object(forKey: Keys.autoSkipUnplayableInBackground) as? Bool ?? true
         backgroundTransitionKeepAlive = defaults.object(forKey: Keys.backgroundTransitionKeepAlive) as? Bool ?? true

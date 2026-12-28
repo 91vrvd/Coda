@@ -294,7 +294,7 @@ enum NeteasePodcastClient {
         return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
     }
 
-    private static func postEapiWithWeapiFallback(path: String, payload: [String: Any], session: Session) async throws -> [String: Any] {
+    static func postEapiWithWeapiFallback(path: String, payload: [String: Any], session: Session) async throws -> [String: Any] {
         do {
             return try await postEapi(path: path, payload: payload, session: session)
         } catch {

@@ -7,6 +7,8 @@ import os.log
 @MainActor
 final class CloudHistoryReporter {
     private struct Session {
+        let track: Track
+        let accountUserID: String?
         let entry: PlatformRecentPlay
         let ticket: UUID
         var listening = PlaybackListeningAccumulator()
@@ -20,9 +22,11 @@ final class CloudHistoryReporter {
     func begin(_ track: Track) {
         let context = MusicProviderContext.shared
         guard active == nil else { return }
+        guard SettingsManager.shared.platformCloudSyncEnabled else { return }
         guard let logging = track.provider.platform as? any PlatformRecentPlayLogging,
               let entry = logging.recentPlay(of: track) else { return }
-        active = Session(entry: entry, ticket: context.ticket)
+        let uid = PlatformCloudSyncManager.shared.currentAccountUserID(for: track.provider)
+        active = Session(track: track, accountUserID: uid, entry: entry, ticket: context.ticket)
     }
 
     func sample(position: TimeInterval, advancing: Bool) {
@@ -46,11 +50,23 @@ final class CloudHistoryReporter {
                 try MusicProviderContext.shared.check(current.ticket)
                 try await current.entry.send()
                 try MusicProviderContext.shared.check(current.ticket)
+                PlatformCloudSyncManager.shared.recordUploadSuccess(provider: current.track.provider)
                 SidebarResources.playbackChanged()
             } catch is CancellationError {
                 return
             } catch {
-                Self.log.error("Recent play was not acknowledged")
+                let msg = error.localizedDescription
+                Self.log.error("Recent play was not acknowledged: \(msg, privacy: .public)")
+                PlatformCloudSyncManager.shared.recordUploadFailure(provider: current.track.provider, message: msg)
+                if let uid = current.accountUserID, !uid.isEmpty {
+                    PlatformCloudSyncManager.shared.enqueueRecentPlay(
+                        provider: current.track.provider,
+                        accountUserID: uid,
+                        trackID: current.track.id,
+                        trackName: current.track.name,
+                        lastError: msg
+                    )
+                }
             }
         }
     }

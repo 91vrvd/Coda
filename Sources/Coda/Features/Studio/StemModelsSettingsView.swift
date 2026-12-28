@@ -248,8 +248,8 @@ struct PlaybackConvenienceSettingsSection: View {
             #if os(iOS)
             Toggle(isOn: $settings.preferSystemVolumeHUD) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("按物理键始终显示系统音量条")
-                    Text("开启后应用内使用独立音量条，按 iPhone 音量键时系统音量条可正常弹出；关闭后滑块直接联动系统音量")
+                    Text("使用独立应用内音量增益（不联动车机音量）")
+                    Text("推荐保持关闭：默认直接联动 iPhone 物理按键与车载蓝牙绝对音量，消除双层音量不同步。开启后按物理键会弹出系统音量条，但应用内滑块仅调节软件增益")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -72,7 +72,7 @@ struct SettingsView: View {
                 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
-                        StudioQuickHubController.shared.open()
+                        showQuickHubSheet = true
                     } label: {
                         Image(systemName: "puzzlepiece.extension.fill")
                     }
@@ -727,6 +727,26 @@ private struct GeneralSettingsPage: View {
                         detail: "轻点左上角的小封面返回，点大封面仍可查看专辑。",
                         isOn: $settings.lyricsTapMiniCoverReturnsToCover
                     )
+                    settingsToggleRow(
+                        "大封面页点封面切换至歌词页",
+                        detail: "开启后点击大封面直接进入歌词页（与歌词页点小封面返回对称）；关闭则点封面打开专辑详情。",
+                        isOn: $settings.tapArtworkToToggleLyrics
+                    )
+                    if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
+                        let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
+                        Button {
+                            settings.restoreAllHiddenLibraryItems()
+                            ToastCenter.shared.show("已恢复全部 \(count) 项被隐藏的音乐库歌单与播客")
+                        } label: {
+                            HStack {
+                                Label("恢复被隐藏的音乐库歌单与播客", systemImage: "eye")
+                                Spacer()
+                                Text("\(count) 项")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                     settingsToggleRow(
                         "iPhone 歌单列表精简副标题",
                         detail: "竖屏窄屏时只显示歌手，关闭后同时显示专辑。",

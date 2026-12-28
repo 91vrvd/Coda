@@ -215,15 +215,16 @@ struct TrackRow: View {
 
     var body: some View {
         HStack(spacing: Theme.Spacing.control) {
-            if !hidesLeadingIndex {
-                leadingIndicator
-            }
+            HStack(spacing: Theme.Spacing.control) {
+                if !hidesLeadingIndex {
+                    leadingIndicator
+                }
 
-            if showsArtwork {
-                artwork
-            }
+                if showsArtwork {
+                    artwork
+                }
 
-            VStack(alignment: .leading, spacing: denseRows ? Theme.Spacing.micro : Theme.Spacing.tight) {
+                VStack(alignment: .leading, spacing: denseRows ? Theme.Spacing.micro : Theme.Spacing.tight) {
                 HStack(spacing: 5) {
                     songTitle
                         .lineLimit(1)
@@ -281,6 +282,19 @@ struct TrackRow: View {
                     .font(Theme.Typography.caption.monospacedDigit())
                     .foregroundStyle(.tertiary)
             }
+            }
+            .contentShape(Rectangle())
+            #if os(macOS)
+            .onTapGesture(count: 2) {
+                playSelectedTrack()
+            }
+            #else
+            .onTapGesture {
+                guard !needsNetwork, isPlayable else { return }
+                flashTapHighlight()
+                playSelectedTrack()
+            }
+            #endif
 
             if showsTrailingActions {
                 likeAndDuration
@@ -305,17 +319,6 @@ struct TrackRow: View {
             // new implicit animation for every row crossed during a scroll.
             hoveredTrackID = hovering && !needsNetwork ? track.id : nil
         }
-        #if os(macOS)
-        .onTapGesture(count: 2) {
-            playSelectedTrack()
-        }
-        #else
-        .onTapGesture {
-            guard !needsNetwork, isPlayable else { return }
-            flashTapHighlight()
-            playSelectedTrack()
-        }
-        #endif
         .contextMenu { contextMenuItems.tint(.primary) }
         .overlay { TrackLocateHighlightOverlay(trackID: track.id) }
         .disabled(needsNetwork)

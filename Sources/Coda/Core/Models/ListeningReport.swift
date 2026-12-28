@@ -2,12 +2,13 @@ import Foundation
 
 /// The span a listening report covers.
 enum ListeningReportPeriod: String, CaseIterable, Identifiable, Hashable {
-    case week, month, year, all
+    case day, week, month, year, all
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
+        case .day: return String(localized: "日")
         case .week: return String(localized: "周")
         case .month: return String(localized: "月")
         case .year: return String(localized: "年")
@@ -19,6 +20,7 @@ enum ListeningReportPeriod: String, CaseIterable, Identifiable, Hashable {
     func interval(offset: Int, now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
         let component: Calendar.Component
         switch self {
+        case .day: component = .day
         case .week: component = .weekOfYear
         case .month: component = .month
         case .year: component = .year
@@ -28,12 +30,14 @@ enum ListeningReportPeriod: String, CaseIterable, Identifiable, Hashable {
         return calendar.dateInterval(of: component, for: shifted)
     }
 
-    /// "本周", "上周", "2026年12月"…
+    /// "今日", "昨日", "本周", "上周", "2026年12月"…
     func label(offset: Int, now: Date = .now, calendar: Calendar = .current) -> String {
         guard let interval = interval(offset: offset, now: now, calendar: calendar) else {
             return String(localized: "全部时间")
         }
         switch (self, offset) {
+        case (.day, 0): return String(localized: "今日")
+        case (.day, 1): return String(localized: "昨日")
         case (.week, 0): return String(localized: "本周")
         case (.week, 1): return String(localized: "上周")
         case (.month, 0): return String(localized: "本月")
@@ -43,6 +47,9 @@ enum ListeningReportPeriod: String, CaseIterable, Identifiable, Hashable {
         let start = interval.start
         let year = calendar.component(.year, from: start)
         switch self {
+        case .day:
+            let format = Date.FormatStyle(calendar: calendar).month(.defaultDigits).day()
+            return start.formatted(format)
         case .week:
             let end = calendar.date(byAdding: .day, value: -1, to: interval.end) ?? interval.end
             let format = Date.FormatStyle(calendar: calendar).month(.defaultDigits).day()
@@ -76,6 +83,16 @@ struct ListeningReport {
         var id: String { name }
     }
 
+    struct AlbumRank: Identifiable {
+        let name: String
+        let artistName: String
+        var plays: Int
+        var seconds: TimeInterval
+        var coverURL: String?
+        var albumID: Int?
+        var id: String { "\(name.lowercased())|\(artistName.lowercased())" }
+    }
+
     struct Bucket: Identifiable {
         let start: Date
         let label: String
@@ -86,10 +103,12 @@ struct ListeningReport {
     struct ProviderShare: Identifiable {
         let provider: MusicProvider
         var seconds: TimeInterval
+        var plays: Int = 0
+        var songCount: Int = 0
         var id: MusicProvider { provider }
     }
 
-    enum BucketUnit { case day, month, year }
+    enum BucketUnit { case hour, day, month, year }
 
     let period: ListeningReportPeriod
     let interval: DateInterval?
@@ -97,10 +116,12 @@ struct ListeningReport {
     let plays: Int
     let songCount: Int
     let artistCount: Int
+    let albumCount: Int
     let activeDays: Int
     let longestStreak: Int
     let songs: [SongRank]
     let artists: [ArtistRank]
+    let albums: [AlbumRank]
     let buckets: [Bucket]
     let bucketUnit: BucketUnit
     /// Seconds heard in each hour of the day, 0 to 23.
@@ -108,6 +129,8 @@ struct ListeningReport {
     let providers: [ProviderShare]
     /// The day with the most listening, and how much.
     let peakDay: (date: Date, seconds: TimeInterval)?
+    /// Count of duplicate events collapsed across devices / cloud re-imports.
+    let deduplicatedCount: Int
 
     var isEmpty: Bool { totalSeconds <= 0 }
     var minutes: Int { Int((totalSeconds / 60).rounded()) }
@@ -116,21 +139,49 @@ struct ListeningReport {
         return hours.firstIndex(of: max)
     }
 
+    /// Collapses near-simultaneous plays of the same song across local/cloud sources (within 10s),
+    /// keeping the entry with the longer recorded listening time.
+    static func deduplicateCrossSource(_ events: [ListeningEvent], tracks: [Int: Track]) -> (events: [ListeningEvent], removed: Int) {
+        guard events.count > 1 else { return (events, 0) }
+        var seenByKey: [String: [Int]] = [:]
+        var kept: [ListeningEvent] = []
+        var removed = 0
+        for event in events.sorted(by: { $0.startedAt < $1.startedAt }) {
+            guard let track = tracks[event.trackID] else { continue }
+            let normKey = "\(track.name.lowercased().trimmingCharacters(in: .whitespaces))|\(track.artistNames.lowercased().trimmingCharacters(in: .whitespaces))"
+            if let candidateIndices = seenByKey[normKey],
+               let matchIdx = candidateIndices.first(where: { abs(kept[$0].startedAt.timeIntervalSince(event.startedAt)) <= 10 }) {
+                if event.seconds > kept[matchIdx].seconds {
+                    kept[matchIdx] = event
+                }
+                removed += 1
+            } else {
+                seenByKey[normKey, default: []].append(kept.count)
+                kept.append(event)
+            }
+        }
+        return (kept, removed)
+    }
+
     init(events allEvents: [ListeningEvent], tracks: [Int: Track], period: ListeningReportPeriod,
          offset: Int, now: Date = .now, calendar: Calendar = .current) {
         self.period = period
         let interval = period.interval(offset: offset, now: now, calendar: calendar)
         self.interval = interval
-        let events = allEvents.filter { event in
+        let scoped = allEvents.filter { event in
             tracks[event.trackID] != nil && (interval.map { $0.contains(event.startedAt) } ?? true)
         }
+        let deduped = Self.deduplicateCrossSource(scoped, tracks: tracks)
+        let events = deduped.events
+        deduplicatedCount = deduped.removed
 
         totalSeconds = events.reduce(0) { $0 + $1.seconds }
         plays = events.filter(\.countsAsPlay).count
 
         var songs: [Int: SongRank] = [:]
         var artists: [String: ArtistRank] = [:]
-        var providers: [MusicProvider: TimeInterval] = [:]
+        var albums: [String: AlbumRank] = [:]
+        var providers: [MusicProvider: (seconds: TimeInterval, plays: Int, songIDs: Set<Int>)] = [:]
         var hours = [TimeInterval](repeating: 0, count: 24)
         var days: [Date: TimeInterval] = [:]
         for event in events {
@@ -142,7 +193,29 @@ struct ListeningReport {
                 artists[name, default: ArtistRank(name: name, plays: 0, seconds: 0)].plays += play
                 artists[name]?.seconds += event.seconds
             }
-            providers[track.provider, default: 0] += event.seconds
+            let albumName = track.album.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !albumName.isEmpty {
+                let primaryArtist = track.artistNames
+                let key = "\(albumName.lowercased())|\(primaryArtist.lowercased())"
+                var entry = albums[key] ?? AlbumRank(
+                    name: albumName,
+                    artistName: primaryArtist,
+                    plays: 0,
+                    seconds: 0,
+                    coverURL: track.album.picUrl,
+                    albumID: track.album.id != 0 ? track.album.id : nil
+                )
+                entry.plays += play
+                entry.seconds += event.seconds
+                if entry.coverURL == nil { entry.coverURL = track.album.picUrl }
+                if entry.albumID == nil, track.album.id != 0 { entry.albumID = track.album.id }
+                albums[key] = entry
+            }
+            var prov = providers[track.provider] ?? (0, 0, [])
+            prov.seconds += event.seconds
+            prov.plays += play
+            prov.songIDs.insert(track.id)
+            providers[track.provider] = prov
             hours[calendar.component(.hour, from: event.startedAt)] += event.seconds
             days[calendar.startOfDay(for: event.startedAt), default: 0] += event.seconds
         }
@@ -171,8 +244,12 @@ struct ListeningReport {
             return artist
         }.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
         artistCount = artists.count
-        self.providers = providers.map { ProviderShare(provider: $0.key, seconds: $0.value) }
-            .sorted { $0.seconds > $1.seconds }
+        self.albums = albums.values.sorted { ($0.plays, $0.seconds) > ($1.plays, $1.seconds) }
+        albumCount = albums.count
+        self.providers = providers.map {
+            ProviderShare(provider: $0.key, seconds: $0.value.seconds, plays: $0.value.plays, songCount: $0.value.songIDs.count)
+        }
+        .sorted { $0.seconds > $1.seconds }
         self.hours = hours
 
         let activeDates = days.filter { $0.value >= 60 }.keys.sorted()
@@ -193,6 +270,7 @@ struct ListeningReport {
         }
         let unit: BucketUnit
         switch period {
+        case .day: unit = .hour
         case .week, .month: unit = .day
         case .year: unit = .month
         case .all:
@@ -208,6 +286,7 @@ struct ListeningReport {
         guard let span else { return [] }
         let component: Calendar.Component
         switch unit {
+        case .hour: component = .hour
         case .day: component = .day
         case .month: component = .month
         case .year: component = .year
@@ -219,6 +298,7 @@ struct ListeningReport {
             index[cursor] = result.count
             let label: String
             switch unit {
+            case .hour: label = "\(calendar.component(.hour, from: cursor))时"
             case .day: label = "\(calendar.component(.day, from: cursor))"
             case .month: label = "\(calendar.component(.month, from: cursor))月"
             case .year: label = "\(calendar.component(.year, from: cursor))"
@@ -233,6 +313,33 @@ struct ListeningReport {
             result[i].seconds += event.seconds
         }
         return result
+    }
+
+    /// Exports listening events into a UTF-8 BOM CSV string for Excel / Numbers / archival.
+    static func exportCSV(events: [ListeningEvent], tracks: [Int: Track], eventDevices: [UUID: String], devices: [ListeningDevice]) -> String {
+        let deviceNames = Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.name) })
+        let iso = ISO8601DateFormatter()
+        var lines = ["\u{FEFF}时间,歌名,歌手,专辑,平台,实听秒数,计入播放,来源设备"]
+        func csvCell(_ value: String) -> String {
+            let escaped = value.replacingOccurrences(of: "\"", with: "\"\"")
+            return "\"\(escaped)\""
+        }
+        for event in events.sorted(by: { $0.startedAt > $1.startedAt }) {
+            guard let track = tracks[event.trackID] else { continue }
+            let devName = eventDevices[event.id].flatMap { deviceNames[$0] } ?? "本机"
+            let row = [
+                iso.string(from: event.startedAt),
+                csvCell(track.name),
+                csvCell(track.artistNames),
+                csvCell(track.album.name),
+                csvCell(track.provider.name),
+                "\(Int(event.seconds.rounded()))",
+                event.countsAsPlay ? "是" : "否",
+                csvCell(devName),
+            ].joined(separator: ",")
+            lines.append(row)
+        }
+        return lines.joined(separator: "\n")
     }
 }
 

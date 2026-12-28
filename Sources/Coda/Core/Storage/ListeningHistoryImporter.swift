@@ -296,8 +296,37 @@ final class ListeningHistoryImporter: ObservableObject {
         return try await importExternalFileData(data, fileName: url.lastPathComponent, into: log)
     }
 
+    /// Exportable v2 backup bundle containing all devices' snapshots and imported platform archives.
+    struct BackupBundleV2: Codable, Sendable {
+        static let currentFormat = 2
+        var format: Int = currentFormat
+        var exportedAt: Date = Date()
+        var snapshots: [ListeningLogSnapshot]
+        var archives: [PlatformArchive]
+    }
+
     func importExternalFileData(_ data: Data, fileName: String, into log: ListeningLog? = nil) async throws -> Int {
         let targetLog = log ?? .shared
+        // 0. Coda Listening Backup Bundle v2 (multi-device snapshots + platform archives)
+        if let bundle = try? JSONDecoder().decode(BackupBundleV2.self, from: data),
+           bundle.format == BackupBundleV2.currentFormat,
+           (!bundle.snapshots.isEmpty || !bundle.archives.isEmpty) {
+            var count = 0
+            for snapshot in bundle.snapshots {
+                var imported = snapshot
+                if snapshot.device.id == targetLog.device.id {
+                    let safeID = "\(ListeningLog.importedDevicePrefix)coda-restore-\(snapshot.device.id)"
+                    imported.device = ListeningDevice(id: safeID, name: "\(snapshot.device.name)（恢复）", kind: snapshot.device.kind)
+                }
+                await targetLog.upsertExternalSnapshot(imported)
+                count += imported.events.count
+            }
+            for archive in bundle.archives {
+                upsertArchive(archive)
+            }
+            return count
+        }
+
         // 1. Native Coda ListeningLogSnapshot JSON
         if let snapshot = try? ListeningLogSnapshot.decode(data) {
             var imported = snapshot
@@ -620,5 +649,33 @@ final class ListeningHistoryImporter: ObservableObject {
         if let data = try? JSONEncoder().encode(archives) {
             try? data.write(to: fileURL, options: [.atomic])
         }
+    }
+}
+
+/// Encodes multi-device listening logs + imported platform archives into a portable v2 JSON bundle.
+@MainActor
+enum ListeningReportBackupCodec {
+    static func encode(log: ListeningLog, archives: [ListeningHistoryImporter.PlatformArchive]) throws -> Data {
+        var snapshotsByDevice: [String: ListeningLogSnapshot] = [:]
+        for event in log.events {
+            let devID = log.eventDevices[event.id] ?? log.device.id
+            let device = log.devices.first(where: { $0.id == devID }) ?? log.device
+            var snap = snapshotsByDevice[devID] ?? ListeningLogSnapshot(
+                device: device,
+                updatedAt: Date(),
+                tracks: [],
+                events: []
+            )
+            snap.events.append(event)
+            if let track = log.tracks[event.trackID], !snap.tracks.contains(where: { $0.id == track.id }) {
+                snap.tracks.append(track)
+            }
+            snapshotsByDevice[devID] = snap
+        }
+        let bundle = ListeningHistoryImporter.BackupBundleV2(
+            snapshots: Array(snapshotsByDevice.values),
+            archives: archives
+        )
+        return try JSONEncoder().encode(bundle)
     }
 }

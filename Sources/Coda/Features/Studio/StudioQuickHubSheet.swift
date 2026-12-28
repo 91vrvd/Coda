@@ -362,7 +362,7 @@ struct StudioQuickHubSheet: View {
                                 ToastCenter.shared.show("请先播放一首歌曲")
                             }
                         }
-                        quickTile("听歌识曲", subtitle: "全平台双引擎", icon: "waveform.badge.magnifyingglass", tint: .cyan) {
+                        quickTile("听歌识曲", subtitle: "全平台双引擎", icon: CodaSymbols.songRecognition, tint: .cyan) {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                 SongRecognitionController.shared.open()

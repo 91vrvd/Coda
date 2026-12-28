@@ -1,6 +1,11 @@
 import Charts
 import SwiftUI
 import UniformTypeIdentifiers
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 enum ListeningReportSourceFilter: String, CaseIterable, Identifiable {
     case all = "全部"
@@ -15,6 +20,7 @@ enum ListeningReportSourceFilter: String, CaseIterable, Identifiable {
 struct ListeningReportView: View {
     @ObservedObject private var log: ListeningLog
     @ObservedObject private var importer = ListeningHistoryImporter.shared
+    @ObservedObject private var cloudSync = PlatformCloudSyncManager.shared
     @State private var period: ListeningReportPeriod = .month
     @State private var sourceFilter: ListeningReportSourceFilter = .all
     @State private var offset = 0
@@ -24,6 +30,8 @@ struct ListeningReportView: View {
     @State private var sharing = false
     @State private var showImportSheet = false
     @State private var confirmsClear = false
+    @State private var exportURL: URL?
+    @State private var showExportShare = false
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
     @Environment(\.dismiss) private var dismiss
@@ -90,7 +98,14 @@ struct ListeningReportView: View {
     private var oldestOffset: Int {
         guard period != .all, let first = log.events.first?.startedAt,
               let current = period.interval(offset: 0)?.start else { return 0 }
-        let component: Calendar.Component = period == .week ? .weekOfYear : period == .month ? .month : .year
+        let component: Calendar.Component
+        switch period {
+        case .day: component = .day
+        case .week: component = .weekOfYear
+        case .month: component = .month
+        case .year: component = .year
+        case .all: return 0
+        }
         let start = Calendar.current.dateInterval(of: component, for: first)?.start ?? first
         let value = Calendar.current.dateComponents([component], from: start, to: current).value(for: component) ?? 0
         return max(0, value)
@@ -128,6 +143,7 @@ struct ListeningReportView: View {
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 if log.isLoaded {
+                    cloudSyncStatusStrip
                     sourceDurationCards
                     quickSummaryStrip
                 }
@@ -153,7 +169,8 @@ struct ListeningReportView: View {
                     ListeningHoursCard(report: report)
                     topSongs(report)
                     topArtists(report)
-                    if report.providers.count > 1 { ListeningProvidersCard(report: report) }
+                    if !report.albums.isEmpty { topAlbums(report) }
+                    if !report.providers.isEmpty { ListeningProvidersCard(report: report) }
                     footer
                 }
                 if importer.hasImportedData {
@@ -552,15 +569,185 @@ struct ListeningReportView: View {
         }
     }
 
+    private var cloudSyncStatusStrip: some View {
+        HStack(spacing: 10) {
+            Image(systemName: cloudSync.hasErrors ? "exclamationmark.icloud.fill" : "checkmark.icloud.fill")
+                .font(.subheadline)
+                .foregroundStyle(cloudSync.hasErrors ? .orange : .green)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(cloudSync.totalPendingCount > 0
+                     ? "云端双向同步 · 待重传 \(cloudSync.totalPendingCount) 条"
+                     : (cloudSync.hasErrors ? "云端双向同步 · 部分平台待处理" : "云端双向同步 · 已同步 \(cloudSync.totalUploadedCount) 次"))
+                    .font(.caption.weight(.semibold))
+                if let summary = cloudSync.lastSyncSummary {
+                    Text(summary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 6)
+            Button {
+                Task {
+                    let msg = await cloudSync.syncAllBidirectional(log: log, forcePull: true)
+                    ToastCenter.shared.show(msg)
+                }
+            } label: {
+                if cloudSync.isBidirectionalSyncing {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Text("同步")
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(cloudSync.isBidirectionalSyncing)
+
+            Menu {
+                Button {
+                    exportBackupFile(format: .json)
+                } label: {
+                    Label("导出完整备份 JSON（v2）", systemImage: "curlybraces")
+                }
+                Button {
+                    exportBackupFile(format: .csv)
+                } label: {
+                    Label("导出听歌明细 CSV", systemImage: "tablecells")
+                }
+                Button {
+                    showImportSheet = true
+                } label: {
+                    Label("导入备份 / 平台数据", systemImage: "square.and.arrow.down")
+                }
+            } label: {
+                Image(systemName: "square.and.arrow.up")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 28, height: 26)
+                    .background(Color.primary.opacity(0.07), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .accessibilityLabel("导出与备份听歌数据")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private enum ReportExportFormat { case json, csv }
+
+    private func exportBackupFile(format: ReportExportFormat) {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmm"
+        let stamp = formatter.string(from: Date())
+        let tmp = FileManager.default.temporaryDirectory
+        do {
+            let fileURL: URL
+            switch format {
+            case .json:
+                let data = try ListeningReportBackupCodec.encode(log: log, archives: importer.archives)
+                fileURL = tmp.appendingPathComponent("Coda-听歌备份-\(stamp).json")
+                try data.write(to: fileURL, options: .atomic)
+            case .csv:
+                let csv = ListeningReport.exportCSV(
+                    events: log.events,
+                    tracks: log.tracks,
+                    eventDevices: log.eventDevices,
+                    devices: log.devices
+                )
+                fileURL = tmp.appendingPathComponent("Coda-听歌记录-\(stamp).csv")
+                try Data(csv.utf8).write(to: fileURL, options: .atomic)
+            }
+            #if os(iOS)
+            guard let root = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap(\.windows)
+                .first(where: \.isKeyWindow)?.rootViewController else {
+                ToastCenter.shared.show("已导出至临时文件：\(fileURL.lastPathComponent)")
+                return
+            }
+            var presenter = root
+            while let next = presenter.presentedViewController { presenter = next }
+            let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let pop = activity.popoverPresentationController {
+                pop.sourceView = presenter.view
+                pop.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
+            }
+            presenter.present(activity, animated: true)
+            #else
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = fileURL.lastPathComponent
+            if panel.runModal() == .OK, let dest = panel.url {
+                try? FileManager.default.removeItem(at: dest)
+                try FileManager.default.copyItem(at: fileURL, to: dest)
+                ToastCenter.shared.show("已导出：\(dest.lastPathComponent)")
+            }
+            #endif
+        } catch {
+            ToastCenter.shared.show("导出失败：\(error.localizedDescription)")
+        }
+    }
+
+    private func topAlbums(_ report: ListeningReport) -> some View {
+        let albums = Array(report.albums.prefix(phoneLayout.isEnabled ? 6 : 8))
+        return VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            Text("最常听的专辑").font(Theme.Typography.sectionTitle)
+            ReportCard {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: Theme.Spacing.component, alignment: .top)],
+                          spacing: Theme.Spacing.component) {
+                    ForEach(Array(albums.enumerated()), id: \.element.id) { index, album in
+                        Button {
+                            if let id = album.albumID, id != 0 {
+                                openDestination(.album(id))
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                CachedAsyncImage(url: album.coverURL?.resizedImageURL(240))
+                                    .frame(width: 96, height: 96)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(alignment: .topLeading) {
+                                        Text("\(index + 1)")
+                                            .font(.caption2.weight(.bold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.white)
+                                            .frame(width: 20, height: 20)
+                                            .background(Circle().fill(index < 3 ? Theme.accent : Color.black.opacity(0.65)))
+                                            .padding(5)
+                                    }
+                                Text(album.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text("\(album.artistName) · \(album.plays) 次")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
     private var footer: some View {
-        Text(log.devices.count > 1
-             ? "统计包含已同步的设备。播放满 30 秒（短歌曲为一半）计为一次播放。"
-             : "仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, alignment: .center)
-            .multilineTextAlignment(.center)
-            .padding(.top, Theme.Spacing.small)
+        VStack(spacing: 4) {
+            if report.deduplicatedCount > 0 {
+                Text("已自动合并去重 \(report.deduplicatedCount) 条跨设备/云端重复听歌记录")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Text(log.devices.count > 1
+                 ? "统计包含已同步的设备与平台数据。播放满 30 秒（短歌曲为一半）计为一次播放。"
+                 : "仅统计在本机播放的歌曲。播放满 30 秒（短歌曲为一半）计为一次播放。")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.top, Theme.Spacing.small)
     }
 
     private func openArtistByName(_ name: String) {
@@ -803,6 +990,7 @@ private struct ListeningTrendCard: View {
 
     private var unit: Calendar.Component {
         switch report.bucketUnit {
+        case .hour: return .hour
         case .day: return .day
         case .month: return .month
         case .year: return .year
@@ -858,6 +1046,7 @@ private struct ListeningTrendCard: View {
 
     private var axisValues: AxisMarkValues {
         switch (report.period, report.bucketUnit) {
+        case (.day, _), (_, .hour): return .stride(by: .hour, count: 6)
         case (.week, _): return .stride(by: .day)
         case (_, .day): return .stride(by: .day, count: 7)
         case (_, .month): return .stride(by: .month, count: report.buckets.count > 12 ? 3 : 2)
@@ -867,6 +1056,7 @@ private struct ListeningTrendCard: View {
 
     private var format: Date.FormatStyle {
         switch report.bucketUnit {
+        case .hour: return .dateTime.hour(.defaultDigits(amPM: .omitted))
         case .day: return report.period == .week ? .dateTime.weekday(.abbreviated) : .dateTime.day()
         case .month: return .dateTime.month(.abbreviated)
         case .year: return .dateTime.year()
@@ -971,8 +1161,8 @@ private struct ListeningProvidersCard: View {
                             HStack(spacing: Theme.Spacing.small) {
                                 Circle().fill(share.provider.palette[0]).frame(width: 10, height: 10)
                                 Text(share.provider.shortName).font(.subheadline.weight(.medium))
-                                Text("\(Int((share.seconds / total * 100).rounded()))%")
-                                    .font(.subheadline)
+                                Text("\(Int((share.seconds / total * 100).rounded()))% · \(share.plays)次 · \(share.songCount)首")
+                                    .font(.caption)
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
                             }

@@ -37,21 +37,37 @@ struct NeteasePodcastLibraryShelf: View {
                     .buttonStyle(.plain)
                     Spacer()
                     Button {
-                        Task { await store.refresh(force: true) }
+                        Task {
+                            await store.refresh(force: true)
+                            if let err = store.errorMessage {
+                                ToastCenter.shared.show("播客刷新失败：\(err)")
+                            } else {
+                                ToastCenter.shared.show("网易云播客已刷新（共 \(store.allPersonalRadios.count) 个个人播客）")
+                            }
+                        }
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 28, height: 28)
-                            .background(Color.primary.opacity(0.06), in: Circle())
+                        Group {
+                            if store.isLoading {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .background(Color.primary.opacity(0.06), in: Circle())
+                        .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(store.isLoading)
                     .help("刷新网易云个人播客")
                 }
                 .padding(.horizontal, inset)
+                .aboveHorizontalScroller()
 
-                let items = store.allPersonalRadios.isEmpty ? store.recommendedRadios : store.allPersonalRadios
+                let items = (store.allPersonalRadios.isEmpty ? store.recommendedRadios : store.allPersonalRadios)
+                    .filter { !SettingsManager.shared.isLibraryPodcastHidden(id: $0.id) }
                 if store.isLoading && items.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 110)
@@ -94,6 +110,14 @@ struct NeteasePodcastLibraryShelf: View {
                             NeteasePodcastCoverCard(radio: radio)
                         }
                         .buttonStyle(.interactiveCard)
+                        .contextMenu {
+                            Button {
+                                SettingsManager.shared.setLibraryPodcastHidden(true, id: radio.id)
+                                ToastCenter.shared.show("已在音乐库中隐藏「\(radio.name)」")
+                            } label: {
+                                Label("在音乐库中隐藏", systemImage: "eye.slash")
+                            }
+                        }
                     }
                 }
             }
