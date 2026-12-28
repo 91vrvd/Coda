@@ -18,13 +18,13 @@
       "category": "entertainment",
       "versions": [
         {
-          "version": "1.6.3",
-          "buildVersion": "136",
-          "marketingVersion": "1.6.3",
-          "date": "2026-12-27",
-          "localizedDescription": "# Coda 7obu 增强版 v1.6.3（音源优选常驻插件供流源）\n\n优化纯供流插件在「音源优选」面板中的展示与切换体验（Build `136`）：\n\n### 本次改进内容\n1. **音源优选常驻展示已启用的 `foreignSongs` 插件供流源**\n   - 此前像 Apple Music 换区版这类声明了 `foreignSongs: true` 的纯供流插件，只有在「当前歌曲正好由它供流」时才会临时出现在音源优选列表中，切歌再切回就会消失。\n   - `v1.6.3` 改为只要该供流插件已启用且可用，就在「音源优选」面板中**常驻显示**（自动排除歌曲自身所属平台避免重复），切歌、切回上一首、杀进程重进都保持可见；禁用或卸载插件后自动隐藏。\n   - 不改动自动选源策略，同时完整保留快速音质面板、文件大小显示与自定义音源自动查询，并支持参与「切换到最佳音源」比对。\n2. **优化供流插件区块标题**\n   - 无平台账号的纯供流插件不再显示误导性的「未登录」，直接展示清晰的平台名称。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.6.3-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.6.3-iOS.ipa`（未签名，已内置桌面小组件）。签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源直接覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，请直接前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
-          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.6.3/Coda-1.6.3-iOS.ipa",
-          "size": 26161311,
+          "version": "1.7.0",
+          "buildVersion": "138",
+          "marketingVersion": "1.7.0",
+          "date": "2026-12-28",
+          "localizedDescription": "# Coda 7obu 增强版 v1.7.0（车载蓝牙音量真同步、云端双向同步、听歌报告 v2 与 iOS 16 / TrollStore 修复）\n\n全面升级车载蓝牙体验、云端听歌同步、听歌报告体系，并集中修复多项社区高频反馈（Build `138`）：\n\n### 本次更新内容\n1. **车载蓝牙与系统音量真同步 + 打断平滑恢复（#44 / #49）**\n   - 默认开启真实 iOS 系统媒体音量同步（`AVAudioSession.outputVolume`），内部软件增益保持 `1.0`，消除此前默认 `0.8` 叠加衰减与物理音量键/车载蓝牙不同步的问题。\n   - 新增蓝牙/AVRCP 路由切换 250ms 音量重读、媒体服务重置自动重建；Siri / 导航播报 / 电话打断结束后执行 5 步 HFP→A2DP 退避恢复与柔和淡入，避免音量突变或停播。\n   - 对于系统不允许 App 直接控音的固定音量车机/外设，如实提示「音量由外设控制」，不伪造同步状态。\n2. **驾驶模式与 CarPlay 单击直切 5 种播放模式**\n   - 去掉切换播放模式的弹窗选择，单击模式图标即可直接循环切换（顺序 / 列表循环 / 单曲循环 / 随机 / 漫游），状态与普通播放页、锁屏保持一致；驾驶页新增独立音量卡片，长按模式图标仍可直选。\n3. **音乐平台云端双向同步队列**\n   - 新增持久化离线待发队列（上限 500 条 / 7 天 TTL）、UUID + 10s 去重、账号切换隔离与指数退避重试，联网后自动补传。\n   - 累计真实有效已听秒数（跳过 `<5s`）：支持网易云（插件 `reports@1` 优先 + 原生 `/feedback/weblog` 兜底）、酷狗、波点、汽水与 YouTube Music。\n   - **说明**：QQ 音乐与 Spotify 未开放安全的公开听歌历史写回接口，已诚实降级、不伪造上传成功。\n4. **听歌报告 v2 与备份导出**\n   - 新增「今日」日维度与小时分布轴、专辑榜（Top Albums）、10s 跨源去重、UTF-8 BOM CSV 导出、JSON v2 完整备份导入导出及内嵌云同步状态条。\n5. **社区高频修复与体验优化**\n   - **TrollStore 桌面小组件与灵动岛返回权限（#45 / #48.2）**：打包脚本强制在 `CodaIOS.app` 与 `PlugIns/CodaWidget.appex` 内嵌并校验 `group.wow.caicai.coda` App Group 权限，同时对齐主 App 与小组件 `CFBundleVersion`（`138`）。\n   - **iOS 16 兼容修复（#46 / #47 / #48.1 / #48.3）**：修复音乐库折叠头与网易云播客刷新点击被横向滑动拦截（含加载指示与 Toast）；修复识曲按钮空白（iOS 16 自动改用 `waveform.and.magnifyingglass`）；分离曲目行 `...` 菜单与播放点击手势；设置页左上角插件按钮改为本地 `sheet` 弹出。\n   - **界面增强（#39 / #43 / #40）**：竖屏歌词收起态新增半透明悬浮「显示控制栏」胶囊；音乐库长按支持隐藏歌单/网易云播客（设置页可一键恢复）；新增「大封面页点封面切换至歌词页」开关；缩短自定义导入音源与汽水单源超时加速切源。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本（`LX*.json`）、零硬编码个人密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.7.0-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.7.0-iOS.ipa`（未签名，已内置桌面小组件并内嵌 `group.wow.caicai.coda`）。侧载签名安装时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，欢迎前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-iOS.ipa",
+          "size": 26528400,
           "minOSVersion": "16.0"
         }
       ],
