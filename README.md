@@ -37,7 +37,7 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 </tr>
 </table>
 
-<sub>累计下载 2,701 · iOS 2,543 · macOS 158 · 每日更新</sub>
+<sub>累计下载 3,262 · iOS 3,077 · macOS 185 · 每日更新</sub>
 <!-- DOWNLOADS:END -->
 
 > 需要 Windows 10/11 或 Android 8.0+ 版本？请前往独立仓库：[91vrvd/Coda-CrossPlatform](https://github.com/91vrvd/Coda-CrossPlatform)
