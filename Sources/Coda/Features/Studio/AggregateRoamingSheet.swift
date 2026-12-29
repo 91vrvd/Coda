@@ -7,7 +7,8 @@ import SwiftUI
 struct AggregateRoamingBannerCard: View {
     @ObservedObject private var roaming = AggregateRoamingService.shared
     @ObservedObject private var settings = SettingsManager.shared
-    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var chrome = PlayerChromeState.shared
+    private var player: PlayerService { .shared }
 
     @State private var showConfigSheet = false
 
@@ -18,7 +19,7 @@ struct AggregateRoamingBannerCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Button {
-                        if roaming.isActiveSession && player.hasCurrentTrack {
+                        if roaming.isActiveSession && chrome.hasCurrentTrack {
                             player.showNowPlaying = true
                         } else {
                             Task { await roaming.startRoaming(in: player) }

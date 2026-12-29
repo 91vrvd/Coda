@@ -102,7 +102,7 @@ struct LikedSongsView: View {
                     source: single.map { .playlist($0.summary.id) } ?? .none,
                     context: single.map { .playlist(id: $0.summary.id, name: $0.summary.name) },
                     playbackQueue: queue,
-                    showsLikeButton: false
+                    showsLikeButton: true
                 )
             }
         }

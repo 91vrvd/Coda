@@ -645,6 +645,9 @@ final class SettingsManager: ObservableObject {
         static let lyricsTapMiniCoverReturnsToCover = "settings.lyricsTapMiniCoverReturnsToCover"
         static let iPhoneLastNowPlayingShowsLyrics = "settings.iPhoneLastNowPlayingShowsLyrics"
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
+        static let showLibraryPlaylistsSection = "settings.showLibraryPlaylistsSection"
+        static let showLibraryPodcastsSection = "settings.showLibraryPodcastsSection"
+        static let showLibraryAlbumsSection = "settings.showLibraryAlbumsSection"
         static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
         static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
         static let lockPortraitLyricsControls = "settings.lockPortraitLyricsControls"
@@ -1442,6 +1445,30 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Shows the playlists section inside Library (default ON).
+    @Published var showLibraryPlaylistsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示歌单分区", oldValue, showLibraryPlaylistsSection)
+            UserDefaults.standard.set(showLibraryPlaylistsSection, forKey: Keys.showLibraryPlaylistsSection)
+        }
+    }
+
+    /// Shows the NetEase podcasts shelf inside Library (default ON).
+    @Published var showLibraryPodcastsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示播客分区", oldValue, showLibraryPodcastsSection)
+            UserDefaults.standard.set(showLibraryPodcastsSection, forKey: Keys.showLibraryPodcastsSection)
+        }
+    }
+
+    /// Shows the saved albums shelf inside Library (default ON).
+    @Published var showLibraryAlbumsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示收藏专辑分区", oldValue, showLibraryAlbumsSection)
+            UserDefaults.standard.set(showLibraryAlbumsSection, forKey: Keys.showLibraryAlbumsSection)
+        }
+    }
+
     /// Shows the Local Audio File Scanner & Player (MP3/FLAC/M4A/WAV) across macOS & iOS Library.
     /// Default OFF; turning OFF hides all local audio sections completely on both Mac and iPhone.
     @Published var localAudioLibraryEnabled: Bool {
@@ -2164,6 +2191,9 @@ final class SettingsManager: ObservableObject {
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         localPlaylistsEnabled = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool ?? false
         showRecentCollectionsSection = defaults.object(forKey: Keys.showRecentCollectionsSection) as? Bool ?? false
+        showLibraryPlaylistsSection = defaults.object(forKey: Keys.showLibraryPlaylistsSection) as? Bool ?? true
+        showLibraryPodcastsSection = defaults.object(forKey: Keys.showLibraryPodcastsSection) as? Bool ?? true
+        showLibraryAlbumsSection = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool ?? true
         remoteAnnouncementsEnabled = defaults.object(forKey: Keys.remoteAnnouncementsEnabled) as? Bool ?? true
         lyricsTapMiniCoverReturnsToCover = defaults.object(forKey: Keys.lyricsTapMiniCoverReturnsToCover) as? Bool ?? true
         iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
@@ -2394,8 +2424,10 @@ enum AudioInterruptionRecoveryPolicy {
     ) -> Bool {
         guard wasPlayingBeforeInterruption, !otherAudioPlaying else { return false }
         if hasShouldResumeOption { return true }
+        guard interruptionDuration >= 0 else { return false }
+        if interruptionDuration <= 30 { return true }
         guard smartCoexistence else { return false }
-        return interruptionDuration >= 0 && interruptionDuration <= maxImplicitAutoResumeSeconds
+        return interruptionDuration <= maxImplicitAutoResumeSeconds
     }
 
     /// Watcher fallback ONLY recovers when another app was genuinely observed outputting audio
@@ -2551,6 +2583,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     case download
     case addToPlaylist
     case mv
+    case transition
 
     var id: String { rawValue }
 
@@ -2577,6 +2610,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .download: return "一键下载"
         case .addToPlaylist: return "收藏到歌单"
         case .mv: return "播放 MV"
+        case .transition: return "歌曲过渡"
         }
     }
 
@@ -2598,6 +2632,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .download: return "一键缓存离线播放（已下载绿色高亮）"
         case .addToPlaylist: return "快速将当前歌曲收入个人歌单"
         case .mv: return "点按直接开启嵌入/全屏 MV，长按一键切换模式与原声音轨"
+        case .transition: return "快捷切换普通切歌、无间隙播放与 AutoMix 智能混音/交叉淡化"
         }
     }
 
@@ -2619,6 +2654,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .download: return "arrow.down.circle"
         case .addToPlaylist: return "text.badge.plus"
         case .mv: return "play.tv"
+        case .transition: return "arrow.triangle.merge"
         }
     }
 

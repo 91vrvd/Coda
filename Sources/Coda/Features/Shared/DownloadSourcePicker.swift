@@ -77,9 +77,17 @@ struct DownloadSourcePicker: View {
     private func download(pin: CustomSourcePin? = nil, quality: AudioQuality) {
         let track = track
         dismiss()
-        MeteredDownloadCenter.shared.confirmNetwork(bulk: false, count: 1, network: DownloadManager.shared.network) { metered in
-            Task { await DownloadManager.shared.enqueue(track: track, quality: quality.rawValue, allowsMetered: metered, pin: pin) }
+        let run = {
+            MeteredDownloadCenter.shared.confirmNetwork(bulk: false, count: 1, network: DownloadManager.shared.network) { metered in
+                Task { await DownloadManager.shared.enqueue(track: track, quality: quality.rawValue, allowsMetered: metered, pin: pin) }
+            }
         }
+        #if os(iOS)
+        // Wait for the picker sheet dismissal to finish on iOS before presenting a metered alert or enqueueing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: run)
+        #else
+        run()
+        #endif
     }
 }
 

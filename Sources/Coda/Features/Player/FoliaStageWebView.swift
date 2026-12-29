@@ -657,6 +657,7 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
     private var lastFontKey: String = ""
     private var pendingStateJSON: String?
     private var clockTimer: Timer?
+    private var clockInterval: TimeInterval = 0
     private var postSwitchSyncTask: Task<Void, Never>?
     private var foregroundObservers: [NSObjectProtocol] = []
     private var isClockActive = false
@@ -756,7 +757,7 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
                 self.isReady = true
                 self.applyThermalBudget(force: true)
                 self.pushClockSample()
-                let shouldTick = PlayerService.shared.isPlaying && self.isVisible && !self.isStaticMode
+                let shouldTick = PlayerService.shared.isPlaying && self.isVisible
                 self.setClockRunning(false)
                 self.setClockRunning(shouldTick)
                 self.scheduleFollowUpSyncPulses()
@@ -831,6 +832,7 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         isVisible: Bool
     ) {
         let wasVisible = self.isVisible
+        let wasStaticMode = self.isStaticMode
         self.isVisible = isVisible
         self.isStaticMode = staticMode
         self.userLowPower = lowPower
@@ -967,11 +969,13 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         let effectivePlaying = isPlaying && isVisible && !staticMode
         let offsetChanged = abs(player.lyricsTimeOffset - lastPushedOffset) > 0.001
         let jumpedWhilePaused = !effectivePlaying && abs(liveTime - lastPushedTime) > 0.05
-        if isReady && (effectivePlaying != lastPushedPlaying || wasVisible != isVisible || offsetChanged || jumpedWhilePaused) {
+        if isReady && (effectivePlaying != lastPushedPlaying || wasVisible != isVisible || wasStaticMode != staticMode || offsetChanged || jumpedWhilePaused) {
             pushClockSample()
         }
 
-        let shouldTick = isReady && effectivePlaying
+        // Keep clockTimer running even in static/low-power mode so JS keeps advancing
+        // `currentLineIndex` without continuous 60fps rAF motion.
+        let shouldTick = isReady && isPlaying && isVisible
         setClockRunning(shouldTick)
     }
 
@@ -991,11 +995,11 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
             }
             pushClockSample()
             scheduleFollowUpSyncPulses()
-            let shouldTick = PlayerService.shared.isPlaying && isVisible && !isStaticMode
+            let shouldTick = PlayerService.shared.isPlaying && isVisible
             setClockRunning(shouldTick)
         case "requestSync":
             pushClockSample()
-            let shouldTick = PlayerService.shared.isPlaying && isVisible && !isStaticMode
+            let shouldTick = PlayerService.shared.isPlaying && isVisible
             setClockRunning(shouldTick)
         case "seek":
             if let time = dict["time"] as? Double, time.isFinite, time >= 0 {
@@ -1022,8 +1026,10 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
     }
 
     private func setClockRunning(_ shouldRun: Bool) {
-        guard shouldRun != isClockActive else { return }
+        let desiredInterval: TimeInterval = isStaticMode ? 0.35 : 0.10
+        guard shouldRun != isClockActive || (shouldRun && clockInterval != desiredInterval) else { return }
         isClockActive = shouldRun
+        clockInterval = shouldRun ? desiredInterval : 0
         clockTimer?.invalidate()
         clockTimer = nil
         guard shouldRun else {
@@ -1034,7 +1040,9 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         }
         // 10 Hz audio-clock + 6-band FFT anchor; JS extrapolates continuously via performance.now()
         // between samples, cutting Swift↔WebContent IPC wakeups by 60% without losing vocal lock.
-        let timer = Timer(timeInterval: 0.10, repeats: true) { [weak self] _ in
+        // In static/low-power mode, keep ticking at ~3 Hz (0.35s) with `playing: false` so lyrics
+        // continue advancing line-by-line without heavy 60fps motion.
+        let timer = Timer(timeInterval: desiredInterval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.pushClockSample()
             }
@@ -1087,6 +1095,7 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         postSwitchSyncTask = nil
         clockTimer?.invalidate()
         clockTimer = nil
+        clockInterval = 0
         isClockActive = false
         isReady = false
         lastAppliedLimits = nil

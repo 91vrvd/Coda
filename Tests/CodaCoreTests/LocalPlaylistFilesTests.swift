@@ -203,7 +203,7 @@ struct LocalPlaylistFilesTests {
 
         let expectedOptIn: Set<HostFeature> = [
             .cueImport, .playlistFiles, .customNavigation, .readingSize,
-            .interfaceScale, .returnToTrack, .resumeOnReturn, .exploreFocus, .podcastQueue
+            .interfaceScale, .returnToTrack, .playOnSettle, .resumeOnReturn, .exploreFocus, .podcastQueue
         ]
         #expect(Set(HostFeature.optInExtensions) == expectedOptIn)
         for feature in expectedOptIn {

@@ -193,6 +193,7 @@ private struct AggregateFeaturedRow: View, Equatable {
     @ObservedObject private var layoutPrefs = HomeLayoutPreferences.shared
     @State private var draggedFeatureID: String?
     @State private var lastReorderStamp: (from: String, to: String, time: TimeInterval)?
+    @State private var compactGridWidth: CGFloat = 0
 
     /// Before the first platform's page exists, the row is all placeholders.
     init(slots: [AggregateFeatureSlot], resetKey: String) {
@@ -300,53 +301,86 @@ private struct AggregateFeaturedRow: View, Equatable {
     }
 
     private var compactSquareGrid: some View {
+        let inset = phoneLayout.contentInset
         #if os(iOS)
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+        let spacing: CGFloat = 10
+        let columnCount = 3
         #else
-        let columns = [GridItem(.adaptive(minimum: 112, maximum: 140), spacing: 12)]
+        let spacing: CGFloat = 12
+        let estimatedInner = max(360, compactGridWidth - inset * 2)
+        let columnCount = max(3, Int((estimatedInner + spacing) / 132))
         #endif
-        return LazyVGrid(columns: columns, spacing: 10) {
-            ForEach(slots) { slot in
-                if let feature = slot.feature {
-                    #if os(iOS)
-                    AggregateFeatureCard(feature: feature, compact: true)
-                        .equatable()
-                        .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
-                        .onDrag {
-                            draggedFeatureID = feature.id
-                            return NSItemProvider(object: feature.id as NSString)
-                        }
-                        .onDrop(
-                            of: [UTType.text],
-                            delegate: FeaturedCardReorderDropDelegate(
-                                targetID: feature.id,
-                                draggedID: $draggedFeatureID,
-                                lastReorderStamp: $lastReorderStamp,
-                                currentIDs: { loadedFeatureIDs },
-                                onMove: { from, to, ids in
-                                    withAnimation(.spring(duration: 0.25)) {
-                                        SettingsManager.shared.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
-                                    }
+        let availableWidth = max(200, compactGridWidth > 0 ? compactGridWidth : 390)
+        let tileSide = max(60, floor((availableWidth - 2 * inset - spacing * CGFloat(columnCount - 1)) / CGFloat(columnCount)))
+        let rowCount = (slots.count + columnCount - 1) / columnCount
+        let totalGridHeight = rowCount > 0
+            ? CGFloat(rowCount) * tileSide + CGFloat(max(0, rowCount - 1)) * spacing
+            : 0
+
+        return VStack(alignment: .leading, spacing: spacing) {
+            ForEach(0..<rowCount, id: \.self) { rowIndex in
+                let start = rowIndex * columnCount
+                let end = min(slots.count, start + columnCount)
+                HStack(spacing: spacing) {
+                    ForEach(start..<end, id: \.self) { idx in
+                        let slot = slots[idx]
+                        if let feature = slot.feature {
+                            #if os(iOS)
+                            AggregateFeatureCard(feature: feature, compact: true, compactTileSide: tileSide)
+                                .equatable()
+                                .frame(width: tileSide, height: tileSide)
+                                .opacity(draggedFeatureID == feature.id ? 0.55 : 1)
+                                .onDrag {
+                                    draggedFeatureID = feature.id
+                                    return NSItemProvider(object: feature.id as NSString)
                                 }
-                            )
-                        )
-                        .contextMenu {
-                            featuredOrderContextMenu(for: feature)
+                                .onDrop(
+                                    of: [UTType.text],
+                                    delegate: FeaturedCardReorderDropDelegate(
+                                        targetID: feature.id,
+                                        draggedID: $draggedFeatureID,
+                                        lastReorderStamp: $lastReorderStamp,
+                                        currentIDs: { loadedFeatureIDs },
+                                        onMove: { from, to, ids in
+                                            withAnimation(.spring(duration: 0.25)) {
+                                                SettingsManager.shared.moveFeaturedCard(draggedID: from, toTargetID: to, currentIDs: ids)
+                                            }
+                                        }
+                                    )
+                                )
+                                .contextMenu {
+                                    featuredOrderContextMenu(for: feature)
+                                }
+                            #else
+                            AggregateFeatureCard(feature: feature, compact: true, compactTileSide: tileSide)
+                                .equatable()
+                                .frame(width: tileSide, height: tileSide)
+                                .contextMenu {
+                                    featuredOrderContextMenu(for: feature)
+                                }
+                            #endif
+                        } else {
+                            SkeletonView(cornerRadius: 15)
+                                .frame(width: tileSide, height: tileSide)
                         }
-                    #else
-                    AggregateFeatureCard(feature: feature, compact: true)
-                        .equatable()
-                        .contextMenu {
-                            featuredOrderContextMenu(for: feature)
+                    }
+                    if end - start < columnCount {
+                        ForEach(0..<(columnCount - (end - start)), id: \.self) { _ in
+                            Color.clear.frame(width: tileSide, height: tileSide)
                         }
-                    #endif
-                } else {
-                    SkeletonView(cornerRadius: 15)
-                        .aspectRatio(1, contentMode: .fit)
+                    }
                 }
+                .frame(height: tileSide)
             }
         }
-        .padding(.horizontal, phoneLayout.contentInset)
+        .frame(height: totalGridHeight > 0 ? totalGridHeight : nil, alignment: .top)
+        .padding(.horizontal, inset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            if width > 1, abs(width - compactGridWidth) > 0.5 {
+                compactGridWidth = width
+            }
+        }
     }
 
     @ViewBuilder
@@ -394,19 +428,21 @@ private struct AggregateFeaturedRow: View, Equatable {
 
 private struct AggregateFeatureCard: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.feature == rhs.feature && lhs.compact == rhs.compact
+        lhs.feature == rhs.feature && lhs.compact == rhs.compact && lhs.compactTileSide == rhs.compactTileSide
     }
 
     let feature: AggregateFeature
     var compact: Bool = false
+    var compactTileSide: CGFloat = 104
     @Environment(\.openDestination) private var openDestination
     @State private var isHovering = false
     @State private var hoverExit: Task<Void, Never>?
     private let player = PlayerService.shared
 
-    init(feature: AggregateFeature, compact: Bool = false) {
+    init(feature: AggregateFeature, compact: Bool = false, compactTileSide: CGFloat = 104) {
         self.feature = feature
         self.compact = compact
+        self.compactTileSide = compactTileSide
     }
 
     var body: some View {
@@ -416,7 +452,8 @@ private struct AggregateFeatureCard: View, Equatable {
                     CompactFeaturedSquareCard(
                         provider: feature.provider,
                         coverURL: feature.coverURL,
-                        headline: feature.headline
+                        headline: feature.headline,
+                        side: compactTileSide
                     )
                 } else {
                     FeaturedCard(provider: feature.provider, coverURL: feature.coverURL, headline: feature.headline,
@@ -521,72 +558,62 @@ private struct CompactFeaturedSquareCard: View {
     let provider: MusicProvider
     let coverURL: URL?
     let headline: String
+    let side: CGFloat
 
     var body: some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                GeometryReader { geo in
-                    let side = max(1, min(geo.size.width, geo.size.height))
-                    ZStack(alignment: .bottomLeading) {
-                        // Direct cover without FeaturedCoverArtwork's offscreen mirrored blur layer.
-                        Group {
-                            if let coverURL {
-                                CachedAsyncImage(url: coverURL, animated: false) {
-                                    provider.palette[2]
-                                }
-                            } else {
-                                provider.palette[2]
-                            }
-                        }
-                        .frame(width: side, height: side)
-                        .clipped()
-                        .overlay(
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .black.opacity(0.06), location: 0),
-                                    .init(color: .black.opacity(0.65), location: 1)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                PlatformMark(provider: provider, size: 12)
-                                Text(provider.shortName)
-                                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                                    .lineLimit(1)
-                            }
-                            .opacity(0.94)
-
-                            Spacer(minLength: 4)
-
-                            Text(headline)
-                                .font(.system(size: 12.5, weight: .bold))
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.76)
-                                .multilineTextAlignment(.leading)
-                        }
-                        .padding(9)
-                        .frame(width: side, height: side, alignment: .topLeading)
+        ZStack(alignment: .bottomLeading) {
+            Group {
+                if let coverURL {
+                    CachedAsyncImage(url: coverURL, animated: false) {
+                        provider.palette[2]
                     }
-                    .frame(width: side, height: side)
-                    .clipped()
-                    .drawingGroup()
+                } else {
+                    provider.palette[2]
                 }
             }
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            .frame(width: side, height: side)
+            .clipped()
             .overlay(
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .strokeBorder(.white.opacity(0.16), lineWidth: 0.6)
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.06), location: 0),
+                        .init(color: .black.opacity(0.65), location: 1)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             )
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(provider.name)，\(headline)")
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    PlatformMark(provider: provider, size: 12)
+                    Text(provider.shortName)
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                }
+                .opacity(0.94)
+
+                Spacer(minLength: 4)
+
+                Text(headline)
+                    .font(.system(size: 12.5, weight: .bold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.76)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(9)
+            .frame(width: side, height: side, alignment: .topLeading)
+        }
+        .frame(width: side, height: side)
+        .foregroundStyle(.white)
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .strokeBorder(.white.opacity(0.14), lineWidth: 0.5)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(provider.name)，\(headline)")
     }
 }
 

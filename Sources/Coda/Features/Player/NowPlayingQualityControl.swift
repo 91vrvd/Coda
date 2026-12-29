@@ -1,12 +1,32 @@
 import SwiftUI
 
-/// The served-quality badge under the scrubber. Tapping it opens 音源优选,
-/// where the quality preference, the platform's tiers and every custom
-/// source's answers live together. While AutoMix hands over to the next
-/// song, the badge gives way to MeloX's 混音中 status pill.
+/// Coordinates opening the Quick Quality Popover from either the capsule Button
+/// or the iOS 16 scrubber-row finger fallback tap.
+@MainActor
+private final class QuickQualityPopoverPresenter: ObservableObject {
+    static let shared = QuickQualityPopoverPresenter()
+    @Published var isPresented = false
+    @Published var track: Track?
+
+    func open(for track: Track) {
+        self.track = track
+        self.isPresented = true
+    }
+
+    func dismiss() {
+        isPresented = false
+    }
+}
+
+/// The served-quality badge under the scrubber. Tapping it opens a crisp
+/// Quick Quality Popover showing the active source's tiers and per-tier MB
+/// file sizes, with a footer action to open the full 音源优选 picker.
+/// While AutoMix hands over to the next song, the badge gives way to MeloX's
+/// 混音中 status pill.
 struct NowPlayingQualityControl: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var autoMix = PlayerService.shared.autoMixStatus
+    @ObservedObject private var popoverPresenter = QuickQualityPopoverPresenter.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentQuality: AudioQuality? {
@@ -14,8 +34,6 @@ struct NowPlayingQualityControl: View {
     }
 
     private var title: String {
-        // KuGou can resolve a playable stream without reporting its encoding.
-        // Keep the control available without presenting the preference as fact.
         if player.audioQualityBadgeState == nil, player.currentTrack != nil {
             return String(localized: "音质")
         }
@@ -29,8 +47,6 @@ struct NowPlayingQualityControl: View {
         }
     }
 
-    /// The unified name alone: the badge is short, and every platform's
-    /// tier reads the same here.
     private func qualityTitle(_ quality: AudioQuality) -> String {
         quality.displayName
     }
@@ -49,34 +65,49 @@ struct NowPlayingQualityControl: View {
                 AutoMixStatusPill(status: autoMix)
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             } else if !title.isEmpty {
-                // Keep the trigger separate from the scrubber gesture.
                 qualityButton
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: autoMix.isActive)
+        .popover(
+            isPresented: Binding(
+                get: { popoverPresenter.isPresented && popoverPresenter.track?.id == player.currentTrack?.id },
+                set: { if !$0 { popoverPresenter.dismiss() } }
+            ),
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .top
+        ) {
+            if let track = popoverPresenter.track ?? player.currentTrack {
+                QuickQualityPopoverContent(
+                    track: track,
+                    onSwitchSource: {
+                        popoverPresenter.dismiss()
+                        DispatchQueue.main.async {
+                            MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(
+                                track: track,
+                                startsWithQuickQuality: false
+                            )
+                        }
+                    },
+                    onClose: { popoverPresenter.dismiss() }
+                )
+                .environmentObject(player)
+                .modifier(QuickQualityCompactAdaptation())
+            }
+        }
     }
 
-    /// The scrubber row's coordinate space, in which `visibleFrame` is reported.
     static let rowSpace = "nowPlayingScrubberRow"
-    /// The overlay slot the badge is centred in at the row's bottom edge.
     static let slotSize = CGSize(width: 148, height: 24)
-
-    /// The drawn capsule's frame in `rowSpace`, so the scrubber row's finger
-    /// fallback can match the visible badge exactly.
     var visibleFrame: Binding<CGRect>? = nil
 
-    /// Opens 音源优选 for the current track; shared with the scrubber row's
-    /// finger fallback (see `NowPlayingScrubber`).
+    /// Opens the quick quality popover for the current track; shared with the
+    /// scrubber row's finger fallback (`NowPlayingScrubber`).
     @MainActor static func open(player: PlayerService) {
-        // The 混音中 status is not a control: the scrubber row's finger
-        // fallback, which still holds the badge's last frame, must not open
-        // 音源优选 through it mid-hand-over.
         guard let track = player.currentTrack, !player.isSwitchingAudioQuality,
               !player.autoMixStatus.isActive else { return }
-        MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(
-            track: track, startsWithQuickQuality: SettingsManager.shared.enhancedFeaturesEnabled
-                && UserDefaults.standard.bool(forKey: PlaybackEnhancements.quickQuality))
+        QuickQualityPopoverPresenter.shared.open(for: track)
     }
 
     private var qualityButton: some View {
@@ -103,7 +134,6 @@ struct NowPlayingQualityControl: View {
                 Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
             }
             .fixedSize(horizontal: true, vertical: false)
-            // Taps count only on the drawn capsule, not the wider slot.
             .contentShape(Capsule())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rowSpace)) } action: { frame in
                 visibleFrame?.wrappedValue = frame
@@ -114,8 +144,307 @@ struct NowPlayingQualityControl: View {
         .disabled(player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
-        .accessibilityHint("打开音源优选，选择音质或音源")
+        .accessibilityHint("打开音质快捷切换浮层")
         .accessibilityIdentifier("nowPlayingAudioQuality")
+    }
+}
+
+private struct QuickQualityCompactAdaptation: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16.4, macOS 13.3, *) {
+            content.presentationCompactAdaptation(.popover)
+        } else {
+            content
+        }
+    }
+}
+
+private struct QuickQualityPopoverContent: View {
+    let track: Track
+    let onSwitchSource: () -> Void
+    let onClose: () -> Void
+
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var settings = SettingsManager.shared
+    @StateObject private var search: DownloadSourceSearch
+    @State private var options: [AudioQualityOption] = []
+    @State private var isLoading = false
+    @State private var loadError: String?
+    @State private var currentByteCount: Int64?
+
+    init(track: Track, onSwitchSource: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.track = track
+        self.onSwitchSource = onSwitchSource
+        self.onClose = onClose
+        _search = StateObject(wrappedValue: DownloadSourceSearch(track: track))
+    }
+
+    private var duration: TimeInterval {
+        player.duration > 0 ? player.duration : track.duration
+    }
+
+    private var currentPin: CustomSourcePin? {
+        guard player.currentTrack?.id == track.id,
+              player.currentExternalSourceID == .custom,
+              let pinned = player.pinnedSource,
+              pinned.trackID == track.id else { return nil }
+        return pinned.pin
+    }
+
+    private var servedQuality: AudioQuality? {
+        if let served = player.servedQuality.flatMap(AudioQuality.init(rawValue:)) { return served }
+        if case .quality(let level)? = player.audioQualityBadgeState { return AudioQuality(rawValue: level) }
+        return nil
+    }
+
+    private var headerSourceName: String {
+        if player.playsDownloadedCopy { return String(localized: "已下载文件") }
+        if player.playsCachedCopy { return String(localized: "已缓存文件") }
+        if let pin = currentPin {
+            return "\(pin.sourceName) · \(CustomSourcePin.platformName(pin.platform))"
+        }
+        if let source = player.currentExternalSourceID {
+            return source.displayName
+        }
+        return track.provider.name
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "waveform")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                Text(headerSourceName)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 8)
+                if player.isSwitchingAudioQuality {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            Divider().opacity(0.45)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let pin = currentPin {
+                        customRows(for: pin)
+                    } else if player.playsDownloadedCopy || player.playsCachedCopy {
+                        localRow
+                    } else {
+                        standardRows
+                    }
+                }
+                .padding(.vertical, 6)
+            }
+            .frame(maxHeight: 280)
+
+            Divider().opacity(0.45)
+
+            Button(action: onSwitchSource) {
+                HStack {
+                    Text("切换音源")
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(width: 264)
+        .background(.ultraThinMaterial)
+        .task {
+            await loadActiveSourceAndSize()
+        }
+        .onDisappear {
+            search.cancel()
+        }
+    }
+
+    @ViewBuilder
+    private var localRow: some View {
+        let q = servedQuality ?? .standard
+        let option = AudioQualityOption(quality: q, title: AudioQualityOption.unifiedTitle(quality: q), byteCount: currentByteCount)
+        qualityRowButton(
+            title: option.title,
+            sizeText: option.fileSizeText(duration: duration),
+            subtitle: player.playsDownloadedCopy ? String(localized: "离线文件") : String(localized: "缓存文件"),
+            isCurrent: true,
+            isLoading: false,
+            disabled: true,
+            action: {}
+        )
+    }
+
+    @ViewBuilder
+    private func customRows(for pin: CustomSourcePin) -> some View {
+        let rows = search.sources.filter { $0.id == pin.sourceID }
+            .flatMap(\.platforms).filter { $0.code == pin.platform }
+            .flatMap(\.rows)
+        if rows.isEmpty {
+            Text("当前音源暂无其他档位")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        } else {
+            ForEach(rows) { row in
+                let requested = CustomSourcePin.quality(token: row.pin.token)
+                let isCurrent = row.pin == pin
+                let found: DownloadCandidateResult.Found? = if case .found(let value)? = row.result { value } else { nil }
+                let bytes = found?.byteCount ?? (isCurrent ? currentByteCount : nil)
+                let option = AudioQualityOption(
+                    quality: found?.quality ?? requested,
+                    title: CustomSourcePin.tokenTitle(row.pin.token),
+                    byteCount: bytes,
+                    bitrate: found?.bitrate
+                )
+                qualityRowButton(
+                    title: option.title,
+                    sizeText: option.fileSizeText(duration: duration),
+                    subtitle: found == nil && !isCurrent && !row.isQuerying ? String(localized: "点按查询") : nil,
+                    isCurrent: isCurrent,
+                    isLoading: row.isQuerying,
+                    disabled: isCurrent || row.isQuerying || player.isSwitchingAudioQuality
+                ) {
+                    if found != nil {
+                        onClose()
+                        Task { await player.switchSource(to: .custom(row.pin)) }
+                    } else {
+                        search.query(row.pin)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var standardRows: some View {
+        if isLoading && options.isEmpty {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在获取档位…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        } else if let loadError, options.isEmpty {
+            Text(loadError)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+        } else {
+            ForEach(options) { option in
+                let isCurrent = servedQuality == option.quality && !player.playsDownloadedCopy && !player.playsCachedCopy
+                let merged = AudioQualityOption(
+                    quality: option.quality,
+                    title: option.title,
+                    byteCount: option.byteCount ?? (isCurrent ? currentByteCount : nil),
+                    bitrate: option.bitrate,
+                    restriction: option.restriction
+                )
+                qualityRowButton(
+                    title: merged.title,
+                    sizeText: merged.fileSizeText(duration: duration),
+                    subtitle: merged.isPlayable || isCurrent ? nil : String(localized: "无权限"),
+                    isCurrent: isCurrent,
+                    isLoading: false,
+                    disabled: isCurrent || !merged.isPlayable || player.isSwitchingAudioQuality
+                ) {
+                    onClose()
+                    Task {
+                        if let external = player.currentExternalSourceID {
+                            await player.switchSource(to: .platform(external, option.quality))
+                        } else {
+                            await player.switchAudioQuality(to: option.quality, alwaysHighest: false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func qualityRowButton(
+        title: String,
+        sizeText: String?,
+        subtitle: String?,
+        isCurrent: Bool,
+        isLoading: Bool,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(isCurrent ? Theme.accent : .secondary.opacity(0.45))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(isCurrent ? .semibold : .regular))
+                        .foregroundStyle(disabled && !isCurrent ? .secondary : .primary)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 8)
+                if isLoading {
+                    ProgressView().controlSize(.mini)
+                } else if let sizeText {
+                    Text(sizeText)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(isCurrent ? Theme.accent : .secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func loadActiveSourceAndSize() async {
+        // Measure active stream byte size first when available.
+        if let pin = currentPin,
+           let known = CustomSourceResults.shared.found(AudioSourceQuery(track: track), pin)?.byteCount,
+           known > 0 {
+            currentByteCount = known
+        } else if let url = player.currentAudioURL {
+            currentByteCount = await PlaybackBitrate.byteCount(of: url)
+        }
+        guard !Task.isCancelled else { return }
+        if player.playsDownloadedCopy || player.playsCachedCopy || currentPin != nil {
+            return
+        }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let loaded: [AudioQualityOption]
+            if let source = player.currentExternalSourceID {
+                loaded = try await AudioSourceResolver.qualityOptions(for: track, source: source)
+            } else {
+                loaded = try await MusicLibrary.songAudioQualityOptions(id: track.id)
+            }
+            guard !Task.isCancelled else { return }
+            options = AudioQualityOption.unified(loaded)
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadError = PlaybackFailure.describe(error)
+        }
     }
 }
 

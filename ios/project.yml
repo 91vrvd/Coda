@@ -51,7 +51,7 @@ targets:
   CodaWidget:
     type: app-extension
     platform: iOS
-    deploymentTarget: "17.0"
+    deploymentTarget: "16.0"
     sources:
       - path: CodaWidget
         excludes:
@@ -63,9 +63,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(CODA_BUNDLE_IDENTIFIER).widget
         INFOPLIST_FILE: CodaWidget/Info.plist
         CODE_SIGN_ENTITLEMENTS: CodaWidget/CodaWidget.entitlements
-        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
-        MARKETING_VERSION: 0.1.7
-        CURRENT_PROJECT_VERSION: 19
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        MARKETING_VERSION: 1.7.1
+        CURRENT_PROJECT_VERSION: 139
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_STYLE: Automatic
         SKIP_INSTALL: YES

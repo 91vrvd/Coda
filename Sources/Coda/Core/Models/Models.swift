@@ -630,8 +630,23 @@ extension String {
     /// Qishui covers and account avatars come from signed ByteDance CDNs;
     /// changing their query (NetEase's `param=`) invalidates the signature.
     static func isByteDanceImageHost(_ host: String) -> Bool {
-        ["douyinpic.com", "byteimg.com", "byteacctimg.com", "douyincdn.com", "bytecdn.cn", "pstatp.com"]
+        [
+            "douyinpic.com", "byteimg.com", "byteacctimg.com", "douyincdn.com",
+            "bytecdn.cn", "pstatp.com", "ibyteimg.com", "toutiaoimg.com",
+            "snssdk.com", "zjcdn.com", "ibytedtos.com", "bytegoofy.com",
+            "byted-static.com", "volces.com", "tiktokcdn.com", "muscdn.com",
+            "qishui.com", "ixigua.com",
+        ]
             .contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+
+    static func hasSignedQueryParameters(_ components: URLComponents) -> Bool {
+        guard let items = components.queryItems, !items.isEmpty else { return false }
+        let signedKeys: Set<String> = [
+            "x-signature", "x-expires", "x-tos-signature",
+            "lk3s", "sign", "signature", "auth_key",
+        ]
+        return items.contains { signedKeys.contains($0.name.lowercased()) }
     }
 
     static func isQQImageHost(_ host: String) -> Bool {
@@ -647,20 +662,32 @@ extension String {
         path.replacingOccurrences(of: qqPhotoPattern, with: "$1$2", options: .regularExpression)
     }
     func resizedImageURL(_ size: Int) -> URL? {
+        guard size > 0 else { return nil }
+        var normalized = trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return nil }
         // A liked-playlist cover keeps its local marker across CDN resizing.
-        if let marked = URL(string: self), marked.isLikedPlaylistCover {
+        if let marked = URL(string: normalized), marked.isLikedPlaylistCover {
             return marked.removingLikedPlaylistCoverMarker.absoluteString.resizedImageURL(size)?.markedAsLikedPlaylistCover
         }
-        guard size > 0, var components = URLComponents(string: self) else { return nil }
+        if normalized.hasPrefix("//") {
+            normalized = "https:" + normalized
+        }
+        let sizeText = String(size)
+        normalized = normalized
+            .replacingOccurrences(of: "{width}", with: sizeText)
+            .replacingOccurrences(of: "{height}", with: sizeText)
+            .replacingOccurrences(of: "{size}", with: sizeText)
+        let encoded = normalized.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlFragmentAllowed.union(CharacterSet(charactersIn: "%#")))
+        guard var components = URLComponents(string: normalized) ?? encoded.flatMap(URLComponents.init(string:)) else { return nil }
         if components.scheme == "http" { components.scheme = "https" }
         let host = components.host?.lowercased() ?? ""
         if host == "kugou.com" || host.hasSuffix(".kugou.com") {
             var segments = components.path.components(separatedBy: "/")
             if segments.count > 3, ["stdmusic", "softhead", "custom"].contains(segments[1]), Int(segments[2]) != nil {
-                segments[2] = String(size)
+                segments[2] = sizeText
                 components.path = segments.joined(separator: "/")
             }
-            components.path = components.path.replacingOccurrences(of: "{size}", with: String(size))
+            components.path = components.path.replacingOccurrences(of: "{size}", with: sizeText)
         } else if Self.isQQImageHost(host), components.path.range(of: Self.qqPhotoPattern, options: .regularExpression) != nil {
             // The original T00xM000 resource is often 1–2 MB; the CDN only
             // serves fixed R tiers (others 404), so ask for the smallest
@@ -671,7 +698,7 @@ extension String {
                 of: Self.qqPhotoPattern, with: "$1R\(tier)x\(tier)$2", options: .regularExpression)
             return components.url
         }
-        if Self.isByteDanceImageHost(host) {
+        if Self.isByteDanceImageHost(host) || Self.hasSignedQueryParameters(components) {
             // Keep the CDN path and query intact; ImageCache uses the local
             // fragment to distinguish decoded sizes of the same response.
             components.fragment = "coda-image-pixels=\(size)"
@@ -716,7 +743,9 @@ extension URL {
     var localImagePixelLimit: Int? {
         let prefix = "coda-image-pixels="
         let host = host?.lowercased() ?? ""
-        guard String.isByteDanceImageHost(host) || String.isQQImageHost(host),
+        let isSigned = URLComponents(url: self, resolvingAgainstBaseURL: false)
+            .map(String.hasSignedQueryParameters) ?? false
+        guard String.isByteDanceImageHost(host) || String.isQQImageHost(host) || isSigned,
               let token = localFragmentTokens.first(where: { $0.hasPrefix(prefix) }),
               let limit = Int(token.dropFirst(prefix.count)), limit > 0 else { return nil }
         return limit
@@ -821,7 +850,10 @@ struct AudioQualityOption: Identifiable, Equatable {
         case .higher: return 192_000
         case .exhigh: return 320_000
         case .lossless: return 900_000
-        case .hires, .jyeffect, .sky, .jymaster: return 2_400_000
+        case .jyeffect: return 1_400_000
+        case .sky: return 1_800_000
+        case .hires: return 2_100_000
+        case .jymaster: return 2_800_000
         }
     }
 

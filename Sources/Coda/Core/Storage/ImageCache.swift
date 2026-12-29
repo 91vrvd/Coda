@@ -4,6 +4,18 @@ import ImageIO
 import os
 import SwiftUI
 
+extension URL {
+    /// Returns `true` when a signed ByteDance/Qishui image URL's `x-expires` timestamp has passed.
+    var isExpiredByteDanceImageURL: Bool {
+        guard let components = URLComponents(url: self, resolvingAgainstBaseURL: false),
+              let rawExpires = components.queryItems?.first(where: { $0.name.lowercased() == "x-expires" })?.value,
+              let expires = TimeInterval(rawExpires), expires > 0 else {
+            return false
+        }
+        return expires < Date().timeIntervalSince1970
+    }
+}
+
 /// Two-tier (memory + disk) image cache with in-flight request coalescing.
 actor ImageCache {
     static let shared = ImageCache()
@@ -106,6 +118,13 @@ actor ImageCache {
             }
             let stale = resident?.image ?? exact ?? offline ?? preview
             var request = URLRequest(url: sourceURL)
+            request.setValue(
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+                forHTTPHeaderField: "User-Agent"
+            )
+            if let host = sourceURL.host?.lowercased(), String.isByteDanceImageHost(host) {
+                request.setValue("https://music.douyin.com/", forHTTPHeaderField: "Referer")
+            }
             if stale != nil { request.cachePolicy = .reloadIgnoringLocalCacheData }
             guard let (data, response) = try? await session.data(for: request),
                   (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,

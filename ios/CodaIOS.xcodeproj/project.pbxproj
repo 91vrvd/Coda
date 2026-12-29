@@ -424,17 +424,17 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CodaWidget/CodaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 138;
+				CURRENT_PROJECT_VERSION = 139;
 				DEVELOPMENT_TEAM = M2DXV97G43;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CodaWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CODA_BUNDLE_IDENTIFIER).widget";
 				PRODUCT_NAME = CodaWidget;
 				SDKROOT = iphoneos;
@@ -660,17 +660,17 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CodaWidget/CodaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 138;
+				CURRENT_PROJECT_VERSION = 139;
 				DEVELOPMENT_TEAM = 9ZGVJ862WJ;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CodaWidget/Info.plist;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.0;
+				MARKETING_VERSION = 1.7.1;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(CODA_BUNDLE_IDENTIFIER).widget";
 				PRODUCT_NAME = CodaWidget;
 				SDKROOT = iphoneos;

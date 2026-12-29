@@ -600,6 +600,7 @@ private struct AutoPlayModePickerRow: View {
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @State private var showLibraryVisibility = false
 
     var body: some View {
         SettingsPageForm {
@@ -732,6 +733,24 @@ private struct GeneralSettingsPage: View {
                         detail: "开启后点击大封面直接进入歌词页（与歌词页点小封面返回对称）；关闭则点封面打开专辑详情。",
                         isOn: $settings.tapArtworkToToggleLyrics
                     )
+                    #endif
+                    Button {
+                        showLibraryVisibility = true
+                    } label: {
+                        HStack {
+                            Label("管理歌单与分区显示", systemImage: "eye")
+                            Spacer()
+                            let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
+                            if count > 0 {
+                                Text("已隐藏 \(count) 项")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
                     if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
                         let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
                         Button {
@@ -739,7 +758,7 @@ private struct GeneralSettingsPage: View {
                             ToastCenter.shared.show("已恢复全部 \(count) 项被隐藏的音乐库歌单与播客")
                         } label: {
                             HStack {
-                                Label("恢复被隐藏的音乐库歌单与播客", systemImage: "eye")
+                                Label("恢复被隐藏的音乐库歌单与播客", systemImage: "arrow.uturn.backward")
                                 Spacer()
                                 Text("\(count) 项")
                                     .font(.caption.monospacedDigit())
@@ -747,6 +766,7 @@ private struct GeneralSettingsPage: View {
                             }
                         }
                     }
+                    #if os(iOS)
                     settingsToggleRow(
                         "iPhone 歌单列表精简副标题",
                         detail: "竖屏窄屏时只显示歌手，关闭后同时显示专辑。",
@@ -947,6 +967,10 @@ private struct GeneralSettingsPage: View {
         #else
         .settingsPageTitle(settings.enhancedFeaturesEnabled ? "通用、底栏与显示" : "通用")
         #endif
+        .sheet(isPresented: $showLibraryVisibility) {
+            LibraryVisibilitySheet()
+                .environmentObject(AccountStore.shared)
+        }
     }
 }
 

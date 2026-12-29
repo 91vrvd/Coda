@@ -85,6 +85,7 @@ struct MorphClipShape:Shape{
  }
  func path(in rect:CGRect)->Path{RoundedRectangle(cornerRadius:radius,style:.continuous).path(in:rect.insetBy(dx:insetX,dy:insetY))}
 }
+@available(iOS 17.0, *)
 struct TogglePlayIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="播放/暂停"
  static var isDiscoverable=false
@@ -222,11 +223,13 @@ func performSkip(next:Bool)async{
  WidgetCenter.shared.reloadTimelines(ofKind:"CodaPlayerWidget")
  wlog("intent skip reload-sent optimistic=\(trusted) dir=\(next ? "next" : "prev") stamp=\(stamp)")
 }
+@available(iOS 17.0, *)
 struct PrevTrackIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="上一曲"
  static var isDiscoverable=false
  func perform()async throws->some IntentResult{ await performSkip(next:false); return .result() }
 }
+@available(iOS 17.0, *)
 struct NextTrackIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="下一曲"
  static var isDiscoverable=false
@@ -245,6 +248,7 @@ func nextWidgetMode(from raw:String)->(raw:String,short:String,symbol:String){
  guard let idx=codaWidgetModes.firstIndex(where:{$0.raw==raw}) else{ return codaWidgetModes[1] }
  return codaWidgetModes[(idx+1)%codaWidgetModes.count]
 }
+@available(iOS 17.0, *)
 struct CyclePlaylistIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="切换歌单"
  static var isDiscoverable=false
@@ -261,6 +265,7 @@ struct CyclePlaylistIntent:AudioPlaybackIntent{
   return .result()
  }
 }
+@available(iOS 17.0, *)
 struct CyclePlaybackModeIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="切换播放模式"
  static var isDiscoverable=false
@@ -281,6 +286,7 @@ struct CyclePlaybackModeIntent:AudioPlaybackIntent{
   return .result()
  }
 }
+@available(iOS 17.0, *)
 struct ToggleLikeIntent:AudioPlaybackIntent{
  static var title:LocalizedStringResource="收藏当前歌曲"
  static var isDiscoverable=false
@@ -297,6 +303,68 @@ struct ToggleLikeIntent:AudioPlaybackIntent{
   WidgetCenter.shared.reloadTimelines(ofKind:"CodaPlayerWidget")
   wlog("intent toggle-like liked=\(nextLiked) stamp=\(stamp)")
   return .result()
+ }
+}
+
+// iOS 16/17 compatibility helpers: AppIntents AudioPlaybackIntent requires iOS 17+,
+// so iOS 16 falls back to opening Coda via coda-widget:// URLs handled by CodaIOSApp.
+extension View{
+ @ViewBuilder func codaSymbolReplaceTransition()->some View{
+  if #available(iOS 17.0,*){ self.contentTransition(.symbolEffect(.replace)) }
+  else{ self }
+ }
+}
+extension WidgetConfiguration{
+ func codaContentMarginsDisabled()->some WidgetConfiguration{
+  // WidgetKit exposes contentMarginsDisabled() as @_alwaysEmitIntoClient from iOS 15.0+,
+  // guarding _contentMarginsDisabled() behind #available(iOS 17.0, *) internally.
+  self.contentMarginsDisabled()
+ }
+}
+@ViewBuilder func widgetTogglePlayControl<Label:View>(playing:Bool,tapLink:Bool=false,@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  if playing || !tapLink{
+   Button(intent:TogglePlayIntent()){ label() }.buttonStyle(.plain)
+  }else{
+   Link(destination:URL(string:"coda-widget://open?play=1")!){ label() }
+  }
+ }else{
+  Link(destination:URL(string:playing ? "coda-widget://open?action=toggle" : "coda-widget://open?play=1")!){ label() }
+ }
+}
+@ViewBuilder func widgetPrevTrackControl<Label:View>(@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  Button(intent:PrevTrackIntent()){ label() }.buttonStyle(.plain)
+ }else{
+  Link(destination:URL(string:"coda-widget://open?action=prev")!){ label() }
+ }
+}
+@ViewBuilder func widgetNextTrackControl<Label:View>(@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  Button(intent:NextTrackIntent()){ label() }.buttonStyle(.plain)
+ }else{
+  Link(destination:URL(string:"coda-widget://open?action=next")!){ label() }
+ }
+}
+@ViewBuilder func widgetCyclePlaylistControl<Label:View>(@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  Button(intent:CyclePlaylistIntent()){ label() }.buttonStyle(.plain)
+ }else{
+  Link(destination:URL(string:"coda-widget://open?action=playlists")!){ label() }
+ }
+}
+@ViewBuilder func widgetCycleModeControl<Label:View>(@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  Button(intent:CyclePlaybackModeIntent()){ label() }.buttonStyle(.plain)
+ }else{
+  Link(destination:URL(string:"coda-widget://open?action=modes")!){ label() }
+ }
+}
+@ViewBuilder func widgetToggleLikeControl<Label:View>(@ViewBuilder label:()->Label)->some View{
+ if #available(iOS 17.0,*){
+  Button(intent:ToggleLikeIntent()){ label() }.buttonStyle(.plain)
+ }else{
+  Link(destination:URL(string:"coda-widget://open?action=like")!){ label() }
  }
 }
 
@@ -701,15 +769,15 @@ struct TimeRow:View{var entry:Entry;var size:CGFloat;var color:Color;var playing
  var leadW:CGFloat{leadingGlyph ? 17 : 22}
  var body:some View{HStack(spacing:2){
   if playing{
-   if #available(iOS 17.0,*){
-    Color.clear.frame(width:leadW,height:20).overlay{Button(intent:PrevTrackIntent()){Text("＜").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20,alignment:leadingGlyph ? .leading : .center).frame(width:44,height:44).contentShape(Rectangle())}.buttonStyle(.plain).offset(x:leadingGlyph ? 2.5 : 0)}
-   }else{Color.clear.frame(width:leadW,height:20).allowsHitTesting(false)}
+   Color.clear.frame(width:leadW,height:20).overlay{
+    widgetPrevTrackControl{Text("＜").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20,alignment:leadingGlyph ? .leading : .center).frame(width:44,height:44).contentShape(Rectangle())}.offset(x:leadingGlyph ? 2.5 : 0)
+   }
   }else{Color.clear.frame(width:leadW,height:20).allowsHitTesting(false)}
   TimeView(entry:entry,size:size,color:color).allowsHitTesting(false)
   if playing{
-   if #available(iOS 17.0,*){
-    Color.clear.frame(width:22,height:20).overlay{Button(intent:NextTrackIntent()){Text("＞").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20).frame(width:44,height:44).contentShape(Rectangle())}.buttonStyle(.plain)}
-   }else{Color.clear.frame(width:22,height:20).allowsHitTesting(false)}
+   Color.clear.frame(width:22,height:20).overlay{
+    widgetNextTrackControl{Text("＞").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20).frame(width:44,height:44).contentShape(Rectangle())}
+   }
   }else{Color.clear.frame(width:22,height:20).allowsHitTesting(false)}
  }.frame(height:size+2).frame(width:rowWidth>0 ? rowWidth : nil,alignment:.leading)}}
 // v2.1 融色: saturation-weighted average of a 24x24 downsample.
@@ -891,45 +959,36 @@ struct WidgetView:View{
       }
       TimeRow(entry:entry,size:15,color:timeColor,playing:playing,leadingGlyph:true)
       Spacer(minLength:4)
-      if #available(iOS 17.0,*){
-       HStack(spacing:8){
-        Button(intent:CyclePlaylistIntent()){
-         Image(systemName:"music.note.list").font(.system(size:15,weight:.semibold)).foregroundColor(fg)
-          .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
-        Button(intent:PrevTrackIntent()){
-         Image(systemName:"backward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
-          .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
-        if playing || !entry.tapLink{
-         Button(intent:TogglePlayIntent()){
-          Image(systemName:playing ? "pause.fill" : "play.fill").font(.system(size:20,weight:.bold)).foregroundColor(fg)
-           .contentTransition(.symbolEffect(.replace))
-           .frame(width:54,height:40).background(fg.opacity(0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-         }.buttonStyle(.plain)
-        }else{
-         Link(destination:URL(string:"coda-widget://open?play=1")!){
-          Image(systemName:"play.fill").font(.system(size:20,weight:.bold)).foregroundColor(fg)
-           .frame(width:54,height:40).background(fg.opacity(0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-         }
-        }
-        Button(intent:NextTrackIntent()){
-         Image(systemName:"forward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
-          .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
-        Button(intent:CyclePlaybackModeIntent()){
-         Image(systemName:entry.playbackModeSymbol).font(.system(size:15,weight:.semibold))
-          .contentTransition(.symbolEffect(.replace))
-          .foregroundColor(fg)
-          .frame(width:40,height:40)
-          .background(fg.opacity(entry.playbackModeRaw=="sequential" ? 0.08 : 0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
-        Button(intent:ToggleLikeIntent()){
-         Image(systemName:entry.liked ? "heart.fill" : "heart").font(.system(size:16,weight:.semibold))
-          .foregroundColor(entry.liked ? .red : fg)
-          .contentTransition(.symbolEffect(.replace))
-          .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
-        }.buttonStyle(.plain)
+      HStack(spacing:8){
+       widgetCyclePlaylistControl{
+        Image(systemName:"music.note.list").font(.system(size:15,weight:.semibold)).foregroundColor(fg)
+         .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+       }
+       widgetPrevTrackControl{
+        Image(systemName:"backward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
+         .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+       }
+       widgetTogglePlayControl(playing:playing,tapLink:entry.tapLink){
+        Image(systemName:playing ? "pause.fill" : "play.fill").font(.system(size:20,weight:.bold)).foregroundColor(fg)
+         .codaSymbolReplaceTransition()
+         .frame(width:54,height:40).background(fg.opacity(0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+       }
+       widgetNextTrackControl{
+        Image(systemName:"forward.fill").font(.system(size:18,weight:.semibold)).foregroundColor(fg)
+         .frame(width:44,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+       }
+       widgetCycleModeControl{
+        Image(systemName:entry.playbackModeSymbol).font(.system(size:15,weight:.semibold))
+         .codaSymbolReplaceTransition()
+         .foregroundColor(fg)
+         .frame(width:40,height:40)
+         .background(fg.opacity(entry.playbackModeRaw=="sequential" ? 0.08 : 0.16),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+       }
+       widgetToggleLikeControl{
+        Image(systemName:entry.liked ? "heart.fill" : "heart").font(.system(size:16,weight:.semibold))
+         .foregroundColor(entry.liked ? .red : fg)
+         .codaSymbolReplaceTransition()
+         .frame(width:40,height:40).background(fg.opacity(0.10),in:RoundedRectangle(cornerRadius:12,style:.continuous))
        }
       }
      }
@@ -985,29 +1044,7 @@ struct WidgetView:View{
        .animation(morph,value:playing)
      }
     }
-    if #available(iOS 17.0,*){
-     // bridge26 state-separated tap, full area both states (no layout
-     // or animation change): playing -> pause intent in place;
-     // paused -> system Link opens Coda via coda-widget://open?play=1,
-     // bridge auto-plays on the URL callback. Layer sits below the
-     // content so the time-row ＜ ＞ buttons (in the content) win
-     // their own frames; content views are allowsHitTesting(false)
-     // so every other point still reaches this layer. That includes
-     // the small widget's Spacer: it fills the whole upper half and
-     // hit-tests by default, so without allowsHitTesting(false) it
-     // swallowed upper-half taps and the system opened Coda instead
-     // of toggling play/pause (owner report, v2.3 test). Formal had
-     // this layer on top, which is why the Spacer never mattered.
-     // Owner then kept that behaviour by design (see cover Link
-     // layer below): cover area opens Coda, everywhere else toggles,
-     // ＜ ＞ keep priority. Spacer stays non-hit-testing so the
-     // regions are exactly the ones drawn, not layout accidents.
-     if playing || !entry.tapLink{
-      Button(intent:TogglePlayIntent()){Color.clear.frame(width:w,height:h)}.buttonStyle(.plain)
-     }else{
-      Link(destination:URL(string:"coda-widget://open?play=1")!){Color.clear.frame(width:w,height:h)}
-     }
-    }
+    widgetTogglePlayControl(playing:playing,tapLink:entry.tapLink){Color.clear.frame(width:w,height:h)}
     if let img=entry.cover{
      if medium{
       HStack(spacing:14){
@@ -1064,55 +1101,23 @@ struct WidgetView:View{
      }
     }
     if !playing && !medium && entry.cover != nil{
-     if #available(iOS 17.0,*){
-      // v2.5 test (owner 2026-12-23): small paused only. Open-app
-      // region is the same full-width rectangle as playing (above
-      // disc/edge intersection line y=0.399017w), not disc semicircle.
-      // Below rectangle: play (direct toggle alive, open?play=1 gone).
-      // Top rectangle: plain open, playback unchanged. Medium/playing untouched.
-      if entry.tapLink{
-       Link(destination:URL(string:"coda-widget://open?play=1")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:h-openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.bottom)
-      }else{
-       Button(intent:TogglePlayIntent()){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:h-openRectH).contentShape(Rectangle())}.buttonStyle(.plain).frame(width:w,height:h,alignment:.bottom)
-      }
-      Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.top)
-     }
+     // v2.5 test (owner 2026-12-23): small paused only. Open-app
+     // region is the same full-width rectangle as playing (above
+     // disc/edge intersection line y=0.399017w), not disc semicircle.
+     // Below rectangle: play (direct toggle alive, open?play=1 gone).
+     // Top rectangle: plain open, playback unchanged. Medium/playing untouched.
+     widgetTogglePlayControl(playing:false,tapLink:entry.tapLink){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:h-openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.bottom)
+     Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.top)
     }
     if playing && entry.cover != nil{
-     if #available(iOS 17.0,*){
-      // v2.3 owner design: while playing, tapping the cover area
-      // opens Coda (plain coda-widget://open, no play=1, so playback
-      // state is untouched); everywhere else play/pause; the ＜ ＞
-      // 44x44 frames keep priority. This Link sits above the
-      // content but its rect never overlaps the skip frames: small
-      // it is the full-width rectangle above the line where the
-      // disc circle (diameter 1.5w, centre y=-0.16w, radius 0.75w)
-      // meets the widget's left/right edges: dy=sqrt(0.75^2-0.5^2)w
-      // =0.559017w, so the line sits at y=(-0.16+0.559017)w
-      // =0.399017w (owner geometric spec; text/time below toggles,
-      // skip boxes start ~h-41), medium
-      // it ends at the cover's right edge 14+coverW (prev skip box
-      // starts 3pt further right). Paused is unchanged: full-area
-      // direct play, or Link open?play=1 when the host is gone.
-      // Owner device report: the small open-app region behaved as
-      // the disc semicircle, not the rectangle -- the arch segment
-      // below the intersection line (disc arc down to y=0.59w at
-      // centre) also opened Coda instead of toggling. The disc
-      // image sits above the full-area toggle layer, so taps on
-      // the disc shape never reached it. Fix in two parts, both
-      // above the content: (1) the Link label is an explicit
-      // rectangle shape (near-invisible fill + contentShape), not
-      // Color.clear, so its hit region is the full-width rectangle
-      // above the line; (2) a toggle button strip covering the
-      // arch band from the line down to y=0.62w, above the disc
-      // image, so the black arch area play/pauses. The strip ends
-      // above the title/time rows, so skip frames keep priority
-      // and text-area taps keep reaching the toggle layer below.
-      if !medium && !(large && largeRect){
-       Button(intent:TogglePlayIntent()){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:w*0.221).contentShape(Rectangle())}.buttonStyle(.plain).frame(width:w,height:h,alignment:.top).offset(y:openRectH)
-      }
-      Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:medium ? 14+mediumCover : w,height:medium ? h : openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:medium ? .leading : .top)
+     // v2.3 owner design: while playing, tapping the cover area
+     // opens Coda (plain coda-widget://open, no play=1, so playback
+     // state is untouched); everywhere else play/pause; the ＜ ＞
+     // 44x44 frames keep priority.
+     if !medium && !(large && largeRect){
+      widgetTogglePlayControl(playing:true){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:w*0.221).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.top).offset(y:openRectH)
      }
+     Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:medium ? 14+mediumCover : w,height:medium ? h : openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:medium ? .leading : .top)
     }
    }.frame(width:w,height:h).clipped()
     .unredacted().privacySensitive(false)
@@ -1150,25 +1155,18 @@ struct CodaLockScreenWidgetEntryView:View{
      Image(systemName:entry.playing ? "waveform" : entry.playbackModeSymbol)
     }
    case .accessoryCircular:
-    if #available(iOS 17.0,*){
-     Button(intent:CyclePlaybackModeIntent()){
-      ZStack{
-       AccessoryWidgetBackground()
-       VStack(spacing:2){
-        Image(systemName:entry.playbackModeSymbol)
-         .font(.system(size:16,weight:.semibold))
-         .contentTransition(.symbolEffect(.replace))
-        Text(entry.playbackModeTitle)
-         .font(.system(size:9,weight:.semibold))
-         .lineLimit(1)
-         .minimumScaleFactor(0.75)
-       }
-      }
-     }.buttonStyle(.plain)
-    }else{
+    widgetCycleModeControl{
      ZStack{
       AccessoryWidgetBackground()
-      Image(systemName:entry.playbackModeSymbol).font(.system(size:18,weight:.semibold))
+      VStack(spacing:2){
+       Image(systemName:entry.playbackModeSymbol)
+        .font(.system(size:16,weight:.semibold))
+        .codaSymbolReplaceTransition()
+       Text(entry.playbackModeTitle)
+        .font(.system(size:9,weight:.semibold))
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+      }
      }
     }
    default:
@@ -1184,41 +1182,33 @@ struct CodaLockScreenWidgetEntryView:View{
       .font(.system(size:11))
       .foregroundStyle(.secondary)
       .lineLimit(1)
-     if #available(iOS 17.0,*){
-      HStack(spacing:10){
-       if entry.playing || !entry.tapLink{
-        Button(intent:TogglePlayIntent()){
-         Image(systemName:entry.playing ? "pause.fill" : "play.fill")
-          .font(.system(size:12,weight:.bold))
-          .contentTransition(.symbolEffect(.replace))
-          .frame(width:24,height:20)
-        }.buttonStyle(.plain)
-       }else{
-        Link(destination:URL(string:"coda-widget://open?play=1")!){
-         Image(systemName:"play.fill").font(.system(size:12,weight:.bold)).frame(width:24,height:20)
-        }
+     HStack(spacing:10){
+      widgetTogglePlayControl(playing:entry.playing,tapLink:entry.tapLink){
+       Image(systemName:entry.playing ? "pause.fill" : "play.fill")
+        .font(.system(size:12,weight:.bold))
+        .codaSymbolReplaceTransition()
+        .frame(width:24,height:20)
+      }
+      widgetCycleModeControl{
+       HStack(spacing:2){
+        Image(systemName:entry.playbackModeSymbol)
+         .font(.system(size:11,weight:.semibold))
+         .codaSymbolReplaceTransition()
+        Text(entry.playbackModeTitle)
+         .font(.system(size:10,weight:.semibold))
+         .lineLimit(1)
        }
-       Button(intent:CyclePlaybackModeIntent()){
-        HStack(spacing:2){
-         Image(systemName:entry.playbackModeSymbol)
-          .font(.system(size:11,weight:.semibold))
-          .contentTransition(.symbolEffect(.replace))
-         Text(entry.playbackModeTitle)
-          .font(.system(size:10,weight:.semibold))
-          .lineLimit(1)
-        }
-       }.buttonStyle(.plain)
-       Button(intent:ToggleLikeIntent()){
-        Image(systemName:entry.liked ? "heart.fill" : "heart")
-         .font(.system(size:12,weight:.semibold))
-         .contentTransition(.symbolEffect(.replace))
-         .frame(width:22,height:20)
-       }.buttonStyle(.plain)
-       Link(destination:URL(string:"coda-widget://open?action=playlists")!){
-        Image(systemName:"music.note.list")
-         .font(.system(size:12,weight:.semibold))
-         .frame(width:22,height:20)
-       }
+      }
+      widgetToggleLikeControl{
+       Image(systemName:entry.liked ? "heart.fill" : "heart")
+        .font(.system(size:12,weight:.semibold))
+        .codaSymbolReplaceTransition()
+        .frame(width:22,height:20)
+      }
+      Link(destination:URL(string:"coda-widget://open?action=playlists")!){
+       Image(systemName:"music.note.list")
+        .font(.system(size:12,weight:.semibold))
+        .frame(width:22,height:20)
       }
      }
     }
@@ -1244,7 +1234,7 @@ struct CodaWidget:Widget{
  var body:some WidgetConfiguration{
   StaticConfiguration(kind:"CodaPlayerWidget",provider:Provider()){entry in
    CodaWidgetEntryRouter(entry:entry)
-  }.configurationDisplayName("Coda").description("正在播放 · 播放模式与快捷歌单").supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.systemExtraLarge,.accessoryRectangular,.accessoryCircular,.accessoryInline]).contentMarginsDisabled()
+  }.configurationDisplayName("Coda").description("正在播放 · 播放模式与快捷歌单").supportedFamilies([.systemSmall,.systemMedium,.systemLarge,.systemExtraLarge,.accessoryRectangular,.accessoryCircular,.accessoryInline]).codaContentMarginsDisabled()
  }
 }
 #if canImport(ActivityKit)
@@ -1269,15 +1259,12 @@ struct CodaPlaybackLiveActivity: Widget {
        .lineLimit(1)
      }
      Spacer(minLength: 6)
-     if #available(iOS 17.0, *) {
-      Button(intent: ToggleLikeIntent()) {
-       Image(systemName: st.liked ? "heart.fill" : "heart")
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(st.liked ? .pink : .white.opacity(0.85))
-        .contentTransition(.symbolEffect(.replace))
-        .frame(width: 30, height: 30)
-      }
-      .buttonStyle(.plain)
+     widgetToggleLikeControl {
+      Image(systemName: st.liked ? "heart.fill" : "heart")
+       .font(.system(size: 16, weight: .semibold))
+       .foregroundStyle(st.liked ? .pink : .white.opacity(0.85))
+       .codaSymbolReplaceTransition()
+       .frame(width: 30, height: 30)
      }
     }
 
@@ -1299,49 +1286,42 @@ struct CodaPlaybackLiveActivity: Widget {
      }
     }
 
-    if #available(iOS 17.0, *) {
-     HStack(spacing: 0) {
-      Button(intent: CyclePlaylistIntent()) {
-       Image(systemName: "music.note.list")
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(.white.opacity(0.9))
-        .frame(maxWidth: .infinity, minHeight: 32)
-      }
-      .buttonStyle(.plain)
+    HStack(spacing: 0) {
+     widgetCyclePlaylistControl {
+      Image(systemName: "music.note.list")
+       .font(.system(size: 16, weight: .semibold))
+       .foregroundStyle(.white.opacity(0.9))
+       .frame(maxWidth: .infinity, minHeight: 32)
+     }
 
-      Button(intent: PrevTrackIntent()) {
-       Image(systemName: "backward.fill")
-        .font(.system(size: 18, weight: .semibold))
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 32)
-      }
-      .buttonStyle(.plain)
+     widgetPrevTrackControl {
+      Image(systemName: "backward.fill")
+       .font(.system(size: 18, weight: .semibold))
+       .foregroundStyle(.white)
+       .frame(maxWidth: .infinity, minHeight: 32)
+     }
 
-      Button(intent: TogglePlayIntent()) {
-       Image(systemName: st.isPlaying ? "pause.fill" : "play.fill")
-        .font(.system(size: 21, weight: .bold))
-        .foregroundStyle(.white)
-        .contentTransition(.symbolEffect(.replace))
-        .frame(maxWidth: .infinity, minHeight: 32)
-      }
-      .buttonStyle(.plain)
+     widgetTogglePlayControl(playing: st.isPlaying) {
+      Image(systemName: st.isPlaying ? "pause.fill" : "play.fill")
+       .font(.system(size: 21, weight: .bold))
+       .foregroundStyle(.white)
+       .codaSymbolReplaceTransition()
+       .frame(maxWidth: .infinity, minHeight: 32)
+     }
 
-      Button(intent: NextTrackIntent()) {
-       Image(systemName: "forward.fill")
-        .font(.system(size: 18, weight: .semibold))
-        .foregroundStyle(.white)
-        .frame(maxWidth: .infinity, minHeight: 32)
-      }
-      .buttonStyle(.plain)
+     widgetNextTrackControl {
+      Image(systemName: "forward.fill")
+       .font(.system(size: 18, weight: .semibold))
+       .foregroundStyle(.white)
+       .frame(maxWidth: .infinity, minHeight: 32)
+     }
 
-      Button(intent: CyclePlaybackModeIntent()) {
-       Image(systemName: st.playbackModeSymbol)
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(st.playbackModeRaw == "sequential" ? .white.opacity(0.78) : .pink)
-        .contentTransition(.symbolEffect(.replace))
-        .frame(maxWidth: .infinity, minHeight: 32)
-      }
-      .buttonStyle(.plain)
+     widgetCycleModeControl {
+      Image(systemName: st.playbackModeSymbol)
+       .font(.system(size: 16, weight: .semibold))
+       .foregroundStyle(st.playbackModeRaw == "sequential" ? .white.opacity(0.78) : .pink)
+       .codaSymbolReplaceTransition()
+       .frame(maxWidth: .infinity, minHeight: 32)
      }
     }
    }
@@ -1358,13 +1338,10 @@ struct CodaPlaybackLiveActivity: Widget {
       .foregroundStyle(.pink)
     }
     DynamicIslandExpandedRegion(.trailing) {
-     if #available(iOS 17.0, *) {
-      Button(intent: ToggleLikeIntent()) {
-       Image(systemName: st.liked ? "heart.fill" : "heart")
-        .foregroundStyle(st.liked ? .pink : .white)
-        .contentTransition(.symbolEffect(.replace))
-      }
-      .buttonStyle(.plain)
+     widgetToggleLikeControl {
+      Image(systemName: st.liked ? "heart.fill" : "heart")
+       .foregroundStyle(st.liked ? .pink : .white)
+       .codaSymbolReplaceTransition()
      }
     }
     DynamicIslandExpandedRegion(.center) {
@@ -1374,26 +1351,24 @@ struct CodaPlaybackLiveActivity: Widget {
      }
     }
     DynamicIslandExpandedRegion(.bottom) {
-     if #available(iOS 17.0, *) {
-      HStack(spacing: 18) {
-       Button(intent: CyclePlaylistIntent()) {
-        Image(systemName: "music.note.list").font(.system(size: 15, weight: .semibold))
-       }.buttonStyle(.plain)
-       Button(intent: PrevTrackIntent()) {
-        Image(systemName: "backward.fill").font(.system(size: 17, weight: .semibold))
-       }.buttonStyle(.plain)
-       Button(intent: TogglePlayIntent()) {
-        Image(systemName: st.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 19, weight: .bold))
-         .contentTransition(.symbolEffect(.replace))
-       }.buttonStyle(.plain)
-       Button(intent: NextTrackIntent()) {
-        Image(systemName: "forward.fill").font(.system(size: 17, weight: .semibold))
-       }.buttonStyle(.plain)
-       Button(intent: CyclePlaybackModeIntent()) {
-        Image(systemName: st.playbackModeSymbol).font(.system(size: 15, weight: .semibold))
-         .foregroundStyle(st.playbackModeRaw == "sequential" ? .white : .pink)
-         .contentTransition(.symbolEffect(.replace))
-       }.buttonStyle(.plain)
+     HStack(spacing: 18) {
+      widgetCyclePlaylistControl {
+       Image(systemName: "music.note.list").font(.system(size: 15, weight: .semibold))
+      }
+      widgetPrevTrackControl {
+       Image(systemName: "backward.fill").font(.system(size: 17, weight: .semibold))
+      }
+      widgetTogglePlayControl(playing: st.isPlaying) {
+       Image(systemName: st.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 19, weight: .bold))
+        .codaSymbolReplaceTransition()
+      }
+      widgetNextTrackControl {
+       Image(systemName: "forward.fill").font(.system(size: 17, weight: .semibold))
+      }
+      widgetCycleModeControl {
+       Image(systemName: st.playbackModeSymbol).font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(st.playbackModeRaw == "sequential" ? .white : .pink)
+        .codaSymbolReplaceTransition()
       }
      }
     }
@@ -1404,7 +1379,7 @@ struct CodaPlaybackLiveActivity: Widget {
    } compactTrailing: {
     Image(systemName: st.playbackModeSymbol)
      .font(.system(size: 12, weight: .semibold))
-     .contentTransition(.symbolEffect(.replace))
+     .codaSymbolReplaceTransition()
    } minimal: {
     Image(systemName: st.playbackModeSymbol)
      .font(.system(size: 12, weight: .semibold))

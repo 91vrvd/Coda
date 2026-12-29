@@ -53,18 +53,31 @@ extension ScriptPlatform: PlatformSongCatalog {
         try store.catalogPlaylist(id)
     }
 
-    /// The catalog's songs; those known by their ID alone are read from the
-    /// plugin (`songs@1.getSongs`). One it cannot read stays as it is.
+    /// The catalog's songs; those known by their ID alone or missing/expired
+    /// cover art are read from the plugin (`songs@1.getSongs`). One it cannot read stays as it is.
     func songDetails(ids: [Int]) async throws -> SongDetailPage {
         var songs = try ids.map { try store.song($0) }
-        let unnamed = songs.indices.filter { songs[$0].name.isEmpty }
+        let needsRefresh = songs.indices.filter { index in
+            let song = songs[index]
+            if song.name.isEmpty { return true }
+            guard let cover = song.coverURL, !cover.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return true
+            }
+            return cover.isExpiredByteDanceImageURL
+        }
         if has("songs@1", "getSongs") {
-            for start in stride(from: 0, to: unnamed.count, by: 500) {
-                let chunk = unnamed[start..<min(start + 500, unnamed.count)]
+            for start in stride(from: 0, to: needsRefresh.count, by: 500) {
+                let chunk = needsRefresh[start..<min(start + 500, needsRefresh.count)]
                 do {
                     let value = try await checked("songs@1", "getSongs", .array(chunk.map { PluginModels.json(songs[$0]) }))
                     let found = Dictionary(PluginModels.songs(value, provider: provider).map { ($0.platformHandle, $0) }) { first, _ in first }
-                    for index in chunk { if let song = found[songs[index].platformHandle] { songs[index] = song } }
+                    for index in chunk {
+                        if let song = found[songs[index].platformHandle] {
+                            if songs[index].name.isEmpty || !song.name.isEmpty {
+                                songs[index] = song
+                            }
+                        }
+                    }
                 } catch where error is PluginError || error is MusicProviderError {
                     PluginRuntime.log.notice("plugin=\(self.manifest.id, privacy: .public) getSongs: \(error.localizedDescription, privacy: .public)")
                     break

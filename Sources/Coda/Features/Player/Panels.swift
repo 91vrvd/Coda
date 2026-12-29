@@ -9,6 +9,7 @@ struct LyricsPanel: View {
 
     @State private var activeIndex: Int?
     @State private var isUserScrolling = false
+    @State private var scrollActivity = PanelScrollActivity()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,6 +69,20 @@ struct LyricsPanel: View {
                         Color.clear.frame(height: 160)
                     }
                     .padding(.horizontal, Theme.Spacing.page)
+                    .background {
+                        GeometryReader { geo in
+                            Color.clear.preference(
+                                key: LyricsScrollOffset.self,
+                                value: geo.frame(in: .named("lyricsPanelViewport")).minY
+                            )
+                        }
+                    }
+                }
+                .coordinateSpace(name: "lyricsPanelViewport")
+                .onPreferenceChange(LyricsScrollOffset.self) { offset in
+                    if isUserScrolling, let offset {
+                        scrollActivity.recordMovement(offset: offset)
+                    }
                 }
                 .onChange(of: lyricsCursor.activeIndex) { index in
                     guard index != activeIndex else { return }
@@ -123,6 +138,7 @@ struct LyricsPanel: View {
 
     private func lyricLine(_ line: LyricLine, isActive: Bool) -> some View {
         Button {
+            guard !scrollActivity.shouldBlockTap() else { return }
             player.seek(to: line.time - player.lyricsTimeOffset)
         } label: {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
@@ -152,6 +168,23 @@ struct LyricsPanel: View {
         }
         .buttonStyle(.plain)
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isActive)
+    }
+}
+
+@MainActor
+private final class PanelScrollActivity {
+    private var lastOffset: CGFloat?
+    private var lastMovementAt: TimeInterval = 0
+
+    func recordMovement(offset: CGFloat) {
+        if let lastOffset, abs(offset - lastOffset) > 0.5 {
+            lastMovementAt = ProcessInfo.processInfo.systemUptime
+        }
+        lastOffset = offset
+    }
+
+    func shouldBlockTap() -> Bool {
+        (ProcessInfo.processInfo.systemUptime - lastMovementAt) < 0.32
     }
 }
 

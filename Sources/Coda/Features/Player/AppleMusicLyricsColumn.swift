@@ -64,6 +64,7 @@ struct AppleMusicLyricsColumn: View {
     @State private var displayedActiveIndices: Set<Int> = []
     @State private var isUserScrolling = false
     @State private var scrollGeometry = LyricScrollGeometry()
+    @State private var scrollActivity = LyricScrollActivity()
     #if os(macOS)
     @State private var movement: DesktopLyricScrollTransition?
     #else
@@ -133,6 +134,7 @@ struct AppleMusicLyricsColumn: View {
                                 fontSize: fontSize,
                                 viewportHeight: viewport.size.height,
                                 seek: {
+                                    guard !scrollActivity.shouldBlockTap() else { return }
                                     seekFeedback = LyricSeekFeedback(
                                         index: index, revision: cursor.seekRevision &+ 1
                                     )
@@ -183,14 +185,6 @@ struct AppleMusicLyricsColumn: View {
                     }
                     #if os(iOS)
                     .background {
-                        // A background receives only unclaimed taps, which
-                        // toggle the controls. Lyric buttons only seek.
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { lyricsInterface?.onInteraction() }
-                            .accessibilityHidden(true)
-                    }
-                    .background {
                         if let lyricsInterface, isPresented {
                             LyricsInterfaceScrollObserver(interface: lyricsInterface)
                         }
@@ -222,6 +216,9 @@ struct AppleMusicLyricsColumn: View {
                     #endif
                 }
                 .onPreferenceChange(LyricsScrollOffset.self) { offset in
+                    if let prev = scrollGeometry.offset, let offset, abs(offset - prev) > 0.5, isUserScrolling {
+                        scrollActivity.recordScrollMovement()
+                    }
                     scrollGeometry.offset = offset
                     #if os(iOS)
                     if let movement {
@@ -255,6 +252,7 @@ struct AppleMusicLyricsColumn: View {
                     seekFeedback = nil
                 }
                 .onChange(of: isUserScrolling) { browsing in
+                    scrollActivity.setScrolling(browsing)
                     if browsing {
                         seekFeedback = nil
                         movement = nil
@@ -848,7 +846,6 @@ private struct AppleMusicLyricRow: View, Equatable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var blurGate = LyricBlurGate.shared
-    @State private var suppressNextSeekUntil: Date = .distantPast
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.line == rhs.line && lhs.isActive == rhs.isActive
@@ -937,7 +934,6 @@ private struct AppleMusicLyricRow: View, Equatable {
 
     var body: some View {
         Button {
-            guard Date() >= suppressNextSeekUntil else { return }
             seek()
         } label: {
             VStack(alignment: horizontalAlignment, spacing: 0) {
@@ -975,16 +971,6 @@ private struct AppleMusicLyricRow: View, Equatable {
             .contentShape(Rectangle())
         }
         .buttonStyle(LyricPressButtonStyle(isSeekTarget: isSeekTarget))
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-                suppressNextSeekUntil = Date().addingTimeInterval(0.75)
-                #if os(iOS)
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                #endif
-                onLongPressShare()
-            }
-        )
-        #if os(macOS)
         .contextMenu {
             Button {
                 onLongPressShare()
@@ -997,10 +983,34 @@ private struct AppleMusicLyricRow: View, Equatable {
                 Label("跳转到这句歌词", systemImage: "play.fill")
             }
         }
-        #endif
         .accessibilityAddTraits(isActive ? [.isSelected] : [])
         .accessibilityHint("跳转到这句歌词")
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: isBrowsing)
+    }
+}
+
+/// Non-reactive scroll-activity box so 120Hz scroll updates never trigger
+/// SwiftUI body passes while still preventing tap-to-seek misfires mid-scroll.
+@MainActor
+private final class LyricScrollActivity {
+    private var lastScrollActivityAt: TimeInterval = 0
+    private var isScrolling = false
+    private static let cooldownSeconds: TimeInterval = 0.32
+
+    func setScrolling(_ scrolling: Bool) {
+        isScrolling = scrolling
+        if scrolling {
+            lastScrollActivityAt = ProcessInfo.processInfo.systemUptime
+        }
+    }
+
+    func recordScrollMovement() {
+        lastScrollActivityAt = ProcessInfo.processInfo.systemUptime
+    }
+
+    func shouldBlockTap() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        return lastScrollActivityAt > 0 && (now - lastScrollActivityAt) < Self.cooldownSeconds
     }
 }
 

@@ -47,6 +47,24 @@ verify_ipa() {
   }
   echo "OK: CodaIOS.app has group.wow.caicai.coda"
 
+  local plist_get
+  plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Info.plist" 2>/dev/null || true; }
+  local app_min_os app_short_ver app_build_ver app_exec app_minos
+  app_min_os="$(plist_get "$app" MinimumOSVersion)"
+  app_short_ver="$(plist_get "$app" CFBundleShortVersionString)"
+  app_build_ver="$(plist_get "$app" CFBundleVersion)"
+  app_exec="$(plist_get "$app" CFBundleExecutable)"
+  [[ "$app_min_os" == "16.0" ]] || {
+    echo "ERROR: CodaIOS.app MinimumOSVersion is '$app_min_os' (expected 16.0)!" >&2
+    exit 1
+  }
+  app_minos="$(otool -l "$app/$app_exec" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')"
+  [[ "$app_minos" == "16.0" ]] || {
+    echo "ERROR: CodaIOS.app Mach-O minos is '$app_minos' (expected 16.0)!" >&2
+    exit 1
+  }
+  echo "OK: CodaIOS.app MinimumOSVersion=16.0 minos=16.0 version=${app_short_ver} (${app_build_ver})"
+
   if [[ -d "$widget" ]]; then
     local widget_ent_out
     widget_ent_out="$(codesign -d --entitlements :- "$widget" 2>/dev/null || true)"
@@ -55,6 +73,26 @@ verify_ipa() {
       exit 1
     }
     echo "OK: CodaWidget.appex has group.wow.caicai.coda"
+
+    local w_min_os w_short_ver w_build_ver w_exec w_minos
+    w_min_os="$(plist_get "$widget" MinimumOSVersion)"
+    w_short_ver="$(plist_get "$widget" CFBundleShortVersionString)"
+    w_build_ver="$(plist_get "$widget" CFBundleVersion)"
+    w_exec="$(plist_get "$widget" CFBundleExecutable)"
+    [[ "$w_min_os" == "16.0" ]] || {
+      echo "ERROR: CodaWidget.appex MinimumOSVersion is '$w_min_os' (expected 16.0)!" >&2
+      exit 1
+    }
+    w_minos="$(otool -l "$widget/$w_exec" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')"
+    [[ "$w_minos" == "16.0" ]] || {
+      echo "ERROR: CodaWidget.appex Mach-O minos is '$w_minos' (expected 16.0)!" >&2
+      exit 1
+    }
+    [[ "$w_short_ver" == "$app_short_ver" && "$w_build_ver" == "$app_build_ver" ]] || {
+      echo "ERROR: Version mismatch! CodaIOS=${app_short_ver} (${app_build_ver}) vs CodaWidget=${w_short_ver} (${w_build_ver})" >&2
+      exit 1
+    }
+    echo "OK: CodaWidget.appex MinimumOSVersion=16.0 minos=16.0 version=${w_short_ver} (${w_build_ver})"
   fi
 
   if [[ "$MODE" == "public" ]]; then

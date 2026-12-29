@@ -870,6 +870,21 @@ private struct CoverRotationBackdrop: UIViewControllerRepresentable {
     }
 }
 
+@MainActor
+public final class IOSAppRootAppearance: ObservableObject {
+    public static let shared = IOSAppRootAppearance()
+    @Published public private(set) var colorScheme: ColorScheme?
+
+    private init() {
+        let settings = SettingsManager.shared
+        colorScheme = settings.appearance.colorScheme
+        settings.$appearance
+            .map(\.colorScheme)
+            .removeDuplicates()
+            .assign(to: &$colorScheme)
+    }
+}
+
 public struct IOSMainWindow: View {
     @Environment(\.scenePhase) private var scenePhase
     // The root observes neither the player nor its chrome flags, so playback
@@ -979,8 +994,41 @@ public struct IOSMainWindow: View {
         case .light: .light
         case .dark: .dark
         }
+        func apply(to controller: UIViewController) {
+            // Leave intentionally dark full-screen player covers / sheets alone.
+            if controller.modalPresentationStyle == .overFullScreen || controller.modalPresentationStyle == .fullScreen {
+                controller.setNeedsStatusBarAppearanceUpdate()
+                return
+            }
+            if controller.overrideUserInterfaceStyle != style {
+                controller.overrideUserInterfaceStyle = style
+            }
+            controller.setNeedsStatusBarAppearanceUpdate()
+            for child in controller.children {
+                apply(to: child)
+            }
+            if let presented = controller.presentedViewController, !presented.isBeingDismissed {
+                apply(to: presented)
+            }
+        }
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            for window in scene.windows { window.overrideUserInterfaceStyle = style }
+            for window in scene.windows {
+                if window.overrideUserInterfaceStyle != style {
+                    window.overrideUserInterfaceStyle = style
+                }
+                if let root = window.rootViewController {
+                    if root.overrideUserInterfaceStyle != style {
+                        root.overrideUserInterfaceStyle = style
+                    }
+                    root.setNeedsStatusBarAppearanceUpdate()
+                    for child in root.children {
+                        apply(to: child)
+                    }
+                    if let presented = root.presentedViewController, !presented.isBeingDismissed {
+                        apply(to: presented)
+                    }
+                }
+            }
         }
     }
 
@@ -1003,9 +1051,12 @@ public struct IOSMainWindow: View {
             .tint(Theme.accent)
             .preferredColorScheme(rootSettings.appearance.colorScheme)
             // `.preferredColorScheme(nil)` does not reliably hand a fixed theme
-            // back to the system; set the windows' own style too.
+            // back to the system; set the windows' and root view controllers' styles too.
             .onAppear { Self.applyWindowStyle(rootSettings.appearance) }
             .onChange(of: rootSettings.appearance) { Self.applyWindowStyle($0) }
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { Self.applyWindowStyle(rootSettings.appearance) }
+            }
             .environment(\.openLogin, loginRouter.action { showLogin = true })
             .environment(\.openDestination, destinationRouter.action(openDestination))
             .modifier(PlaybackLifecycle())
@@ -1124,6 +1175,11 @@ public struct IOSMainWindow: View {
     }
 
     private func finishPlayerDismissal() {
+        let appearance = rootSettings.appearance
+        Self.applyWindowStyle(appearance)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            Self.applyWindowStyle(appearance)
+        }
         // Only when a destination waits: writing even `nil` to this closure
         // state re-renders the window as the zoom lands (see `player` above).
         guard let destination = pendingPlayerDestination else { return }
@@ -1510,6 +1566,7 @@ public struct IOSMainWindow: View {
             content()
                 .appDestinations()
         }
+        .toolbarColorScheme(resolvedColorScheme, for: .navigationBar)
         .modifier(CustomBackgroundNavBarModifier())
         // The title bar goes too; `landscapeBackButton` stands in for its back button.
         .environment(\.phoneLandscapeChrome, isPhoneLandscape)

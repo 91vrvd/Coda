@@ -116,6 +116,48 @@ struct PlatformCloudSyncCapability: Equatable, Identifiable, Sendable {
             )
         }
     }
+
+    /// Resolves honest runtime capability against the currently installed script plugin,
+    /// so platforms like Qishui automatically unlock duration reporting if a plugin adds
+    /// `reports@1.reportPlayback` without falsely claiming support beforehand.
+    @MainActor
+    static func liveCapability(for provider: MusicProvider) -> PlatformCloudSyncCapability {
+        let base = capability(for: provider)
+        guard let scriptPlatform = provider.platform as? ScriptPlatform else {
+            return base
+        }
+        let supportsReport = scriptPlatform.has("reports@1", "reportPlayback")
+        let supportsRecent = scriptPlatform.has("reports@1", "recentPlay")
+        if provider.rawValue == "qishui" {
+            return PlatformCloudSyncCapability(
+                provider: base.provider,
+                uploadsPlaybackLog: supportsReport,
+                uploadsRecentPlay: supportsRecent || base.uploadsRecentPlay,
+                syncsFavoritesAndPlaylists: base.syncsFavoritesAndPlaylists,
+                pullsListeningHistory: base.pullsListeningHistory,
+                pullsRankingsAndStats: base.pullsRankingsAndStats,
+                usesNativeNeteaseFallback: base.usesNativeNeteaseFallback,
+                limitationNote: supportsReport
+                    ? "当前汽水音乐插件支持 reports@1.reportPlayback，可进行真实时长上报"
+                    : base.limitationNote
+            )
+        }
+        if base.provider.rawValue != "netease" && supportsReport != base.uploadsPlaybackLog {
+            return PlatformCloudSyncCapability(
+                provider: base.provider,
+                uploadsPlaybackLog: supportsReport,
+                uploadsRecentPlay: supportsRecent || base.uploadsRecentPlay,
+                syncsFavoritesAndPlaylists: base.syncsFavoritesAndPlaylists,
+                pullsListeningHistory: base.pullsListeningHistory,
+                pullsRankingsAndStats: base.pullsRankingsAndStats,
+                usesNativeNeteaseFallback: base.usesNativeNeteaseFallback,
+                limitationNote: supportsReport
+                    ? "当前插件支持 reports@1.reportPlayback，可进行真实时长上报"
+                    : base.limitationNote
+            )
+        }
+        return base
+    }
 }
 
 /// Persistent pending cloud scrobble / recent-play item queued for offline & retry resilience.
@@ -327,7 +369,7 @@ final class PlatformCloudSyncManager: ObservableObject {
         lastError: String? = nil
     ) -> Bool {
         guard heardSeconds >= Self.minimumScrobbleSeconds, !accountUserID.isEmpty else { return false }
-        let cap = PlatformCloudSyncCapability.capability(for: provider)
+        let cap = PlatformCloudSyncCapability.liveCapability(for: provider)
         guard cap.uploadsPlaybackLog else { return false }
         let item = CloudSyncOutboxItem(
             eventID: eventID,
@@ -359,7 +401,7 @@ final class PlatformCloudSyncManager: ObservableObject {
         lastError: String? = nil
     ) -> Bool {
         guard !accountUserID.isEmpty else { return false }
-        let cap = PlatformCloudSyncCapability.capability(for: provider)
+        let cap = PlatformCloudSyncCapability.liveCapability(for: provider)
         guard cap.uploadsRecentPlay else { return false }
         let item = CloudSyncOutboxItem(
             eventID: eventID,
@@ -524,7 +566,9 @@ final class PlatformCloudSyncManager: ObservableObject {
     }
 
     private func dispatchOutboxItem(_ item: CloudSyncOutboxItem, provider: MusicProvider) async throws {
-        if provider == .netease, let session = NeteasePodcastClient.currentSession() {
+        if item.kind == .playbackLog,
+           provider == .netease,
+           let session = NeteasePodcastClient.currentSession() {
             let isWifi = DownloadManager.shared.network.connected && !DownloadManager.shared.network.expensive
             try await NeteaseCloudScrobbleClient.report(
                 songID: item.trackID,
@@ -534,6 +578,23 @@ final class PlatformCloudSyncManager: ObservableObject {
                 isWifi: isWifi,
                 session: session
             )
+            return
+        }
+        if item.kind == .playbackLog,
+           let scriptPlatform = provider.platform as? ScriptPlatform,
+           scriptPlatform.has("reports@1", "reportPlayback"),
+           let song = try? PlatformCatalogStore.shared.song(item.trackID),
+           song.source == provider {
+            let heard = TimeInterval(max(Self.minimumScrobbleSeconds, item.heardSeconds))
+            let effectiveDuration = TimeInterval(max(0, item.durationSeconds))
+            _ = try await scriptPlatform.call("reports@1", "reportPlayback", [
+                "type": "end",
+                "song": PluginModels.json(song),
+                "position": .number(heard),
+                "progress": .number(heard),
+                "duration": .number(effectiveDuration),
+                "completed": .bool(item.completed),
+            ])
             return
         }
         if item.kind == .recentPlay,
@@ -602,7 +663,7 @@ final class PlatformCloudSyncManager: ObservableObject {
             return PlatformCloudSyncStatus(
                 provider: provider,
                 isLoggedIn: AccountStore.shared.isLoggedIn(on: provider),
-                capability: .capability(for: provider),
+                capability: .liveCapability(for: provider),
                 pendingCount: outbox.filter { $0.providerRaw == key }.count,
                 uploadedCount: uploadedCounts[key] ?? 0,
                 lastSyncedAt: lastUploadedAt[key],

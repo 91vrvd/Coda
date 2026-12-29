@@ -63,11 +63,13 @@ struct PlatformPlaylistsView: View {
     let provider: MusicProvider
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
 
     var body: some View {
         let likedID = provider == account.provider ? account.likedSongsPlaylist?.id : nil
         let entries = mode.orderedPlaylists(of: provider, likedID: likedID)
+            .filter { !settings.isLibraryPlaylistHidden(provider: provider, id: $0.id) }
             .map { LibraryPlaylistEntry(playlist: $0, provider: provider) }
         // The order the user set on the library page, within this platform.
         let playlists = LibraryPlaylistOrder.apply(LibraryPlaylistOrder.decode(storedOrder), to: entries).map(\.playlist)
@@ -298,11 +300,13 @@ struct AggregateLibrarySections: View {
                     recentCollections.refreshCoversIfNeeded()
                 }
         }
-        playlistSection
-        if layout == .merged && account.isLoggedIn(on: .netease) {
+        if settings.showLibraryPlaylistsSection {
+            playlistSection
+        }
+        if layout == .merged && settings.showLibraryPodcastsSection && account.isLoggedIn(on: .netease) {
             NeteasePodcastLibraryShelf(inset: inset)
         }
-        if !collections.albums.isEmpty { albumSection }
+        if settings.showLibraryAlbumsSection && !collections.albums.isEmpty { albumSection }
     }
 
     private var recentCollectionsSection: some View {
@@ -513,7 +517,7 @@ struct AggregateLibrarySections: View {
                         .padding(.horizontal, inset)
                     }
                 }
-                if provider == .netease && account.isLoggedIn(on: .netease) {
+                if provider == .netease && settings.showLibraryPodcastsSection && account.isLoggedIn(on: .netease) {
                     NeteasePodcastLibraryShelf(inset: inset)
                         .padding(.top, Theme.Spacing.small)
                 }
@@ -573,6 +577,7 @@ struct AggregateLibrarySections: View {
     private var defaultEntries: [LibraryPlaylistEntry] {
         let all = mode.providers.flatMap { provider in
             mode.orderedPlaylists(of: provider, likedID: likedID(of: provider))
+                .filter { !settings.isLibraryPlaylistHidden(provider: provider, id: $0.id) }
                 .map { LibraryPlaylistEntry(playlist: $0, provider: provider) }
         }
         func rank(_ entry: LibraryPlaylistEntry) -> Int {

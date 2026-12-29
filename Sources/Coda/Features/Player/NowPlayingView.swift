@@ -1956,6 +1956,24 @@ struct NowPlayingView: View {
 
         case .mv:
             mvActionBarButton(isPortrait: isPortrait)
+
+        case .transition:
+            let active = settings.gaplessPlaybackEnabled || settings.automixEnabled
+            Menu {
+                songTransitionMenuButtons(settings: settings)
+            } label: {
+                Image(systemName: "arrow.triangle.merge")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(active ? Theme.accent : .white.opacity(0.65))
+                    .frame(width: 44, height: 44)
+                    .background {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(.white.opacity(active ? 0.16 : 0))
+                            .padding(3)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("歌曲过渡")
         }
     }
 
@@ -2905,6 +2923,55 @@ private struct NowPlayingTrackInfoRow: View {
     }
 }
 
+@MainActor
+@ViewBuilder
+private func songTransitionMenuButtons(settings: SettingsManager) -> some View {
+    let prefs = AutoMixPreferences.shared
+    let isOff = !settings.gaplessPlaybackEnabled && !settings.automixEnabled
+    let isGapless = settings.gaplessPlaybackEnabled && !settings.automixEnabled
+    let isSmart = settings.automixEnabled && prefs.mode == .smart
+    let isFixed = settings.automixEnabled && prefs.mode == .fixed
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        settings.automixEnabled = false
+        ToastCenter.shared.show("歌曲过渡已关闭（普通切歌）")
+    } label: {
+        Label("关闭（普通切歌）", systemImage: isOff ? "checkmark" : "arrow.right")
+    }
+
+    Button {
+        settings.automixEnabled = false
+        settings.gaplessPlaybackEnabled = true
+        ToastCenter.shared.show(settings.lowPowerMode ? "已设为无间隙播放（关闭省电模式后生效）" : "已开启无间隙播放（0ms）")
+    } label: {
+        Label("无间隙播放（0ms）", systemImage: isGapless ? "checkmark" : "waveform")
+    }
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        prefs.mode = .smart
+        settings.automixEnabled = true
+        ToastCenter.shared.show(settings.lowPowerMode ? "已设为智能混音（关闭省电模式后生效）" : "已开启 AutoMix · 智能混音")
+    } label: {
+        Label("AutoMix · 智能混音", systemImage: isSmart ? "checkmark" : "sparkles")
+    }
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        prefs.mode = .fixed
+        settings.automixEnabled = true
+        ToastCenter.shared.show(settings.lowPowerMode ? "已设为固定交叉淡化（关闭省电模式后生效）" : "已开启固定交叉淡化（\(Int(prefs.fixedDuration)) 秒）")
+    } label: {
+        Label("AutoMix · 固定交叉淡化（\(Int(prefs.fixedDuration)) 秒）", systemImage: isFixed ? "checkmark" : "slider.horizontal.3")
+    }
+
+    if settings.lowPowerMode {
+        Divider()
+        Text("轻量省电模式已开启，过渡将在关闭后生效")
+    }
+}
+
 struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var player: PlayerService
     let track: Track
@@ -3196,6 +3263,12 @@ struct NowPlayingTrackMoreMenu: View {
                         dismissMoreSheetAndRun { showCustomSleepTimer = true }
                     })
 
+                    Menu {
+                        songTransitionMenuButtons(settings: settings)
+                    } label: {
+                        Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+                    }
+
                     Toggle(isOn: Binding(
                         get: { settings.foliaKineticLyricsEnabled },
                         set: { newValue in
@@ -3263,17 +3336,18 @@ struct NowPlayingTrackMoreMenu: View {
                         ShareLink(item: url) {
                             Label("分享", systemImage: "square.and.arrow.up")
                         }
-                    } else {
-                        Button {
-                            Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
+                    }
+                    Button {
+                        let shareText = track.musicShareURL?.absoluteString ?? "\(track.name) - \(track.artistNames)"
+                        dismissMoreSheetAndRun {
+                            Platform.copyToPasteboard(string: shareText)
                             ToastCenter.shared.show(String(localized: "链接已复制"))
-                            showsMoreSheet = false
-                        } label: {
-                            Label("复制链接", systemImage: "link")
                         }
+                    } label: {
+                        Label("复制链接", systemImage: "link")
                     }
 
-                    TrackDownloadActions(track: track, showsIcons: true)
+                    TrackDownloadActions(track: track, showsIcons: true, onBeforePresent: dismissMoreSheetAndRun)
                 }
                 .listRowBackground(Color.white.opacity(0.06))
             }
@@ -3377,7 +3451,8 @@ struct NowPlayingTrackMoreMenu: View {
             Divider()
         }
         Button {
-            Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
+            let shareText = track.musicShareURL?.absoluteString ?? "\(track.name) - \(track.artistNames)"
+            Platform.copyToPasteboard(string: shareText)
             ToastCenter.shared.show(String(localized: "链接已复制"))
             #if os(macOS)
             showsMorePopover = false
@@ -3396,6 +3471,11 @@ struct NowPlayingTrackMoreMenu: View {
             showCustomSleepTimer = true
         })
         #endif
+        Menu {
+            songTransitionMenuButtons(settings: settings)
+        } label: {
+            Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+        }
 
         Divider()
         LyricsSourceMenu()

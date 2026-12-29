@@ -47,11 +47,12 @@ final class MeteredDownloadCenter: ObservableObject {
             return
         }
         guard hasAcceptedNotice else {
-            notice = DownloadNoticePrompt { [weak self] in
+            let prompt = DownloadNoticePrompt { [weak self] in
                 guard let self else { return }
                 self.defaults.set(true, forKey: Self.noticeAcceptedKey)
                 self.request(bulk: bulk, count: count, network: network, run: run)
             }
+            presentDeferred { self.notice = prompt }
             return
         }
         confirmNetwork(bulk: bulk, count: count, network: network, run: run)
@@ -65,20 +66,30 @@ final class MeteredDownloadCenter: ObservableObject {
             return
         }
         guard hasAcceptedNotice else {
-            notice = DownloadNoticePrompt { [weak self] in
+            let prompt = DownloadNoticePrompt { [weak self] in
                 guard let self else { return }
                 self.defaults.set(true, forKey: Self.noticeAcceptedKey)
                 self.chooseSource(for: track)
             }
+            presentDeferred { self.notice = prompt }
             return
         }
-        sourceRequest = DownloadSourceRequest(track: track)
+        presentDeferred { self.sourceRequest = DownloadSourceRequest(track: track) }
     }
 
     /// The network half of `request`, once a source and consent are in place.
     func confirmNetwork(bulk: Bool, count: Int, network: DownloadNetworkState, run: @escaping (Bool) -> Void) {
         guard network.needsMeteredConfirmation(bulk: bulk) else { run(!bulk); return }
-        prompt = MeteredDownloadPrompt(count: count, constrained: network.constrained, run: run)
+        presentDeferred { self.prompt = MeteredDownloadPrompt(count: count, constrained: network.constrained, run: run) }
+    }
+
+    private func presentDeferred(_ action: @escaping @MainActor () -> Void) {
+        #if os(iOS)
+        // Let UIMenu / contextMenu teardown finish on iOS 16 before presenting alerts or sheets.
+        DispatchQueue.main.async { action() }
+        #else
+        action()
+        #endif
     }
 }
 

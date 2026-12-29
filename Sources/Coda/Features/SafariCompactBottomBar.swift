@@ -264,6 +264,15 @@ final class SafariBarScrollController: ObservableObject {
             }
         }
     }
+
+    func collapse() {
+        guard isCollapseTrackingEnabled else { return }
+        if !isCollapsed {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                isCollapsed = true
+            }
+        }
+    }
 }
 
 /// Safari-style ultra-compact Liquid Glass bottom bar for iPhone portrait:
@@ -288,14 +297,17 @@ struct SafariCompactBottomBar: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var dragOffset: CGSize = .zero
+    @State private var dragStartCollapsed: Bool?
     @State private var activeSwipeHint: String?
     @State private var swipeUpHapticFired = false
 
     private var isCollapsed: Bool {
-        prefs.safariBarScrollCollapseEnabled
+        if let dragStartCollapsed {
+            return dragStartCollapsed
+        }
+        return prefs.safariBarScrollCollapseEnabled
             && scrollController.isCollapsed
             && activeSwipeHint == nil
-            && dragOffset == .zero
     }
 
     private var liveLyricsEnabled: Bool {
@@ -308,7 +320,7 @@ struct SafariCompactBottomBar: View {
 
     private let circleSize: CGFloat = 52
     private var capsuleHeight: CGFloat {
-        isCollapsed ? (hasCollapsedLiveLyrics ? 44 : 38) : 52
+        isCollapsed ? 44 : 52
     }
 
     var body: some View {
@@ -378,12 +390,14 @@ struct SafariCompactBottomBar: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
                 }
 
-                // Center swipeable floating mini-player capsule — smoothly narrows, compresses & sinks toward home bar
+                // Stationary outer gesture container measures in global coordinates
+                // before `.offset(...)` so dragging never feeds back into itself on iOS 16.
                 centerCapsule
                     .frame(width: centerWidth, height: capsuleHeight)
-                    .offset(x: dragOffset.width, y: dragOffset.height + (isCollapsed ? 4 : 0))
+                    .offset(x: dragOffset.width, y: dragOffset.height)
                     .nowPlayingTransitionSource(in: transitionNamespace)
-                    .gesture(capsuleSwipeGesture)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(capsuleSwipeGesture)
                     .zIndex(2)
             }
             .frame(width: totalWidth, height: circleSize, alignment: .bottom)
@@ -464,11 +478,12 @@ struct SafariCompactBottomBar: View {
                 }
             } label: {
                 Image(systemName: player.hasCurrentTrack ? (player.isPlaying ? "pause.fill" : "play.fill") : "magnifyingglass")
-                    .font(.system(size: isCollapsed ? 13 : 14.5, weight: .bold))
+                    .font(.system(size: isCollapsed ? 14 : 15, weight: .bold))
                     .foregroundStyle(.primary)
-                    .frame(width: isCollapsed ? 28 : 36, height: isCollapsed ? 28 : 36)
-                    .contentShape(Circle())
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .frame(width: 44, height: 44)
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "暂停" : "播放")
         }
@@ -505,21 +520,27 @@ struct SafariCompactBottomBar: View {
     }
 
     private var capsuleSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .local)
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
+                if dragStartCollapsed == nil {
+                    dragStartCollapsed = prefs.safariBarScrollCollapseEnabled && scrollController.isCollapsed
+                }
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if abs(dy) > abs(dx) && dy < 0 {
-                    dragOffset = CGSize(width: 0, height: max(-22, dy * 0.35))
-                    if dy < -26 {
+                    dragOffset = CGSize(width: 0, height: max(-24, dy * 0.35))
+                    if dy < -24 || value.predictedEndTranslation.height < -60 {
                         if !swipeUpHapticFired {
                             swipeUpHapticFired = true
                             triggerLightHaptic()
                         }
-                        activeSwipeHint = "松手进入探索"
+                        activeSwipeHint = player.hasCurrentTrack ? "松手打开播放页" : "松手进入探索"
                     } else {
-                        activeSwipeHint = "上划进入探索"
+                        activeSwipeHint = player.hasCurrentTrack ? "上划打开播放页" : "上划进入探索"
                     }
+                } else if abs(dy) > abs(dx) && dy > 0 && prefs.safariBarScrollCollapseEnabled && !(dragStartCollapsed ?? false) {
+                    dragOffset = CGSize(width: 0, height: min(18, dy * 0.28))
+                    activeSwipeHint = (dy > 24 || value.predictedEndTranslation.height > 60) ? "松手收起底栏" : nil
                 } else if HostFeature.swipeToSkip.enabled() && abs(dx) > abs(dy) {
                     dragOffset = CGSize(width: max(-26, min(26, dx * 0.32)), height: 0)
                     if dx < -24 {
@@ -534,18 +555,30 @@ struct SafariCompactBottomBar: View {
             .onEnded { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
+                let predictedX = value.predictedEndTranslation.width
+                let predictedY = value.predictedEndTranslation.height
+                let startedCollapsed = dragStartCollapsed ?? false
                 dragOffset = .zero
+                dragStartCollapsed = nil
                 activeSwipeHint = nil
                 swipeUpHapticFired = false
 
-                if dy < -32 && abs(dy) > abs(dx) {
+                if abs(dy) >= abs(dx) && (predictedY < -60 || dy < -28) {
                     triggerLightHaptic()
-                    if selectedTab == .search {
+                    if startedCollapsed {
+                        scrollController.expand()
+                    }
+                    if player.hasCurrentTrack {
+                        player.showNowPlaying = true
+                    } else if selectedTab == .search {
                         onReselect(.search)
                     } else {
                         selectedTab = .search
                     }
-                } else if HostFeature.swipeToSkip.enabled() && abs(dx) > 36 && abs(dx) > abs(dy) {
+                } else if abs(dy) >= abs(dx) && (dy > 28 || predictedY > 60) && prefs.safariBarScrollCollapseEnabled {
+                    triggerLightHaptic()
+                    scrollController.collapse()
+                } else if HostFeature.swipeToSkip.enabled() && abs(dx) > abs(dy) && (abs(predictedX) > 72 || abs(dx) > 32) {
                     guard player.hasCurrentTrack else { return }
                     let impact = UIImpactFeedbackGenerator(style: .medium)
                     impact.impactOccurred()

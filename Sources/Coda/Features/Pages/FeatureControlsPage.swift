@@ -239,6 +239,7 @@ struct FeatureSwitchSections: View {
             }
         case .recenter:
             HostSwitch(.returnToTrack, "封面流停留 5 秒回到当前歌", "滑动 Browse 后松手 5 秒自动归位。")
+            HostSwitch(.playOnSettle, "封面墙滑动停稳自动切歌", "关闭后滑动浏览封面墙时不会打断当前播放。")
         #if os(iOS)
         case .resume:
             HostSwitch(.resumeOnReturn, "从后台回来也自动续播", "需开启增强版和「打开应用自动继续播放」。")

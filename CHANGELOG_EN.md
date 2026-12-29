@@ -5,6 +5,32 @@
 
 ---
 
+## v1.7.1 (2026-12-30 · Community Fixes, iOS 16 Widgets & Folia Compatibility, Quick Transition Control & Quality Sizes)
+
+Comprehensive fixes and enhancements based on community feedback (Build 139):
+
+### Bug Fixes
+- **iOS 16 TrollStore Widgets Missing (#54)**: Lowered `CodaWidget` deployment target from `17.0` to `16.0`, guarded iOS 17-only `AudioPlaybackIntent` / `.symbolEffect` APIs with iOS 16 `coda-widget://` URL fallbacks, and added `MinimumOSVersion` + Mach-O `minos` verification gates in `Scripts/build-ios-ipa.sh`.
+- **iOS 16.4 Folia Lyrics Stuck on One Line (#64)**: Replaced stale `scenePhase == .active` gating inside `OverFullScreenCover` with live `UIApplication` foreground state tracking, and kept `clockTimer` ticking gently in static/low-power mode so lyrics advance smoothly.
+- **iOS 16 Download & Copy Link Crash (#67)**: Deferred menu/sheet toast and download-presenter mutations to the next RunLoop tick, eliminated duplicate `@ObservedObject` creation inside `TrackRow` menus, grouped menu items cleanly, fixed sheet-over-sheet collision and empty copy link in `NowPlayingTrackMoreMenu`, and used real `track.musicShareURL` instead of hardcoding NetEase links.
+- **Music Not Auto-Resuming After WeChat Camera Photo (#61)**: Retained a dedicated `UIBackgroundTask` across the entire interruption-end retry loop, returned real activation status from `ensureAudioSessionActiveForPlayback()` so retries continue after transient `CannotInterruptOthers`, tracked mic/silence transitions when `.ended` isn't sent, and allowed brief camera interruptions to auto-resume while keeping all voice-mic coexistence guards intact.
+- **Cover Flow Auto-Switching While Swiping During Playback (#66)**: Defaulted `HostFeature.playOnSettle` to `false` (matching upstream Coda) and exposed an opt-in toggle in Feature Controls.
+- **Light Theme Status Bar Staying White (#65)**: Moved `.preferredColorScheme` to the outermost root, applied `.toolbarColorScheme` on tab navigation stacks, and recursively refreshed view controller `overrideUserInterfaceStyle` / `setNeedsStatusBarAppearanceUpdate()` on appear, appearance change, foreground return, and player dismissal.
+- **Sticky Lyrics Scroll & Accidental Seek Taps (#63)**: Removed competing `.simultaneousGesture(LongPressGesture)` from lyric rows (replaced with native `.contextMenu`), throttled scroll-resume timers, and added scroll/deceleration cooldown guards before seeking.
+- **Safari Compact Capsule Bottom Bar Responsiveness (#62)**: Disabled hit-testing on marquee UIKit hosts, switched drag tracking to `.simultaneousGesture` in global coordinates with latched collapse state, added velocity-aware swipe thresholds + swipe-down collapse, and enlarged collapsed touch targets.
+- **Home Compact Square Grid Scroll Jump & Stutter (#59)**: Replaced nested `LazyVGrid` with a non-lazy fixed-geometry 3-column grid (eliminating iOS 16 `LazyVStack` height jumps), removed per-card `GeometryReader` and `drawingGroup()`, and isolated the roaming banner card from playback progress ticks.
+- **Missing Cover Art in Qishui Playlists (#56)**: Expanded ByteDance/Qishui CDN host list, stopped injecting NetEase `&param=` onto signed URLs, normalized protocol-relative/template URLs, added `x-expires` detection & standard headers, and added metadata refresh + iTunes cover fallback.
+- **Hidden Library Playlists & Podcasts Reappearing (#52)**: Consistently filtered hidden playlists across merged layout, platform sub-pages, sidebar, and Cover Flow, and filtered hidden NetEase podcasts inside the podcast section page with hide/unhide context menus.
+
+### Enhancements
+- **Library `...` Visibility Manager (#53)**: Added `LibraryVisibilitySheet` accessible from the Library header `...` menu and Settings to toggle whole sections, individual playlists, and NetEase podcasts/radios.
+- **Direct Unlike Star in Liked Songs & Track Rows (#60)**: Made the favorite star interactive without triggering row playback, added Like/Unlike to context menus, enabled it on all liked-songs lists, and fixed secondary-platform `libraryRevision` refreshes.
+- **Quick Song Transition Button in Now Playing (#58)**: Added `.transition` action-bar item and menu shortcut to switch Off / Gapless / AutoMix Smart / Fixed Crossfade in one tap, and fixed AutoMix re-planning reactivity when changing mode or duration.
+- **Quick Quality Switcher Popover with File Sizes (#55)**: Tapping the quality pill now opens a compact popover listing all tiers for the active source with exact/estimated MB sizes (parsing plugin `size`/`bitrate` and differentiating per-tier bitrates) plus a "Switch Source >" footer.
+- **Qishui Listening Duration Sync Readiness (#57)**: Honestly notes that Qishui's `recently-played-media` endpoint does not accept listening duration; updated `PlatformCloudSyncManager` to dynamically detect `reports@1.reportPlayback` and replay `.playbackLog` offline queue items once a plugin provides it.
+
+---
+
 ## v1.7.0 (2026-12-28 · Car Bluetooth Volume Sync, Cloud Bidirectional Sync, Report v2 & iOS 16 / TrollStore Fixes)
 
 A major maintenance and experience upgrade across car Bluetooth audio, cloud listening sync, reporting, and community-reported fixes (Build 138):

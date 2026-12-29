@@ -651,123 +651,137 @@ struct TrackRow: View {
     @ViewBuilder
     private var contextMenuItems: some View {
         let account = AccountStore.shared
-        Button { onPlay() } label: {
-            Label("播放", systemImage: "play")
-        }
-        .disabled(needsNetwork || !isPlayable)
-        TrackDownloadActions(track: track, showsIcons: true)
-        if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.mvFeatureEnabled {
-            Button {
-                MusicVideoPresentationController.shared.open(for: track)
-            } label: {
-                Label("播放 MV", systemImage: "film")
-            }
-        }
-        Button {
-            player.addToPlayNext(track)
-        } label: {
-            Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
-        }
-        .disabled(needsNetwork || !isPlayable)
-        if versions.count > 1 {
-            Menu {
-                ForEach(versions, id: \.provider) { version in
-                    Button(version.provider.name) { player.play(tracks: [version.item], source: .none) }
-                }
-            } label: {
-                Label("播放平台", systemImage: "square.stack")
-            }
-        }
-        Divider()
-        if account.provider(for: track).descriptor.offersSongRelatedPage {
-            Button {
-                openDestination(.qqBrowse(.songRelated(track.id)))
-            } label: {
-                Label("歌曲相关内容", systemImage: "sparkles")
-            }
-        }
         let trackProvider = account.provider(for: track)
-        if trackProvider.supportsFavoriteChanges || trackProvider.supports(.playlistTrackAddition) {
+        Section {
+            Button { onPlay() } label: {
+                Label("播放", systemImage: "play")
+            }
+            .disabled(needsNetwork || !isPlayable)
+            TrackDownloadActions(track: track, showsIcons: true, externalState: downloadState)
+            if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.mvFeatureEnabled {
+                Button {
+                    MusicVideoPresentationController.shared.open(for: track)
+                } label: {
+                    Label("播放 MV", systemImage: "film")
+                }
+            }
             Button {
-                AddToPlaylistPresenter.shared.track = track
+                player.addToPlayNext(track)
             } label: {
-                Label("收藏…", systemImage: "text.badge.plus")
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
-        }
-        if let onDeleteFromCloud {
-            Button(role: .destructive) {
-                onDeleteFromCloud(track)
-            } label: {
-                Label("从云盘中删除", systemImage: "trash")
-            }
-        }
-        if let pid = removableFromPlaylistID {
-            Button(role: .destructive) {
-                Task {
-                    do {
-                        try await MusicLibrary.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
-                        onRemoved?()
-                        ToastCenter.shared.show(String(localized: "已从歌单中删除"))
-                    } catch {
-                        ToastCenter.shared.show(error.localizedDescription)
+            .disabled(needsNetwork || !isPlayable)
+            if versions.count > 1 {
+                Menu {
+                    ForEach(versions, id: \.provider) { version in
+                        Button(version.provider.name) { player.play(tracks: [version.item], source: .none) }
                     }
+                } label: {
+                    Label("播放平台", systemImage: "square.stack")
                 }
-            } label: {
-                Label("从歌单中删除", systemImage: "trash")
             }
         }
-        #if os(macOS)
-        if !account.isLiked(track.id), let onRecommendationReduced {
-            Button(role: .destructive) {
-                guard !isReducingRecommendation else { return }
-                let trackID = track.id
-                reducingRecommendationIDs.insert(trackID)
-                Task {
-                    defer { reducingRecommendationIDs.remove(trackID) }
-                    do {
-                        let replacement = try await MusicLibrary.dislikeRecommendedSong(id: track.id)
-                        onRecommendationReduced(replacement)
-                        ToastCenter.shared.show(String(localized: "已减少推荐"))
-                    } catch {
-                        ToastCenter.shared.show(error.localizedDescription)
+        Section {
+            if trackProvider.supportsFavoriteChanges {
+                let liked = account.isLiked(track.id)
+                Button {
+                    Task { await account.toggleLike(track: track) }
+                } label: {
+                    Label(liked ? "取消喜欢" : "喜欢", systemImage: liked ? "heart.slash" : "heart")
+                }
+            }
+            if trackProvider.descriptor.offersSongRelatedPage {
+                Button {
+                    openDestination(.qqBrowse(.songRelated(track.id)))
+                } label: {
+                    Label("歌曲相关内容", systemImage: "sparkles")
+                }
+            }
+            if trackProvider.supportsFavoriteChanges || trackProvider.supports(.playlistTrackAddition) {
+                Button {
+                    AddToPlaylistPresenter.shared.track = track
+                } label: {
+                    Label("收藏…", systemImage: "text.badge.plus")
+                }
+            }
+            if let onDeleteFromCloud {
+                Button(role: .destructive) {
+                    onDeleteFromCloud(track)
+                } label: {
+                    Label("从云盘中删除", systemImage: "trash")
+                }
+            }
+            if let pid = removableFromPlaylistID {
+                Button(role: .destructive) {
+                    Task {
+                        do {
+                            try await MusicLibrary.playlistTracks(op: "del", playlistID: pid, trackIDs: [track.id])
+                            onRemoved?()
+                            ToastCenter.shared.show(String(localized: "已从歌单中删除"))
+                        } catch {
+                            ToastCenter.shared.show(error.localizedDescription)
+                        }
                     }
+                } label: {
+                    Label("从歌单中删除", systemImage: "trash")
+                }
+            }
+            #if os(macOS)
+            if !account.isLiked(track.id), let onRecommendationReduced {
+                Button(role: .destructive) {
+                    guard !isReducingRecommendation else { return }
+                    let trackID = track.id
+                    reducingRecommendationIDs.insert(trackID)
+                    Task {
+                        defer { reducingRecommendationIDs.remove(trackID) }
+                        do {
+                            let replacement = try await MusicLibrary.dislikeRecommendedSong(id: track.id)
+                            onRecommendationReduced(replacement)
+                            ToastCenter.shared.show(String(localized: "已减少推荐"))
+                        } catch {
+                            ToastCenter.shared.show(error.localizedDescription)
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "减少推荐"), systemImage: "hand.thumbsdown")
+                }
+                .disabled(isReducingRecommendation)
+            }
+            #endif
+        }
+        Section {
+            if track.album.id != 0 {
+                Button {
+                    openDestination(.album(track.album.id))
+                } label: {
+                    Label("查看专辑", systemImage: "music.note.list")
+                }
+            }
+            let validArtists = track.artists.filter { $0.id != 0 && !$0.name.isEmpty }
+            if validArtists.count == 1, let artist = validArtists.first {
+                Button {
+                    openDestination(.artist(artist.id))
+                } label: {
+                    Label("查看歌手", systemImage: "music.mic")
+                }
+            } else if !validArtists.isEmpty {
+                Menu {
+                    ForEach(validArtists) { artist in
+                        Button(artist.name) { openDestination(.artist(artist.id)) }
+                    }
+                } label: {
+                    Label("查看歌手", systemImage: "music.mic")
+                }
+            }
+            Button {
+                let shareText = track.musicShareURL?.absoluteString ?? "\(track.name) - \(track.artistNames)"
+                DispatchQueue.main.async {
+                    Platform.copyToPasteboard(string: shareText)
+                    ToastCenter.shared.show(String(localized: "链接已复制"))
                 }
             } label: {
-                Label(String(localized: "减少推荐"), systemImage: "hand.thumbsdown")
+                Label("复制链接", systemImage: "link")
             }
-            .disabled(isReducingRecommendation)
-        }
-        #endif
-        Divider()
-        if track.album.id != 0 {
-            Button {
-                openDestination(.album(track.album.id))
-            } label: {
-                Label("查看专辑", systemImage: "music.note.list")
-            }
-        }
-        let validArtists = track.artists.filter { $0.id != 0 && !$0.name.isEmpty }
-        if validArtists.count == 1, let artist = validArtists.first {
-            Button {
-                openDestination(.artist(artist.id))
-            } label: {
-                Label("查看歌手", systemImage: "music.mic")
-            }
-        } else if !validArtists.isEmpty {
-            Menu {
-                ForEach(validArtists) { artist in
-                    Button(artist.name) { openDestination(.artist(artist.id)) }
-                }
-            } label: {
-                Label("查看歌手", systemImage: "music.mic")
-            }
-        }
-        Divider()
-        Button {
-            Platform.copyToPasteboard(string: "https://music.163.com/#/song?id=\(track.id)")
-            ToastCenter.shared.show(String(localized: "链接已复制"))
-        } label: {
-            Label("复制链接", systemImage: "link")
         }
     }
 }
@@ -777,14 +791,29 @@ struct TrackRow: View {
 private struct TrackRowFavoriteIcon: View {
     let track: Track
     @EnvironmentObject private var account: AccountStore
+    @State private var isToggling = false
 
     var body: some View {
         if account.provider(for: track).supportsFavoriteChanges, account.isLiked(track.id) {
-            PlayerFavoriteIcon(liked: true, size: 16, tint: Theme.accent)
-                .frame(width: 20, height: 20)
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("已收藏")
+            Button {
+                guard !isToggling else { return }
+                isToggling = true
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
+                Task { @MainActor in
+                    defer { isToggling = false }
+                    await account.toggleLike(track: track)
+                }
+            } label: {
+                PlayerFavoriteIcon(liked: true, size: 16, tint: Theme.accent)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isToggling)
+            .accessibilityLabel("取消喜欢")
+            .help("取消喜欢")
         }
     }
 }

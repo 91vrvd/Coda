@@ -4,9 +4,11 @@ import CodaCore
 @main
 struct CodaIOSApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
+    @ObservedObject private var rootAppearance = IOSAppRootAppearance.shared
     var body: some Scene {
         WindowGroup {
             IOSMainWindow()
+                .preferredColorScheme(rootAppearance.colorScheme)
                 .onOpenURL { url in
                     let scheme = url.scheme?.lowercased()
                     if scheme == "coda-widget" {

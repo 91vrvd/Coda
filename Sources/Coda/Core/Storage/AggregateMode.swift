@@ -401,6 +401,7 @@ final class AggregateMode: ObservableObject {
             provider: provider,
             liked: isLiked(trackID)
         )
+        account.bumpLibraryRevision()
         NowPlayingManager.shared.refreshLikeState()
     }
 

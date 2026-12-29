@@ -99,6 +99,7 @@ struct SidebarView: View {
     private func sidebarPlaylists(of provider: MusicProvider) -> [PlaylistEntry] {
         let likedID = provider == account.provider ? account.likedSongsPlaylist?.id : nil
         let ordered = playlistOrder.ordered(aggregateMode.orderedPlaylists(of: provider, likedID: likedID), for: provider)
+            .filter { !settings.isLibraryPlaylistHidden(provider: provider, id: $0.id) }
         return ordered.map { PlaylistEntry(playlist: $0, provider: provider) }
     }
 
@@ -553,6 +554,7 @@ struct AccountDetailsView: View {
     @State private var recordError: String?
     @State private var detail: ProfileStatistics?
     @State private var detailFailed = false
+    @State private var showLibraryVisibility = false
 
     private let rankingOnly: Bool
 
@@ -629,6 +631,10 @@ struct AccountDetailsView: View {
             await account.refreshSublists(force: force)
             _ = await (profile, ranking)
         }
+        .sheet(isPresented: $showLibraryVisibility) {
+            LibraryVisibilitySheet()
+                .environmentObject(account)
+        }
     }
 
     private var libraryEntries: [LibraryAccountEntry] { LibraryAccountEntry.enabled }
@@ -655,6 +661,7 @@ struct AccountDetailsView: View {
             extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") { openDestination(.playRanking) })
         }
         extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") { openDestination(.listeningReport) })
+        extras.append(LibraryShortcut(title: String(localized: "管理歌单与分区显示"), icon: "eye") { showLibraryVisibility = true })
         return extras
     }
 

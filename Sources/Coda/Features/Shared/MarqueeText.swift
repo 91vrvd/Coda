@@ -180,10 +180,12 @@ struct SyncedMarqueePair<Primary: View, Secondary: View>: View {
                         }
                     }
                     .frame(width: containerWidth, height: rowHeight, alignment: .leading)
+                    .allowsHitTesting(false)
                 } else {
                     content()
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: frameAlignment)
+                        .allowsHitTesting(false)
                 }
             }
     }
@@ -372,14 +374,17 @@ private struct MarqueeStripHost<Content: View>: UIViewRepresentable {
             super.init(frame: .zero)
             backgroundColor = .clear
             clipsToBounds = true
+            isUserInteractionEnabled = false
 
             if #available(iOS 16.4, *) {
                 hosting.safeAreaRegions = []
             }
             hosting.view.backgroundColor = .clear
+            hosting.view.isUserInteractionEnabled = false
             hosting.view.translatesAutoresizingMaskIntoConstraints = true
 
             stripView.backgroundColor = .clear
+            stripView.isUserInteractionEnabled = false
             addSubview(stripView)
             stripView.addSubview(hosting.view)
 

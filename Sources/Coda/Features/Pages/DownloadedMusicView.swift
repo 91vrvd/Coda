@@ -449,22 +449,88 @@ struct TrackDownloadActions: View {
     let track: Track
     var showsIcons = false
     var onOpenDestination: ((Destination) -> Void)? = nil
-    @ObservedObject private var state: TrackDownloadState
-    @Environment(\.openDestination) private var openDestination
-    private var downloads: DownloadManager { .shared }
+    var externalState: TrackDownloadState? = nil
+    var onBeforePresent: ((@escaping () -> Void) -> Void)? = nil
 
-    init(track: Track, showsIcons: Bool = false, onOpenDestination: ((Destination) -> Void)? = nil) {
+    init(
+        track: Track,
+        showsIcons: Bool = false,
+        onOpenDestination: ((Destination) -> Void)? = nil,
+        externalState: TrackDownloadState? = nil,
+        onBeforePresent: ((@escaping () -> Void) -> Void)? = nil
+    ) {
         self.track = track
         self.showsIcons = showsIcons
         self.onOpenDestination = onOpenDestination
+        self.externalState = externalState
+        self.onBeforePresent = onBeforePresent
+    }
+
+    var body: some View {
+        if track.platformSong?.kugou?.cloud == nil {
+            if let externalState {
+                TrackDownloadActionsBody(
+                    track: track,
+                    showsIcons: showsIcons,
+                    onOpenDestination: onOpenDestination,
+                    onBeforePresent: onBeforePresent,
+                    state: externalState
+                )
+            } else {
+                TrackDownloadActionsObserved(
+                    track: track,
+                    showsIcons: showsIcons,
+                    onOpenDestination: onOpenDestination,
+                    onBeforePresent: onBeforePresent
+                )
+            }
+        }
+    }
+}
+
+/// Defers `DownloadManager.shared.trackState(for:)` to callers that did not pass
+/// `externalState`, avoiding `trackStates` mutations during iOS 16 `Menu` evaluation.
+private struct TrackDownloadActionsObserved: View {
+    let track: Track
+    let showsIcons: Bool
+    let onOpenDestination: ((Destination) -> Void)?
+    let onBeforePresent: ((@escaping () -> Void) -> Void)?
+    @ObservedObject private var state: TrackDownloadState
+
+    init(
+        track: Track,
+        showsIcons: Bool,
+        onOpenDestination: ((Destination) -> Void)?,
+        onBeforePresent: ((@escaping () -> Void) -> Void)?
+    ) {
+        self.track = track
+        self.showsIcons = showsIcons
+        self.onOpenDestination = onOpenDestination
+        self.onBeforePresent = onBeforePresent
         _state = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track.id))
     }
 
     var body: some View {
-        if track.platformSong?.kugou?.cloud == nil { downloadBody }
+        TrackDownloadActionsBody(
+            track: track,
+            showsIcons: showsIcons,
+            onOpenDestination: onOpenDestination,
+            onBeforePresent: onBeforePresent,
+            state: state
+        )
     }
+}
 
-    @ViewBuilder private var downloadBody: some View {
+private struct TrackDownloadActionsBody: View {
+    let track: Track
+    let showsIcons: Bool
+    let onOpenDestination: ((Destination) -> Void)?
+    let onBeforePresent: ((@escaping () -> Void) -> Void)?
+    @ObservedObject var state: TrackDownloadState
+    @Environment(\.openDestination) private var openDestination
+    private var downloads: DownloadManager { .shared }
+
+    var body: some View {
         if state.isDownloaded {
             Menu {
                 if let jobID = state.jobID, let status = state.status,
@@ -478,13 +544,13 @@ struct TrackDownloadActions: View {
                     Divider()
                 }
                 Button {
-                    MeteredDownloadCenter.shared.chooseSource(for: track)
+                    let track = track
+                    runBeforePresent { MeteredDownloadCenter.shared.chooseSource(for: track) }
                 } label: {
                     actionLabel("下载其他音质", systemImage: "arrow.down.circle")
                 }
                 Button {
-                    if let onOpenDestination { onOpenDestination(.downloaded) }
-                    else { openDestination(.downloaded) }
+                    openDownloads()
                 } label: {
                     actionLabel("查看下载", systemImage: "arrow.down.circle.fill")
                 }
@@ -518,16 +584,28 @@ struct TrackDownloadActions: View {
             }
         } else if state.jobID != nil, let status = state.status, status.canResume {
             Button {
-                if let onOpenDestination { onOpenDestination(.downloaded) }
-                else { openDestination(.downloaded) }
+                openDownloads()
             } label: {
                 actionLabel("查看下载", systemImage: "arrow.down.circle")
             }
         } else {
-            Button { MeteredDownloadCenter.shared.chooseSource(for: track) } label: {
+            Button {
+                let track = track
+                runBeforePresent { MeteredDownloadCenter.shared.chooseSource(for: track) }
+            } label: {
                 actionLabel("下载…", systemImage: "arrow.down.circle")
             }
         }
+    }
+
+    private func runBeforePresent(_ action: @escaping () -> Void) {
+        if let onBeforePresent { onBeforePresent(action) }
+        else { action() }
+    }
+
+    private func openDownloads() {
+        let open = onOpenDestination ?? { openDestination($0) }
+        runBeforePresent { open(.downloaded) }
     }
 
     @ViewBuilder

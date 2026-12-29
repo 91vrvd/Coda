@@ -285,6 +285,9 @@ struct FoliaSeamlessStageView: View {
     @State private var hudGeneration = 0
     @State private var activeSheet: ActiveSheet?
     @State private var isDraggingProgress = false
+    #if os(iOS)
+    @State private var isAppInForeground = UIApplication.shared.applicationState != .background
+    #endif
     #if os(macOS)
     @State private var lastHoverLocation: CGPoint?
     #endif
@@ -305,7 +308,9 @@ struct FoliaSeamlessStageView: View {
     private var isStageVisible: Bool {
         guard activeSheet == nil else { return false }
         #if os(iOS)
-        return player.showNowPlaying && scenePhase == .active
+        // `@Environment(\.scenePhase)` can stay stuck at `.background`/`.inactive` inside
+        // iOS 16 `OverFullScreenCover`, so track real UIApplication foreground notifications instead.
+        return player.showNowPlaying && isAppInForeground
         #else
         // Use `isOnScreen` (not `isVisible`) on macOS so a visible desktop window sitting
         // beside or behind another app never stalls Folia lyrics, while miniaturising pauses cleanly.
@@ -456,6 +461,17 @@ struct FoliaSeamlessStageView: View {
                 #endif
             }
         }
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            isAppInForeground = false
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            isAppInForeground = true
+        }
+        .onAppear {
+            isAppInForeground = UIApplication.shared.applicationState != .background
+        }
+        #endif
         .onDisappear {
             stageController.isImmersive = false
         }

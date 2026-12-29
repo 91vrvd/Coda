@@ -25,7 +25,7 @@ struct PlaybackSourcePicker: View {
     @State private var currentBitrate: Int?
     @State private var currentByteCount: Int64?
     @State private var isQuick: Bool
-    @AppStorage(PlaybackEnhancements.sizeLabels) private var showSizes = false
+    @AppStorage(PlaybackEnhancements.sizeLabels) private var showSizes = true
     @AppStorage(PlaybackEnhancements.automaticQueries) private var automaticQueries = false
     /// The song's downloaded copies, best tier first.
     @State private var downloads: [LocalCopy] = []
@@ -191,24 +191,39 @@ struct PlaybackSourcePicker: View {
         } else if let pin = currentPin {
             let matches = search.sources.filter { $0.id == pin.sourceID }
                 .flatMap(\.platforms).filter { $0.code == pin.platform }
-                .flatMap(\.rows).filter { row in
-                    if case .found? = row.result { return true }
-                    return false
-                }
+                .flatMap(\.rows)
             Section {
                 ForEach(matches) { row in
-                    Button { choose(.custom(row.pin)) } label: {
+                    let requested = CustomSourcePin.quality(token: row.pin.token)
+                    let isFound: Bool = if case .found? = row.result { true } else { false }
+                    let duration = player.duration > 0 ? player.duration : track.duration
+                    let detailText: String = {
+                        if row.isQuerying { return String(localized: "正在查询…") }
+                        if isFound {
+                            return CustomSourceSections.detail(row.result, requested: requested)
+                        }
+                        var parts = [String(localized: "点按查询")]
+                        if showSizes, let est = AudioQualityOption(quality: requested, title: "").fileSizeText(duration: duration) {
+                            parts.append(est)
+                        }
+                        return parts.joined(separator: " · ")
+                    }()
+                    Button {
+                        if isFound { choose(.custom(row.pin)) } else { search.query(row.pin) }
+                    } label: {
                         SourceOptionLabel(
                             title: CustomSourcePin.tokenTitle(row.pin.token),
-                            detail: CustomSourceSections.detail(row.result, requested: CustomSourcePin.quality(token: row.pin.token)),
+                            detail: detailText,
+                            isLoading: row.isQuerying,
+                            isAvailable: true,
                             isCurrent: row.pin == pin)
                     }
                     .buttonStyle(.plain)
-                    .disabled(row.pin == pin)
+                    .disabled(row.pin == pin || row.isQuerying)
                 }
-                if matches.isEmpty { Text("暂时没有已查到的其他档位").foregroundStyle(.secondary) }
+                if matches.isEmpty { Text("当前音源暂无其他档位").foregroundStyle(.secondary) }
             } header: {
-                Text(pin.sourceName)
+                Text("\(pin.sourceName) · \(CustomSourcePin.platformName(pin.platform))")
             }
         } else if let source = player.currentExternalSourceID {
             platformSection(source)

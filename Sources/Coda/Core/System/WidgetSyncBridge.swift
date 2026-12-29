@@ -531,6 +531,26 @@ public final class WidgetSyncBridge: ObservableObject {
             }
             return
         }
+        if action == "toggle" {
+            player.togglePlayPause()
+            return
+        }
+        if action == "prev" {
+            player.previous()
+            return
+        }
+        if action == "next" {
+            player.next()
+            return
+        }
+        if action == "like" {
+            if let track = player.currentTrack {
+                Task { @MainActor in
+                    await AccountStore.shared.toggleLike(track: track)
+                }
+            }
+            return
+        }
         guard wantsPlay else { return }
         guard !player.isPlaying, player.currentTrack != nil else { return }
         player.resumePlaybackReliably(reason: "widget-open-play")

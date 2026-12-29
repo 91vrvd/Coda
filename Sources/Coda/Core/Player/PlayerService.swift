@@ -654,6 +654,7 @@ final class PlayerService: ObservableObject {
                 BluetoothAudioMonitor.shared.refreshRoute()
                 if self.wasPlayingBeforeInterruption,
                    !self.isPlaying,
+                   !AVAudioSession.sharedInstance().secondaryAudioShouldBeSilencedHint,
                    AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
                     smartCoexistence: SettingsManager.shared.mixWithOtherApps,
                     hasCurrentTrack: self.hasCurrentTrack,
@@ -662,8 +663,12 @@ final class PlayerService: ObservableObject {
                     isAppActive: true,
                     hasVoiceMicRoute: Self.isIOSRouteUsingVoiceMicrophone()
                    ) {
-                    self.wasPlayingBeforeInterruption = false
-                    NowPlayingManager.shared.forceRefresh(player: self)
+                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                    if self.isPlaying {
+                        self.cancelInterruptionRecovery()
+                        self.wasPlayingBeforeInterruption = false
+                        self.interruptionBeganAt = nil
+                    }
                 }
                 self.refreshPlaybackPresentation()
                 if self.clockIsActive {
@@ -1099,6 +1104,8 @@ final class PlayerService: ObservableObject {
     private var interruptionBeganAt: Date?
     private var otherAppFinishWatcherTask: Task<Void, Never>?
     private var interruptionWatcherBgTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var interruptionRecoveryTask: Task<Void, Never>?
+    private var interruptionRecoveryBgTaskID: UIBackgroundTaskIdentifier = .invalid
     private var sessionMixesWithOthers = false
     private var mixSettingObservation: AnyCancellable?
     private var backgroundTransitionTaskID: UIBackgroundTaskIdentifier = .invalid
@@ -1149,23 +1156,27 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    private func ensureAudioSessionActiveForPlayback() {
+    @discardableResult
+    private func ensureAudioSessionActiveForPlayback() -> Bool {
         let mixing = effectiveSessionMixing
         let session = AVAudioSession.sharedInstance()
         do {
             try setSessionCategory(mixing: mixing)
             sessionMixesWithOthers = mixing
             try session.setActive(true)
+            return true
         } catch {
             do {
                 try session.setCategory(.playback, mode: .default, options: [])
                 try session.setActive(true)
+                return true
             } catch {
                 RunLogStore.shared.log(
                     category: .bluetooth,
                     level: .error,
                     message: "激活音频会话失败：\(error.localizedDescription)（当前类别=\(session.category.rawValue)）"
                 )
+                return false
             }
         }
     }
@@ -1312,6 +1323,7 @@ final class PlayerService: ObservableObject {
                 engine.play()
             }
         case .began:
+            cancelInterruptionRecovery()
             cancelOtherAppFinishWatcher()
             carRefreshTask?.cancel()
             carRefreshTask = nil
@@ -1334,6 +1346,14 @@ final class PlayerService: ObservableObject {
                 }
             }
         case .ended:
+            // Acquire the recovery background task BEFORE ending the watcher task so iOS never
+            // suspends the process between handing off the background assertion and sleeping.
+            cancelInterruptionRecovery()
+            interruptionRecoveryBgTaskID = UIApplication.shared.beginBackgroundTask(withName: "Coda.InterruptionRecovery") { [weak self] in
+                Task { @MainActor in
+                    self?.cancelInterruptionRecovery()
+                }
+            }
             cancelOtherAppFinishWatcher()
             isAudioSessionInterrupted = false
             let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0)
@@ -1341,20 +1361,24 @@ final class PlayerService: ObservableObject {
             let smartCoexist = SettingsManager.shared.mixWithOtherApps
             let wasPlaying = wasPlayingBeforeInterruption
             let elapsed = interruptionBeganAt.map { Date().timeIntervalSince($0) } ?? 0
-            wasPlayingBeforeInterruption = false
-            interruptionBeganAt = nil
 
             // Never activate `AVAudioSession` in the background when Coda wasn't playing before
             // the interruption — otherwise brief chime→mic transitions in WeChat/QQ get hijacked.
-            guard wasPlaying else { return }
+            guard wasPlaying else {
+                wasPlayingBeforeInterruption = false
+                interruptionBeganAt = nil
+                endInterruptionRecoveryBgTask()
+                return
+            }
 
-            let settleDelaysMS: [Int] = hasShouldResume ? [250, 300, 450, 600, 800] : [650, 350, 500, 700, 900]
-            Task { @MainActor [weak self] in
+            let settleDelaysMS: [Int] = [120, 280, 450, 700, 1000]
+            interruptionRecoveryTask = Task { @MainActor [weak self] in
+                defer { self?.endInterruptionRecoveryBgTask() }
                 for (attempt, delayMS) in settleDelaysMS.enumerated() {
                     if delayMS > 0 {
                         try? await Task.sleep(for: .milliseconds(delayMS))
                     }
-                    guard let self, !self.isAudioSessionInterrupted else { return }
+                    guard !Task.isCancelled, let self, !self.isAudioSessionInterrupted, self.wasPlayingBeforeInterruption else { return }
                     BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
                     IOSSystemVolumeMonitor.shared.refresh()
                     let session = AVAudioSession.sharedInstance()
@@ -1363,15 +1387,24 @@ final class PlayerService: ObservableObject {
                     let silenced = session.secondaryAudioShouldBeSilencedHint
                     if AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
                         smartCoexistence: smartCoexist,
-                        wasPlayingBeforeInterruption: wasPlaying,
+                        wasPlayingBeforeInterruption: self.wasPlayingBeforeInterruption,
                         hasShouldResumeOption: hasShouldResume,
                         interruptionDuration: elapsed,
                         otherAudioPlaying: otherAudio,
                         secondaryAudioShouldBeSilenced: silenced,
                         hasVoiceMicRoute: hasVoiceMic
                     ) {
-                        self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
-                        return
+                        if self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true) {
+                            self.wasPlayingBeforeInterruption = false
+                            self.interruptionBeganAt = nil
+                            return
+                        }
+                        // `setActive(true)` threw (e.g. CannotInterruptOthers while camera/mic tears down):
+                        // keep retrying remaining delays instead of giving up immediately.
+                        if attempt + 1 < settleDelaysMS.count {
+                            continue
+                        }
+                        break
                     }
                     // Car Bluetooth head units frequently take 0.3s–1.2s to drop HFP after a call,
                     // Siri request, or WeChat voice message finishes. Retry gracefully instead of leaving
@@ -1380,12 +1413,16 @@ final class PlayerService: ObservableObject {
                         attempt: attempt + 1,
                         maxAttempts: settleDelaysMS.count,
                         isInterrupted: self.isAudioSessionInterrupted,
-                        wasPlayingBeforeInterruption: wasPlaying,
+                        wasPlayingBeforeInterruption: self.wasPlayingBeforeInterruption,
                         hasVoiceMicRoute: hasVoiceMic,
                         otherAudioPlaying: otherAudio || silenced
                     ) else {
-                        return
+                        break
                     }
+                }
+                if !Task.isCancelled, let self, !self.isPlaying {
+                    self.wasPlayingBeforeInterruption = false
+                    self.interruptionBeganAt = nil
                 }
             }
         @unknown default:
@@ -1437,6 +1474,7 @@ final class PlayerService: ObservableObject {
         otherAppFinishWatcherTask = Task { @MainActor [weak self] in
             defer { self?.endInterruptionWatcherBgTask() }
             var sawOtherAudioActive = false
+            var sawSilenceOrMicActive = false
             var consecutiveSilentTicks = 0
             for _ in 0..<28 {
                 try? await Task.sleep(nanoseconds: 900_000_000)
@@ -1444,29 +1482,31 @@ final class PlayerService: ObservableObject {
                 guard !self.isPlaying, self.wasPlayingBeforeInterruption else { return }
                 let session = AVAudioSession.sharedInstance()
                 let otherPlaying = session.isOtherAudioPlaying
-                if session.secondaryAudioShouldBeSilencedHint || Self.isIOSRouteUsingVoiceMicrophone() {
+                let silenced = session.secondaryAudioShouldBeSilencedHint
+                let hasVoiceMic = Self.isIOSRouteUsingVoiceMicrophone()
+                if silenced || hasVoiceMic {
+                    sawSilenceOrMicActive = true
                     consecutiveSilentTicks = 0
                 } else if otherPlaying {
                     sawOtherAudioActive = true
                     consecutiveSilentTicks = 0
-                } else if sawOtherAudioActive {
-                    // Only count silent ticks AFTER another app was actually seen outputting audio.
-                    // During WeChat/QQ voice message recording, phone calls, or Siri dictation,
-                    // `isOtherAudioPlaying` stays `false` throughout — never hijack the microphone!
-                    // Recovery happens cleanly as soon as `.interruptionNotification(.ended)` arrives.
+                } else if sawOtherAudioActive || sawSilenceOrMicActive {
+                    // Only count silent ticks AFTER another app was observed outputting audio or
+                    // holding silence/voice-mic capture (e.g. WeChat camera). Never hijack while active.
                     consecutiveSilentTicks += 1
                     if AudioInterruptionRecoveryPolicy.shouldTriggerWatcherRecovery(
                         consecutiveSilentTicks: consecutiveSilentTicks,
                         otherAudioPlaying: otherPlaying,
                         smartCoexistence: SettingsManager.shared.mixWithOtherApps,
-                        sawOtherAudioActive: sawOtherAudioActive,
+                        sawOtherAudioActive: sawOtherAudioActive || sawSilenceOrMicActive,
                         isAudioSessionInterrupted: false
                     ) {
-                        self.isAudioSessionInterrupted = false
-                        self.wasPlayingBeforeInterruption = false
-                        self.interruptionBeganAt = nil
-                        self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
-                        return
+                        if self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true) {
+                            self.isAudioSessionInterrupted = false
+                            self.wasPlayingBeforeInterruption = false
+                            self.interruptionBeganAt = nil
+                            return
+                        }
                     }
                 }
             }
@@ -1487,11 +1527,27 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+    private func cancelInterruptionRecovery() {
+        interruptionRecoveryTask?.cancel()
+        interruptionRecoveryTask = nil
+        endInterruptionRecoveryBgTask()
+    }
+
+    private func endInterruptionRecoveryBgTask() {
+        if interruptionRecoveryBgTaskID != .invalid {
+            let id = interruptionRecoveryBgTaskID
+            interruptionRecoveryBgTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+
+    @discardableResult
+    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) -> Bool {
         BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
         IOSSystemVolumeMonitor.shared.refresh()
         syncEffectiveEngineVolume()
-        ensureAudioSessionActiveForPlayback()
+        let activated = ensureAudioSessionActiveForPlayback()
+        guard activated else { return false }
         NowPlayingManager.shared.reassertRemoteCommands()
         if resumePlayback && hasCurrentTrack {
             let targetVolume = volume
@@ -1504,6 +1560,7 @@ final class PlayerService: ObservableObject {
         if BluetoothAudioMonitor.shared.isRouteBluetoothOrCar {
             refreshCarBluetoothNowPlaying(userInitiated: false)
         }
+        return true
     }
     #else
     @discardableResult
@@ -2073,6 +2130,10 @@ final class PlayerService: ObservableObject {
         isPlaying = false
         lastPlaybackClockAnchor = nil
         #if os(iOS)
+        cancelInterruptionRecovery()
+        cancelOtherAppFinishWatcher()
+        wasPlayingBeforeInterruption = false
+        interruptionBeganAt = nil
         endBackgroundTransitionGuard()
         #endif
         AudioSpectrum.shared.reset()
@@ -4151,12 +4212,14 @@ final class PlayerService: ObservableObject {
             self.autoMixStatus.end()
             self.releaseOutgoingResources()
         }
-        autoMixSettingObservation = Publishers.CombineLatest(
+        autoMixSettingObservation = Publishers.CombineLatest4(
             SettingsManager.shared.$automixEnabled.removeDuplicates(),
-            SettingsManager.shared.$gaplessPlaybackEnabled.removeDuplicates()
+            SettingsManager.shared.$gaplessPlaybackEnabled.removeDuplicates(),
+            AutoMixPreferences.shared.$mode.removeDuplicates(),
+            AutoMixPreferences.shared.$fixedDuration.removeDuplicates()
         )
         .dropFirst()
-        .sink { [weak self] automixOn, gaplessOn in
+        .sink { [weak self] automixOn, gaplessOn, _, _ in
             self?.cancelAutoMixPreparation()
             if automixOn || gaplessOn {
                 self?.prepareAutoMixIfNeeded()

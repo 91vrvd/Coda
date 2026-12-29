@@ -52,6 +52,10 @@ final class AccountStore: ObservableObject {
     private let sublistsRefresh = PanelRefreshGate()
     @Published private(set) var sublistsError: String?
     @Published private(set) var libraryRevision = 0
+
+    func bumpLibraryRevision() {
+        libraryRevision += 1
+    }
     private var mutationRevision = 0
     private var pendingLikes = 0
     private var pendingPlatformLikes: [Int: UUID] = [:]
@@ -591,6 +595,18 @@ final class ToastCenter: ObservableObject {
 
     func show(_ message: String) {
         RunLog.info(.notice, message)
+        #if os(iOS)
+        // Defer toast overlay mutation to the next RunLoop tick so it never runs
+        // synchronously inside iOS 16 UIMenu / contextMenu / sheet teardown.
+        DispatchQueue.main.async { [weak self] in
+            self?.present(message)
+        }
+        #else
+        present(message)
+        #endif
+    }
+
+    private func present(_ message: String) {
         current = Toast(message: message)
         dismissTask?.cancel()
         dismissTask = Task {

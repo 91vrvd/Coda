@@ -12,7 +12,7 @@ enum HostFeature: String, CaseIterable, Sendable {
     var initial: Bool {
         switch self {
         case .searchHistory, .suggestions, .diagnostics, .shortcuts, .swipeToSkip,
-             .playOnSettle, .podcastLibrary, .customLatency, .sourceRename, .queueEditing: true
+             .podcastLibrary, .customLatency, .sourceRename, .queueEditing: true
         default: false
         }
     }
