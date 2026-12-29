@@ -54,21 +54,38 @@ struct FoliaCastDevice: Identifiable, Hashable, Sendable {
 
 // MARK: - Dedicated Network Engine (NWListener HTTP + SSE, Zero Overhead When Off)
 
-private final class FoliaCastNetworkEngine: @unchecked Sendable {
+/// Dedicated LAN HTTP + SSE + Opt-in Car Remote Control network engine.
+/// Internal visibility enables real localhost TCP integration testing against the Android Folia client.
+final class FoliaCastNetworkEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "wow.caicai.coda.folia-cast-server", qos: .userInitiated)
     private var listener: NWListener?
     private var sseClients: [ObjectIdentifier: NWConnection] = [:]
+    private var sseReceiverInfo: [ObjectIdentifier: FoliaConnectedReceiverInfo] = [:]
     private var heartbeatTimer: DispatchSourceTimer?
 
     private var stateJSON: String = "{}"
+    private var controlStateJSON: String = "{}"
     private var lastClockJSON: String = "{\"time\":0,\"playing\":false,\"rate\":1,\"duration\":0,\"bands\":[0,0,0,0,0,0]}"
     private var coverJPEG: Data?
     private var fontData: Data?
     private var fontMime: String = "font/ttf"
 
+    let remoteGate: FoliaRemoteSecurityGate
+    let diagnosticLog = FoliaCastDiagnosticLog()
+
+    init(remoteGate: FoliaRemoteSecurityGate = FoliaRemoteSecurityGate()) {
+        self.remoteGate = remoteGate
+    }
+
     var onReady: ((UInt16) -> Void)?
+    var onInterrupted: ((String) -> Void)?
     var onFailed: ((String) -> Void)?
     var onClientCountChanged: ((Int) -> Void)?
+    var onReceiversChanged: (([FoliaConnectedReceiverInfo]) -> Void)?
+    var onClientConnected: (() -> Void)?
+    var onRemoteGateUpdated: (() -> Void)?
+    var onRemoteCommand: ((FoliaRemoteCommandDTO, @escaping @Sendable (Bool, String, String?, String?) -> Void) -> Void)?
+    var onDiagnosticsUpdated: (() -> Void)?
 
     func start(preferredPort: UInt16 = 18765) {
         queue.async { [weak self] in
@@ -78,9 +95,43 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         }
     }
 
-    func stop() {
+    func stop(notifySessionEnded: Bool = false, reason: String = "user_stopped") {
         queue.async { [weak self] in
-            self?.stopLocked()
+            guard let self else { return }
+            if notifySessionEnded && !self.sseClients.isEmpty {
+                let payload = "{\"reason\":\"\(FoliaCastDiagnosticLog.sanitize(reason))\"}"
+                let frame = FoliaCastServer.formatSSEEvent(event: "session_ended", data: payload)
+                self.stopWithFinalSSEFrameLocked(frame)
+                return
+            }
+            self.stopLocked()
+        }
+    }
+
+    private func stopWithFinalSSEFrameLocked(_ frame: Data) {
+        heartbeatTimer?.cancel()
+        heartbeatTimer = nil
+        listener?.stateUpdateHandler = nil
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
+        listener = nil
+
+        let clients = Array(sseClients.values)
+        sseClients.removeAll()
+        sseReceiverInfo.removeAll()
+        if !clients.isEmpty {
+            onClientCountChanged?(0)
+            onReceiversChanged?([])
+        }
+        for conn in clients {
+            conn.stateUpdateHandler = nil
+            conn.send(content: frame, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
+            // Safety cap if peer socket is half-open and never ACKs final frame
+            queue.asyncAfter(deadline: .now() + 0.45) {
+                conn.cancel()
+            }
         }
     }
 
@@ -101,19 +152,28 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         }
     }
 
-    func broadcastMode(_ modeRaw: String) {
+    func broadcastMode(_ modeRaw: String, revision: Int = 0) {
         queue.async { [weak self] in
             guard let self else { return }
-            let payload = "{\"mode\":\"\(modeRaw)\"}"
+            let payload = "{\"mode\":\"\(modeRaw)\",\"rev\":\(revision)}"
             self.sendSSELocked(event: "mode", data: payload)
         }
     }
 
-    func broadcastBackground(_ bgRaw: String) {
+    func broadcastBackground(_ bgRaw: String, revision: Int = 0) {
         queue.async { [weak self] in
             guard let self else { return }
-            let payload = "{\"backgroundMode\":\"\(bgRaw)\"}"
+            let payload = "{\"backgroundMode\":\"\(bgRaw)\",\"rev\":\(revision)}"
             self.sendSSELocked(event: "bg", data: payload)
+        }
+    }
+
+    func broadcastControlState(_ json: String) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.controlStateJSON = json
+            guard self.remoteGate.isEnabled, !self.remoteGate.authorizedDevicesSnapshot.isEmpty else { return }
+            self.sendSSELocked(event: "control", data: json)
         }
     }
 
@@ -130,7 +190,12 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
 
     private func startListenerLocked(port: NWEndpoint.Port?, allowFallback: Bool) {
         do {
-            let params = NWParameters.tcp
+            let tcpOptions = NWProtocolTCP.Options()
+            tcpOptions.enableKeepalive = true
+            tcpOptions.keepaliveIdle = 10
+            tcpOptions.keepaliveInterval = 5
+            tcpOptions.keepaliveCount = 3
+            let params = NWParameters(tls: nil, tcp: tcpOptions)
             params.allowLocalEndpointReuse = true
             let listener: NWListener
             if let port {
@@ -145,15 +210,27 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
                 case .ready:
                     let boundPort = listener.port?.rawValue ?? 0
                     self.startHeartbeatLocked()
+                    self.diagnosticLog.record(category: "listener_ready", detail: "port=\(boundPort)")
+                    self.onDiagnosticsUpdated?()
                     self.onReady?(boundPort)
+                case .waiting(let error):
+                    self.diagnosticLog.record(category: "listener_waiting", detail: "\(type(of: error))")
+                    self.onDiagnosticsUpdated?()
                 case .failed(let error):
+                    self.diagnosticLog.record(category: "listener_failed", detail: "\(type(of: error))")
+                    self.onDiagnosticsUpdated?()
                     if allowFallback, port != nil {
                         listener.cancel()
                         self.listener = nil
                         self.startListenerLocked(port: nil, allowFallback: false)
                     } else {
-                        self.onFailed?("投屏服务启动失败：\(error.localizedDescription)")
+                        listener.cancel()
+                        self.listener = nil
+                        self.onInterrupted?("监听中断，条件恢复后将自动重启")
                     }
+                case .cancelled:
+                    self.diagnosticLog.record(category: "listener_cancelled", detail: "stopped")
+                    self.onDiagnosticsUpdated?()
                 default:
                     break
                 }
@@ -166,6 +243,8 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
             if allowFallback, port != nil {
                 startListenerLocked(port: nil, allowFallback: false)
             } else {
+                diagnosticLog.record(category: "listener_create_error", detail: "\(type(of: error))")
+                onDiagnosticsUpdated?()
                 onFailed?("无法创建局域网投屏端口：\(error.localizedDescription)")
             }
         }
@@ -183,21 +262,26 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
             client.cancel()
         }
         sseClients.removeAll()
+        sseReceiverInfo.removeAll()
         if hadClients {
             onClientCountChanged?(0)
+            onReceiversChanged?([])
         }
     }
 
     private func startHeartbeatLocked() {
         heartbeatTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 15, repeating: 15)
+        // 8s keepalive prevents iPhone hotspot / Android 7.1.1 NAT idle half-open drops.
+        timer.schedule(deadline: .now() + 8, repeating: 8)
         timer.setEventHandler { [weak self] in
             guard let self, !self.sseClients.isEmpty else { return }
             let ping = Data(": keepalive\n\n".utf8)
             for (id, conn) in self.sseClients {
                 conn.send(content: ping, completion: .contentProcessed { [weak self] error in
                     if error != nil {
+                        self?.diagnosticLog.record(category: "sse_keepalive_err", detail: "clients=\(self?.sseClients.count ?? 0)")
+                        self?.onDiagnosticsUpdated?()
                         self?.removeSSEClientLocked(id: id)
                     }
                 })
@@ -227,26 +311,161 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
                 nextBuffer.append(data)
             }
             let headerEnd = Data("\r\n\r\n".utf8)
-            if nextBuffer.range(of: headerEnd) != nil || nextBuffer.count >= 16_384 || isComplete {
-                let raw = String(decoding: nextBuffer, as: UTF8.self)
-                self.routeHTTPRequestLocked(raw: raw, connection: connection)
+            if let range = nextBuffer.range(of: headerEnd) {
+                let expectedBodyLen = FoliaHTTPRequest.expectedContentLength(in: nextBuffer)
+                let actualBodyLen = nextBuffer.count - range.upperBound
+                if actualBodyLen >= expectedBodyLen || nextBuffer.count >= 24_576 || isComplete {
+                    self.routeHTTPRequestLocked(rawData: nextBuffer, connection: connection)
+                    return
+                }
+            }
+            if nextBuffer.count >= 24_576 || isComplete {
+                self.routeHTTPRequestLocked(rawData: nextBuffer, connection: connection)
             } else {
                 self.receiveHTTPRequestLocked(connection: connection, buffer: nextBuffer)
             }
         }
     }
 
-    private func routeHTTPRequestLocked(raw: String, connection: NWConnection) {
-        guard let path = FoliaCastServer.parseHTTPRequestPath(from: raw) else {
+    private func routeHTTPRequestLocked(rawData: Data, connection: NWConnection) {
+        guard let request = FoliaHTTPRequest.parse(from: rawData) else {
             sendHTTPResponseLocked(connection: connection, status: "400 Bad Request", contentType: "text/plain; charset=utf-8", body: Data("Bad Request".utf8))
             return
         }
 
-        let cleanPath = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        if request.method == "OPTIONS" {
+            sendHTTPResponseLocked(connection: connection, status: "204 No Content", contentType: "text/plain; charset=utf-8", body: Data())
+            return
+        }
+
+        let cleanPath = request.path.hasPrefix("/") ? String(request.path.dropFirst()) : request.path
+        let peerIP = FoliaRemoteSecurityGate.extractPeerIP(from: connection.endpoint)
+
+        // 0. Opt-in LAN car remote control endpoints (default read-only; backward compatible)
+        if cleanPath == "api/remote/info" && request.method == "GET" {
+            let info = remoteGate.infoSnapshot()
+            let data = (try? JSONEncoder().encode(info)) ?? Data("{}".utf8)
+            sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: data)
+            return
+        }
+
+        if cleanPath == "api/remote/pair" && request.method == "POST" {
+            guard let req = try? JSONDecoder().decode(FoliaRemotePairRequestDTO.self, from: request.body) else {
+                sendJSONErrorLocked(connection: connection, status: "400 Bad Request", code: "BAD_JSON", message: "配对请求格式错误")
+                return
+            }
+            let result = remoteGate.submitPairing(code: req.code, deviceName: req.deviceName, peerAddress: peerIP)
+            onRemoteGateUpdated?()
+            switch result {
+            case .disabled:
+                sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: "REMOTE_DISABLED", message: "手机端 Coda 处于只读模式，未开启车机反控")
+            case .forbiddenPeer:
+                sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: "FORBIDDEN_PEER", message: "仅允许本地局域网或热点设备配对")
+            case .rateLimited(let retry):
+                sendJSONErrorLocked(connection: connection, status: "429 Too Many Requests", code: "RATE_LIMITED", message: "配对码错误次数过多，请 \(retry) 秒后重试")
+            case .invalidCode:
+                sendJSONErrorLocked(connection: connection, status: "401 Unauthorized", code: "INVALID_PAIR_CODE", message: "6 位配对码不正确")
+            case .pendingApproval(let requestId):
+                let body = Data("{\"status\":\"pending\",\"requestId\":\"\(requestId)\",\"message\":\"请在手机 Coda 投屏页点击同意配对\"}".utf8)
+                sendHTTPResponseLocked(connection: connection, status: "202 Accepted", contentType: "application/json; charset=utf-8", body: body)
+            case .approved(let token):
+                let body = Data("{\"status\":\"approved\",\"token\":\"\(token)\",\"protocolVersion\":1}".utf8)
+                sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+            }
+            return
+        }
+
+        if cleanPath == "api/remote/pair-status" && request.method == "GET" {
+            guard FoliaRemoteSecurityGate.isLocalPeerAddress(peerIP) else {
+                sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: "FORBIDDEN_PEER", message: "仅允许本地设备查询")
+                return
+            }
+            guard let reqId = request.queryItems["requestId"], !reqId.isEmpty else {
+                sendJSONErrorLocked(connection: connection, status: "400 Bad Request", code: "MISSING_REQUEST_ID", message: "缺少 requestId")
+                return
+            }
+            switch remoteGate.pollPairingStatus(requestId: reqId) {
+            case .disabled:
+                sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: "REMOTE_DISABLED", message: "手机端已关闭车机反控")
+            case .notFound:
+                sendJSONErrorLocked(connection: connection, status: "404 Not Found", code: "NOT_FOUND", message: "配对请求不存在或已过期")
+            case .pending:
+                let body = Data("{\"status\":\"pending\"}".utf8)
+                sendHTTPResponseLocked(connection: connection, status: "202 Accepted", contentType: "application/json; charset=utf-8", body: body)
+            case .rejected:
+                sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: "PAIR_REJECTED", message: "手机端已拒绝此次配对请求")
+            case .approved(let token):
+                let body = Data("{\"status\":\"approved\",\"token\":\"\(token)\",\"protocolVersion\":1}".utf8)
+                sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+            }
+            return
+        }
+
+        if cleanPath == "api/remote/control-state" && request.method == "GET" {
+            switch remoteGate.validateAuthorized(bearerToken: request.bearerToken, peerAddress: peerIP) {
+            case .failure(let err):
+                sendAuthErrorLocked(connection: connection, err: err)
+            case .success:
+                sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(controlStateJSON.utf8))
+            }
+            return
+        }
+
+        if cleanPath == "api/remote/command" && request.method == "POST" {
+            switch remoteGate.validateAuthorized(bearerToken: request.bearerToken, peerAddress: peerIP) {
+            case .failure(let err):
+                sendAuthErrorLocked(connection: connection, err: err)
+                return
+            case .success:
+                break
+            }
+            guard let cmd = try? JSONDecoder().decode(FoliaRemoteCommandDTO.self, from: request.body) else {
+                sendJSONErrorLocked(connection: connection, status: "400 Bad Request", code: "BAD_JSON", message: "控制指令格式无效")
+                return
+            }
+            guard FoliaRemoteSecurityGate.isAllowedCommandAction(cmd.action) else {
+                sendJSONErrorLocked(connection: connection, status: "400 Bad Request", code: "UNKNOWN_COMMAND", message: "不支持的控制指令：\(cmd.action)")
+                return
+            }
+            if !remoteGate.shouldExecuteCommand(commandId: cmd.commandId) {
+                diagnosticLog.record(category: "cmd_dedup", detail: cmd.action)
+                onDiagnosticsUpdated?()
+                let body = Data(controlStateJSON.utf8)
+                sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+                return
+            }
+            guard let handler = onRemoteCommand else {
+                sendJSONErrorLocked(connection: connection, status: "503 Service Unavailable", code: "UNAVAILABLE", message: "控制通道暂不可用")
+                return
+            }
+            handler(cmd) { [weak self] ok, message, errorCode, updatedJSON in
+                self?.queue.async { [weak self] in
+                    guard let self else { return }
+                    if let updatedJSON {
+                        self.controlStateJSON = updatedJSON
+                    }
+                    if ok {
+                        let body = Data(self.controlStateJSON.utf8)
+                        self.sendHTTPResponseLocked(connection: connection, status: "200 OK", contentType: "application/json; charset=utf-8", body: body)
+                    } else {
+                        let code = errorCode ?? "COMMAND_FAILED"
+                        let status = code == "STALE_TRACK" ? "409 Conflict" : "400 Bad Request"
+                        self.sendJSONErrorLocked(connection: connection, status: status, code: code, message: message)
+                    }
+                }
+            }
+            return
+        }
+
+        // Standard read-only Folia cast routes require GET
+        guard request.method == "GET" else {
+            sendHTTPResponseLocked(connection: connection, status: "405 Method Not Allowed", contentType: "text/plain; charset=utf-8", body: Data("Method Not Allowed".utf8))
+            return
+        }
 
         // 1. Live SSE stream
         if cleanPath == "events" {
-            registerSSEClientLocked(connection)
+            registerSSEClientLocked(connection, peerIP: peerIP, userAgent: request.headers["user-agent"])
             return
         }
 
@@ -350,6 +569,23 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         )
     }
 
+    private func sendAuthErrorLocked(connection: NWConnection, err: FoliaRemoteAuthError) {
+        switch err {
+        case .remoteDisabled:
+            sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: err.rawValue, message: "手机端 Coda 当前为只读模式，未开启车机反控")
+        case .forbiddenPeer:
+            sendJSONErrorLocked(connection: connection, status: "403 Forbidden", code: err.rawValue, message: "仅允许本地局域网或热点设备访问")
+        case .unauthorized:
+            sendJSONErrorLocked(connection: connection, status: "401 Unauthorized", code: err.rawValue, message: "未配对或授权已撤销，请重新配对")
+        }
+    }
+
+    private func sendJSONErrorLocked(connection: NWConnection, status: String, code: String, message: String) {
+        let escapedMsg = message.replacingOccurrences(of: "\"", with: "\\\"")
+        let payload = "{\"error\":\"\(code)\",\"message\":\"\(escapedMsg)\"}"
+        sendHTTPResponseLocked(connection: connection, status: status, contentType: "application/json; charset=utf-8", body: Data(payload.utf8))
+    }
+
     private func sendHTTPResponseLocked(
         connection: NWConnection,
         status: String,
@@ -363,6 +599,8 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
             "Content-Length: \(body.count)\r\n" +
             "Cache-Control: \(cacheControl)\r\n" +
             "Access-Control-Allow-Origin: *\r\n" +
+            "Access-Control-Allow-Headers: Content-Type, Authorization\r\n" +
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n" +
             "Connection: close\r\n\r\n"
         var payload = Data(header.utf8)
         payload.append(body)
@@ -371,7 +609,7 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         })
     }
 
-    private func registerSSEClientLocked(_ connection: NWConnection) {
+    private func registerSSEClientLocked(_ connection: NWConnection, peerIP: String, userAgent: String?) {
         let id = ObjectIdentifier(connection)
         let header =
             "HTTP/1.1 200 OK\r\n" +
@@ -383,13 +621,31 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         var initial = Data(header.utf8)
         initial.append(FoliaCastServer.formatSSEEvent(event: "state", data: stateJSON))
         initial.append(FoliaCastServer.formatSSEEvent(event: "clock", data: lastClockJSON))
+        if remoteGate.isEnabled, !remoteGate.authorizedDevicesSnapshot.isEmpty, controlStateJSON.count > 2 {
+            initial.append(FoliaCastServer.formatSSEEvent(event: "control", data: controlStateJSON))
+        }
 
+        let classified = FoliaRemoteSecurityGate.classifyReceiverUserAgent(userAgent)
+        let receiverInfo = FoliaConnectedReceiverInfo(
+            id: "\(UInt(bitPattern: id))",
+            peerAddress: peerIP.isEmpty ? "LAN" : peerIP,
+            clientLabel: classified.label,
+            supportsBidirectionalSeek: classified.supportsBidirectionalSeek,
+            connectedAt: Date()
+        )
         sseClients[id] = connection
+        sseReceiverInfo[id] = receiverInfo
         onClientCountChanged?(sseClients.count)
+        onReceiversChanged?(Array(sseReceiverInfo.values).sorted { $0.connectedAt < $1.connectedAt })
+        onClientConnected?()
 
         connection.stateUpdateHandler = { [weak self] state in
             switch state {
-            case .failed, .cancelled:
+            case .failed(let err):
+                self?.diagnosticLog.record(category: "sse_conn_failed", detail: "\(type(of: err))")
+                self?.onDiagnosticsUpdated?()
+                self?.removeSSEClientLocked(id: id)
+            case .cancelled:
                 self?.removeSSEClientLocked(id: id)
             default:
                 break
@@ -397,9 +653,13 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         }
         connection.send(content: initial, completion: .contentProcessed { [weak self] error in
             if error != nil {
+                self?.diagnosticLog.record(category: "sse_initial_err", detail: "send_failed")
+                self?.onDiagnosticsUpdated?()
                 self?.removeSSEClientLocked(id: id)
             }
         })
+        diagnosticLog.record(category: "sse_connected", detail: "clients=\(sseClients.count)")
+        onDiagnosticsUpdated?()
         watchSSEDisconnectLocked(id: id, connection: connection)
     }
 
@@ -407,6 +667,9 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 256) { [weak self] _, _, isComplete, error in
             guard let self else { return }
             if isComplete || error != nil {
+                let reason = error != nil ? "recv_error" : "peer_eof"
+                self.diagnosticLog.record(category: "sse_disconnected", detail: reason)
+                self.onDiagnosticsUpdated?()
                 self.removeSSEClientLocked(id: id)
             } else if self.sseClients[id] != nil {
                 self.watchSSEDisconnectLocked(id: id, connection: connection)
@@ -416,9 +679,11 @@ private final class FoliaCastNetworkEngine: @unchecked Sendable {
 
     private func removeSSEClientLocked(id: ObjectIdentifier) {
         guard let conn = sseClients.removeValue(forKey: id) else { return }
+        sseReceiverInfo.removeValue(forKey: id)
         conn.stateUpdateHandler = nil
         conn.cancel()
         onClientCountChanged?(sseClients.count)
+        onReceiversChanged?(Array(sseReceiverInfo.values).sorted { $0.connectedAt < $1.connectedAt })
     }
 
     private func sendSSELocked(event: String, data: String) {
@@ -602,29 +867,46 @@ final class FoliaCastServer: ObservableObject {
 
     @Published private(set) var isRunning = false
     @Published private(set) var castURLString: String?
+    @Published private(set) var hotspotCastURLString: String?
     @Published private(set) var port: UInt16 = 0
     @Published private(set) var connectedClientsCount: Int = 0
+    @Published private(set) var connectedReceivers: [FoliaConnectedReceiverInfo] = []
     @Published private(set) var isExternalScreenConnected = false
     @Published private(set) var lastError: String?
     @Published private(set) var discoveredDevices: [FoliaCastDevice] = []
     @Published private(set) var isScanningDevices = false
+    @Published private(set) var remoteControlEnabled = false
+    @Published private(set) var remotePairingCode = ""
+    @Published private(set) var pendingPairApprovals: [FoliaPendingPairApproval] = []
+    @Published private(set) var authorizedRemoteDevices: [FoliaAuthorizedRemoteDevice] = []
+    @Published private(set) var isListenerWaitingRecovery = false
+    @Published private(set) var diagnosticSummaryLines: [String] = []
 
-    /// True ONLY when a real TV/browser client has opened the stage SSE stream
+    /// True ONLY when a real TV/browser/headunit client has opened the stage SSE stream
     /// OR iOS has an actual external screen / AirPlay Screen Mirroring display attached.
-    /// Starting the local listening server alone NEVER counts as actively casting.
     var hasActiveProjection: Bool {
         connectedClientsCount > 0 || isExternalScreenConnected
     }
 
-    /// Set by `FoliaCastSheet` while visible; closing the sheet with 0 connected screens
-    /// schedules an automatic idle shutdown so the server never lingers unused.
-    var isCastSheetOpen = false {
-        didSet {
-            evaluateIdleAutoStop()
-        }
-    }
+    /// UI sheet visibility is decoupled from user casting session intent:
+    /// closing the sheet NEVER destroys an active user-requested casting session.
+    var isCastSheetOpen = false
 
-    private let engine = FoliaCastNetworkEngine()
+    private let engine = FoliaCastNetworkEngine(
+        remoteGate: FoliaRemoteSecurityGate(
+            persistenceDefaults: .standard,
+            persistenceKey: "folia.car.trustedDevices.v1"
+        )
+    )
+    private let sessionPolicy = FoliaCastSessionIntentPolicy()
+    private var stateRevision: Int = 0
+    private var audioControlCoalesceTask: Task<Void, Never>?
+    private var pathMonitor: NWPathMonitor?
+    private var lifecycleObservers: [NSObjectProtocol] = []
+    private var autoInterconnectCancellables = Set<AnyCancellable>()
+    private var userExplicitlyStoppedCarSessionID: String?
+    private var userExplicitlyStoppedWhileOffBT = false
+    private var autoInterconnectActivated = false
     private var cancellables = Set<AnyCancellable>()
     private var clockTimer: Timer?
     private var idleStopTask: Task<Void, Never>?
@@ -660,27 +942,44 @@ final class FoliaCastServer: ObservableObject {
 
         engine.onReady = { [weak self] boundPort in
             Task { @MainActor [weak self] in
-                guard let self, self.isRunning else { return }
+                guard let self, self.sessionPolicy.isUserCastingIntentActive else { return }
+                self.sessionPolicy.markListenerReady()
+                self.isListenerWaitingRecovery = false
+                self.isRunning = true
                 self.port = boundPort
-                let host = Self.resolveLocalIPv4Address() ?? "127.0.0.1"
-                self.castURLString = "http://\(host):\(boundPort)/"
+                self.refreshPublishedCastURLs(boundPort: boundPort)
                 self.lastError = nil
                 self.pushFullState(forceReloadCover: true)
                 self.updateClockTimer()
-                self.evaluateIdleAutoStop()
                 RunLog.info(.playback, "Folia 投屏舞台服务已启动：\(self.castURLString ?? "")")
+            }
+        }
+        engine.onInterrupted = { [weak self] message in
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionPolicy.isUserCastingIntentActive else { return }
+                self.sessionPolicy.markTransientInterruption()
+                self.isListenerWaitingRecovery = true
+                self.lastError = message
+                self.clockTimer?.invalidate()
+                self.clockTimer = nil
+                // Schedule gentle auto-recovery if app is active or once network/foreground returns.
+                self.scheduleAutoRecoveryIfEligible(delaySeconds: 1.5)
             }
         }
         engine.onFailed = { [weak self] message in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.lastError = message
-                self.isRunning = false
-                self.castURLString = nil
-                self.port = 0
-                self.idleStopTask?.cancel()
-                self.idleStopTask = nil
-                self.teardownObservers()
+                if self.sessionPolicy.isUserCastingIntentActive {
+                    self.sessionPolicy.markTransientInterruption()
+                    self.isListenerWaitingRecovery = true
+                    self.scheduleAutoRecoveryIfEligible(delaySeconds: 2.5)
+                } else {
+                    self.isRunning = false
+                    self.castURLString = nil
+                    self.port = 0
+                    self.teardownObservers()
+                }
                 RunLog.warning(.playback, message)
             }
         }
@@ -689,9 +988,86 @@ final class FoliaCastServer: ObservableObject {
                 guard let self else { return }
                 self.connectedClientsCount = count
                 self.updateClockTimer()
-                self.evaluateIdleAutoStop()
             }
         }
+        engine.onReceiversChanged = { [weak self] receivers in
+            Task { @MainActor [weak self] in
+                self?.connectedReceivers = receivers
+            }
+        }
+        engine.onClientConnected = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRunning else { return }
+                self.bumpRevision()
+                self.pushFullState(forceReloadCover: false)
+                self.pushClockSample(isSeek: true)
+                self.pushControlState()
+            }
+        }
+        engine.onDiagnosticsUpdated = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.diagnosticSummaryLines = self.engine.diagnosticLog.recentFormattedLines()
+            }
+        }
+        installLifecycleAndNetworkMonitors()
+        syncRemoteGatePublishedState()
+        activateCarAutoInterconnectObserver()
+        engine.onRemoteGateUpdated = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.syncRemoteGatePublishedState()
+            }
+        }
+        engine.onRemoteCommand = { [weak self] command, completion in
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    completion(false, "服务不可用", "UNAVAILABLE", nil)
+                    return
+                }
+                let result = await self.executeWhitelistedRemoteCommand(command)
+                let updated = self.buildControlStateJSON()
+                completion(result.ok, result.message, result.errorCode, updated)
+            }
+        }
+    }
+
+    // MARK: - Opt-in Local Remote Control Management (Default Read-Only)
+
+    func setRemoteControlEnabled(_ enabled: Bool) {
+        engine.remoteGate.setEnabled(enabled)
+        syncRemoteGatePublishedState()
+        if enabled {
+            pushControlState()
+        }
+    }
+
+    func regenerateRemotePairingCode() {
+        _ = engine.remoteGate.regeneratePairingCode()
+        syncRemoteGatePublishedState()
+    }
+
+    func approveRemotePairing(id: String) {
+        if engine.remoteGate.approvePendingRequest(id: id) != nil {
+            syncRemoteGatePublishedState()
+            pushControlState()
+        }
+    }
+
+    func rejectRemotePairing(id: String) {
+        engine.remoteGate.rejectPendingRequest(id: id)
+        syncRemoteGatePublishedState()
+    }
+
+    func revokeAllRemoteDevices() {
+        engine.remoteGate.revokeAllDevices()
+        syncRemoteGatePublishedState()
+    }
+
+    private func syncRemoteGatePublishedState() {
+        remoteControlEnabled = engine.remoteGate.isEnabled
+        remotePairingCode = engine.remoteGate.currentPairingCode
+        pendingPairApprovals = engine.remoteGate.pendingApprovalsSnapshot
+        authorizedRemoteDevices = engine.remoteGate.authorizedDevicesSnapshot
     }
 
     #if os(iOS)
@@ -712,6 +1088,85 @@ final class FoliaCastServer: ObservableObject {
         }
     }
 
+    /// Starts observing car Bluetooth & iPhone Personal Hotspot changes so Coda automatically
+    /// launches the LAN interconnect + trusted-car remote channel with zero manual second-step taps.
+    func activateCarAutoInterconnectObserver() {
+        guard !autoInterconnectActivated else { return }
+        autoInterconnectActivated = true
+        let bt = BluetoothAudioMonitor.shared
+        bt.$currentConnectionSessionID
+            .combineLatest(bt.$isBluetoothConnected, bt.$isCarAudioConnected)
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] sessionID, _, _ in
+                guard let self else { return }
+                // A brand-new Bluetooth connection session clears any prior manual-stop suppression.
+                if sessionID != self.userExplicitlyStoppedCarSessionID {
+                    self.userExplicitlyStoppedCarSessionID = nil
+                }
+                if sessionID != nil {
+                    self.userExplicitlyStoppedWhileOffBT = false
+                }
+                self.evaluateCarAutoInterconnect(trigger: "bluetooth_route")
+            }
+            .store(in: &autoInterconnectCancellables)
+
+        evaluateCarAutoInterconnect(trigger: "launch")
+    }
+
+    func evaluateCarAutoInterconnect(trigger: String) {
+        let settings = SettingsManager.shared
+        let bt = BluetoothAudioMonitor.shared
+        let isCarBT = bt.isRouteBluetoothOrCar && (bt.isCarAudioConnected || bt.activeDeviceKind == .car)
+        let addresses = Self.resolveLocalIPv4Addresses()
+        let hasHotspot = addresses.hotspot != nil
+        let hasLocalWiFi = addresses.lan != nil
+        let hasTrusted = engine.remoteGate.hasTrustedDevices
+        let suppressedInThisSession: Bool = {
+            if let curSession = bt.currentConnectionSessionID {
+                return userExplicitlyStoppedCarSessionID == curSession
+            }
+            return userExplicitlyStoppedWhileOffBT
+        }()
+
+        guard CarAutoInterconnectPolicy.shouldAutoStartInterconnect(
+            autoInterconnectEnabled: settings.carAutoInterconnectEnabled,
+            isCarBluetoothConnected: isCarBT,
+            isHotspotInterfaceActive: hasHotspot,
+            isLocalWiFiActive: hasLocalWiFi,
+            hasTrustedCarDevices: hasTrusted,
+            userExplicitlyStoppedInCurrentSession: suppressedInThisSession
+        ) else {
+            return
+        }
+
+        if !engine.remoteGate.isEnabled {
+            engine.remoteGate.setEnabled(true)
+            syncRemoteGatePublishedState()
+        }
+        if !isRunning || isListenerWaitingRecovery {
+            engine.diagnosticLog.record(category: "auto_interconnect", detail: trigger)
+            diagnosticSummaryLines = engine.diagnosticLog.recentFormattedLines()
+            startCasting()
+        }
+    }
+
+    /// Called when the user switches back from Folia stage to Classic/Normal layout on the phone.
+    /// Keeps car interconnect alive when connected to car Bluetooth or an active car receiver.
+    func handleExitedFoliaView() {
+        guard isRunning || port != 0 || isListenerWaitingRecovery else { return }
+        let bt = BluetoothAudioMonitor.shared
+        let isCarBT = bt.isRouteBluetoothOrCar && (bt.isCarAudioConnected || bt.activeDeviceKind == .car)
+        let shouldStop = CarAutoInterconnectPolicy.shouldStopCastingOnExitingFolia(
+            autoInterconnectEnabled: SettingsManager.shared.carAutoInterconnectEnabled,
+            isCarBluetoothConnected: isCarBT,
+            hasConnectedCarReceiver: connectedClientsCount > 0
+        )
+        if shouldStop {
+            stopCasting(reason: "exited_folia")
+        }
+    }
+
     // MARK: - Server Lifecycle
 
     func toggleCasting() {
@@ -723,19 +1178,27 @@ final class FoliaCastServer: ObservableObject {
     }
 
     func startCasting() {
-        guard !isRunning else { return }
+        userExplicitlyStoppedCarSessionID = nil
+        userExplicitlyStoppedWhileOffBT = false
+        sessionPolicy.markUserStarted()
+        if isRunning && !isListenerWaitingRecovery {
+            return
+        }
         idleStopTask?.cancel()
         idleStopTask = nil
         lastError = nil
         isRunning = true
+        isListenerWaitingRecovery = false
         installObservers()
         pushFullState(forceReloadCover: true)
+        engine.diagnosticLog.record(category: "session_started", detail: "user_requested")
+        diagnosticSummaryLines = engine.diagnosticLog.recentFormattedLines()
         engine.start(preferredPort: 18765)
     }
 
     /// Starts the LAN Folia stage server if needed and waits briefly until its LAN URL is bound.
     func ensureStartedAndURL() async -> String? {
-        if !isRunning {
+        if !isRunning || isListenerWaitingRecovery {
             startCasting()
         }
         if let url = castURLString {
@@ -753,34 +1216,106 @@ final class FoliaCastServer: ObservableObject {
         return castURLString
     }
 
-    func stopCasting() {
-        idleStopTask?.cancel()
-        idleStopTask = nil
-        guard isRunning || port != 0 else { return }
-        isRunning = false
-        port = 0
-        castURLString = nil
-        connectedClientsCount = 0
-        teardownObservers()
-        engine.stop()
-        RunLog.info(.playback, "Folia 投屏舞台服务已关闭")
-    }
-
-    /// Automatically stops an idle listening server 90s after the cast sheet closes with 0 TVs connected,
-    /// avoiding lingering background sockets and stale "waiting" status.
-    private func evaluateIdleAutoStop() {
-        idleStopTask?.cancel()
-        idleStopTask = nil
-        guard isRunning, connectedClientsCount == 0, !isCastSheetOpen else { return }
-        idleStopTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(90))
-            guard !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, self.isRunning, self.connectedClientsCount == 0, !self.isCastSheetOpen else { return }
-                RunLog.info(.playback, "Folia 投屏服务空闲 90 秒无设备连接，已自动关闭省电")
-                self.stopCasting()
+    func stopCasting(reason: String = "user_stopped") {
+        if reason == "user_stopped" {
+            if let curSession = BluetoothAudioMonitor.shared.currentConnectionSessionID {
+                userExplicitlyStoppedCarSessionID = curSession
+            } else {
+                userExplicitlyStoppedWhileOffBT = true
             }
         }
+        sessionPolicy.markUserStopped()
+        idleStopTask?.cancel()
+        idleStopTask = nil
+        guard isRunning || port != 0 || isListenerWaitingRecovery else { return }
+        isRunning = false
+        isListenerWaitingRecovery = false
+        port = 0
+        castURLString = nil
+        hotspotCastURLString = nil
+        connectedClientsCount = 0
+        connectedReceivers = []
+        audioControlCoalesceTask?.cancel()
+        audioControlCoalesceTask = nil
+        teardownObservers()
+        engine.diagnosticLog.record(category: "session_stopped", detail: reason)
+        diagnosticSummaryLines = engine.diagnosticLog.recentFormattedLines()
+        engine.stop(notifySessionEnded: true, reason: reason)
+        RunLog.info(.playback, "Folia 投屏舞台服务已主动关闭（\(reason)）")
+    }
+
+    private func installLifecycleAndNetworkMonitors() {
+        let center = NotificationCenter.default
+        #if os(iOS)
+        let bgToken = center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.sessionPolicy.isUserCastingIntentActive else { return }
+                self.engine.diagnosticLog.record(category: "app_backgrounded", detail: "intent_kept clients=\(self.connectedClientsCount)")
+                self.diagnosticSummaryLines = self.engine.diagnosticLog.recentFormattedLines()
+            }
+        }
+        let fgToken = center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.recoverSessionIfNeeded(trigger: "foreground")
+                self?.evaluateCarAutoInterconnect(trigger: "foreground")
+            }
+        }
+        let activeToken = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.recoverSessionIfNeeded(trigger: "become_active")
+                self?.evaluateCarAutoInterconnect(trigger: "become_active")
+            }
+        }
+        lifecycleObservers.append(contentsOf: [bgToken, fgToken, activeToken])
+        #endif
+
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if path.status == .satisfied {
+                    if self.sessionPolicy.isUserCastingIntentActive {
+                        if self.port != 0 {
+                            let beforePrimary = self.castURLString
+                            let beforeHotspot = self.hotspotCastURLString
+                            self.refreshPublishedCastURLs(boundPort: self.port)
+                            if beforePrimary != self.castURLString || beforeHotspot != self.hotspotCastURLString {
+                                self.engine.diagnosticLog.record(category: "network_ip_updated", detail: "port=\(self.port)")
+                                self.diagnosticSummaryLines = self.engine.diagnosticLog.recentFormattedLines()
+                            }
+                        }
+                        self.recoverSessionIfNeeded(trigger: "network_satisfied")
+                    } else {
+                        self.evaluateCarAutoInterconnect(trigger: "network_satisfied")
+                    }
+                } else if self.sessionPolicy.isUserCastingIntentActive {
+                    self.engine.diagnosticLog.record(category: "network_unsatisfied", detail: "waiting_recovery")
+                    self.diagnosticSummaryLines = self.engine.diagnosticLog.recentFormattedLines()
+                }
+            }
+        }
+        monitor.start(queue: discoveryQueue)
+        pathMonitor = monitor
+    }
+
+    private func scheduleAutoRecoveryIfEligible(delaySeconds: Double) {
+        idleStopTask?.cancel()
+        idleStopTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(delaySeconds * 1000)))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { [weak self] in
+                self?.recoverSessionIfNeeded(trigger: "auto_retry")
+            }
+        }
+    }
+
+    private func recoverSessionIfNeeded(trigger: String) {
+        guard sessionPolicy.shouldRecoverListener else { return }
+        engine.diagnosticLog.record(category: "listener_recover", detail: trigger)
+        diagnosticSummaryLines = engine.diagnosticLog.recentFormattedLines()
+        isRunning = true
+        installObservers()
+        engine.start(preferredPort: 18765)
     }
 
     // MARK: - Nearby Device Discovery (Bonjour AirPlay / Chromecast + SSDP Smart TV)
@@ -898,9 +1433,12 @@ final class FoliaCastServer: ObservableObject {
             .store(in: &cancellables)
 
         player.$isPlaying
+            .removeDuplicates()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.pushClockSample()
+                    self?.bumpRevision()
+                    self?.pushClockSample(isSeek: false)
+                    self?.pushControlState()
                     self?.updateClockTimer()
                 }
             }
@@ -909,38 +1447,63 @@ final class FoliaCastServer: ObservableObject {
         player.$lyricsTimingSteps
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.pushClockSample()
+                    self?.bumpRevision()
+                    self?.pushClockSample(isSeek: true)
                 }
             }
             .store(in: &cancellables)
 
         player.lyricsCursor.$seekRevision
+            .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.pushClockSample()
+                    self?.bumpRevision()
+                    self?.pushClockSample(isSeek: true)
+                    self?.pushControlState()
                 }
             }
             .store(in: &cancellables)
 
         settings.$foliaStageModeRaw
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] modeRaw in
-                let resolved = FoliaStageMode.resolve(modeRaw).rawValue
-                self?.engine.broadcastMode(resolved)
                 Task { @MainActor [weak self] in
-                    self?.pushFullState(forceReloadCover: false)
-                    self?.pushClockSample()
+                    guard let self else { return }
+                    let rev = self.bumpRevision()
+                    let resolved = FoliaStageMode.resolve(modeRaw).rawValue
+                    self.engine.broadcastMode(resolved, revision: rev)
+                    self.pushFullState(forceReloadCover: false)
+                    self.pushClockSample(isSeek: false)
                 }
             }
             .store(in: &cancellables)
 
         settings.$foliaBackgroundModeRaw
             .removeDuplicates()
+            .dropFirst()
             .sink { [weak self] bgRaw in
-                let resolved = FoliaBackgroundMode.resolve(bgRaw).rawValue
-                self?.engine.broadcastBackground(resolved)
                 Task { @MainActor [weak self] in
-                    self?.pushFullState(forceReloadCover: false)
+                    guard let self else { return }
+                    let rev = self.bumpRevision()
+                    let resolved = FoliaBackgroundMode.resolve(bgRaw).rawValue
+                    self.engine.broadcastBackground(resolved, revision: rev)
+                    self.pushFullState(forceReloadCover: false)
+                }
+            }
+            .store(in: &cancellables)
+
+        // Exiting Folia back to Classic/Normal mode stops casting when NOT in an active car
+        // interconnect session; during car Bluetooth / active car receiver sync, keep the car
+        // seamlessly interconnected even while browsing normal Coda views on the phone.
+        settings.$foliaKineticLyricsEnabled
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] enabled in
+                guard !enabled else { return }
+                Task { @MainActor [weak self] in
+                    self?.handleExitedFoliaView()
                 }
             }
             .store(in: &cancellables)
@@ -966,6 +1529,59 @@ final class FoliaCastServer: ObservableObject {
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.pushFullState(forceReloadCover: false)
+                }
+            }
+            .store(in: &cancellables)
+
+        // Sync queue / index / playbackMode / like / AudioStudio changes when opt-in remote control is enabled.
+        player.$queue
+            .merge(with: player.$playNextList)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.bumpRevision()
+                    self?.pushControlState()
+                }
+            }
+            .store(in: &cancellables)
+
+        player.$currentIndex
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.bumpRevision()
+                    self?.pushControlState()
+                }
+            }
+            .store(in: &cancellables)
+
+        player.$playbackMode
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.bumpRevision()
+                    self?.pushControlState()
+                }
+            }
+            .store(in: &cancellables)
+
+        let studio = AudioStudioManager.shared
+        studio.objectWillChange
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.scheduleCoalescedAudioControlPush()
+                }
+            }
+            .store(in: &cancellables)
+
+        AccountStore.shared.$likedTrackIDs
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.bumpRevision()
+                    self?.pushControlState()
                 }
             }
             .store(in: &cancellables)
@@ -1086,19 +1702,302 @@ final class FoliaCastServer: ObservableObject {
         )
 
         if let data = try? JSONEncoder().encode(dto),
-           let json = String(data: data, encoding: .utf8) {
+           let rawJSON = String(data: data, encoding: .utf8) {
+            let rev = bumpRevision()
+            let json = Self.injectRevision(rev, intoJSONObject: rawJSON)
             engine.broadcastState(json)
+        }
+        pushControlState()
+    }
+
+    @discardableResult
+    private func bumpRevision() -> Int {
+        stateRevision &+= 1
+        return stateRevision
+    }
+
+    nonisolated static func injectRevision(_ rev: Int, intoJSONObject json: String) -> String {
+        guard json.hasPrefix("{") else { return json }
+        return "{\"rev\":\(rev)," + json.dropFirst()
+    }
+
+    private func scheduleCoalescedAudioControlPush() {
+        audioControlCoalesceTask?.cancel()
+        audioControlCoalesceTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(35))
+            guard !Task.isCancelled, let self, self.isRunning else { return }
+            self.bumpRevision()
+            self.pushControlState()
         }
     }
 
-    private func pushClockSample() {
+    private func refreshPublishedCastURLs(boundPort: UInt16) {
+        let addresses = Self.resolveLocalIPv4Addresses()
+        let primaryHost = addresses.lan ?? addresses.hotspot ?? addresses.fallback ?? "127.0.0.1"
+        castURLString = "http://\(primaryHost):\(boundPort)/"
+        if let hotspot = addresses.hotspot {
+            hotspotCastURLString = "http://\(hotspot):\(boundPort)/"
+        } else {
+            hotspotCastURLString = nil
+        }
+    }
+
+    private func buildControlStateJSON() -> String? {
+        let player = PlayerService.shared
+        let account = AccountStore.shared
+        let studio = AudioStudioManager.shared
+        let settings = SettingsManager.shared
+
+        var items: [FoliaRemoteQueueItemDTO] = []
+        if let current = player.currentTrack {
+            items.append(FoliaRemoteQueueItemDTO(
+                upcomingIndex: nil,
+                id: current.id,
+                title: current.name,
+                artist: current.artistNames,
+                duration: player.duration > 0 ? player.duration : Double(current.duration) / 1000.0,
+                isCurrent: true
+            ))
+        }
+        for (idx, track) in player.upcomingTracks.prefix(60).enumerated() {
+            items.append(FoliaRemoteQueueItemDTO(
+                upcomingIndex: idx,
+                id: track.id,
+                title: track.name,
+                artist: track.artistNames,
+                duration: Double(track.duration) / 1000.0,
+                isCurrent: false
+            ))
+        }
+
+        let presets = studio.allPresets.prefix(32).map { p in
+            FoliaRemotePresetItemDTO(id: p.id, name: p.name, category: p.category.rawValue, summary: p.summary)
+        }
+        let activePresetName = studio.fxEnabled
+            ? (studio.allPresets.first(where: { $0.id == studio.selectedPresetID })?.name ?? "自定义音效")
+            : "原声直通"
+
+        let audioDTO = FoliaRemoteAudioStateDTO(
+            fxEnabled: studio.fxEnabled,
+            selectedPresetID: studio.selectedPresetID,
+            selectedPresetName: activePresetName,
+            bassPunch: Double(studio.bassPunch),
+            detailExciter: Double(studio.detailExciter),
+            stereoWidth: Double(studio.effectStereoWidth),
+            reverbKind: studio.reverbKind.rawValue,
+            reverbWetMix: Double(studio.reverbWetMix),
+            spatialMode: studio.spatialMode.rawValue,
+            spatialDepth: Double(studio.spatialDepth),
+            semitones: studio.tuning.semitones,
+            speed: studio.tuning.speed,
+            lowPowerBypassed: settings.lowPowerMode,
+            presets: presets
+        )
+
+        let duration = player.duration > 0 ? player.duration : Double(player.currentTrack?.duration ?? 0) / 1000.0
+        let rawTime = max(0, player.livePlaybackTime + player.lyricsTimeOffset)
+        let clampedTime = duration > 0 ? min(rawTime, duration) : rawTime
+        let liked = player.currentTrack.map { account.isLiked($0.id) } ?? false
+        let stageMode = FoliaStageMode.resolve(settings.foliaStageModeRaw).rawValue
+        let bgMode = FoliaBackgroundMode.resolve(settings.foliaBackgroundModeRaw).rawValue
+        let dto = FoliaRemoteControlStateDTO(
+            protocolVersion: 1,
+            stateRevision: stateRevision,
+            trackId: player.currentTrack.map { String($0.id) },
+            time: clampedTime,
+            duration: duration,
+            playing: player.isPlaying,
+            stageMode: stageMode,
+            backgroundMode: bgMode,
+            isLiked: liked,
+            playbackMode: player.playbackMode.rawValue,
+            playbackModeLabel: player.playbackMode.shortTitle,
+            queue: items,
+            audio: audioDTO
+        )
+        guard let data = try? JSONEncoder().encode(dto) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func pushControlState() {
+        guard isRunning, remoteControlEnabled, let json = buildControlStateJSON() else { return }
+        engine.broadcastControlState(json)
+    }
+
+    private func executeWhitelistedRemoteCommand(_ cmd: FoliaRemoteCommandDTO) async -> (ok: Bool, message: String, errorCode: String?) {
+        let player = PlayerService.shared
+        let settings = SettingsManager.shared
+        let studio = AudioStudioManager.shared
+        let account = AccountStore.shared
+
+        switch cmd.action {
+        case "togglePlayPause":
+            player.togglePlayPause()
+            bumpRevision()
+            pushClockSample(isSeek: false)
+            pushControlState()
+            return (true, "ok", nil)
+        case "play":
+            if !player.isPlaying {
+                if player.hasCurrentTrack {
+                    player.resumePlaybackReliably(reason: "folia-remote-play")
+                } else {
+                    player.togglePlayPause()
+                }
+            }
+            bumpRevision()
+            pushClockSample(isSeek: false)
+            pushControlState()
+            return (true, "ok", nil)
+        case "pause":
+            if player.isPlaying { player.pause() }
+            bumpRevision()
+            pushClockSample(isSeek: false)
+            pushControlState()
+            return (true, "ok", nil)
+        case "next":
+            player.next()
+            bumpRevision()
+            return (true, "ok", nil)
+        case "previous":
+            player.previous()
+            bumpRevision()
+            return (true, "ok", nil)
+        case "seek":
+            guard let sec = cmd.seconds, sec.isFinite, sec >= 0 else {
+                return (false, "无效的进度值", "INVALID_SEEK")
+            }
+            guard let currentTrack = player.currentTrack else {
+                return (false, "当前无正在播放歌曲", "NO_TRACK")
+            }
+            if let expectedID = cmd.trackId, expectedID != currentTrack.id {
+                return (false, "歌曲已切换，已忽略旧歌进度跳转", "STALE_TRACK")
+            }
+            if let expectedKey = cmd.trackKey, !expectedKey.isEmpty, expectedKey != String(currentTrack.id) {
+                return (false, "歌曲已切换，已忽略旧歌进度跳转", "STALE_TRACK")
+            }
+            let maxDuration = player.duration > 0 ? player.duration : Double(currentTrack.duration) / 1000.0
+            let clampedTarget = maxDuration > 0 ? min(max(0, sec), maxDuration) : max(0, sec)
+            player.seek(to: clampedTarget)
+            bumpRevision()
+            pushClockSample(isSeek: true)
+            pushControlState()
+            return (true, "ok", nil)
+        case "toggleLike":
+            guard let track = player.currentTrack else {
+                return (false, "当前无正在播放歌曲", "NO_TRACK")
+            }
+            await account.toggleLike(track: track)
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "cyclePlaybackMode":
+            player.cyclePlaybackModeForExternalControl()
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "playQueueIndex":
+            guard let idx = cmd.upcomingIndex, let trackID = cmd.trackId, idx >= 0 else {
+                return (false, "队列参数无效", "INVALID_QUEUE")
+            }
+            player.jumpToUpcoming(at: idx, matching: trackID)
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "setStageMode":
+            guard let raw = cmd.mode, let resolved = FoliaStageMode(rawValue: raw) else {
+                return (false, "未知舞台模式", "INVALID_STAGE")
+            }
+            settings.foliaStageModeRaw = resolved.rawValue
+            bumpRevision()
+            return (true, "ok", nil)
+        case "setBackgroundMode":
+            guard let raw = cmd.backgroundMode, let resolved = FoliaBackgroundMode(rawValue: raw) else {
+                return (false, "未知背景模式", "INVALID_BG")
+            }
+            settings.foliaBackgroundModeRaw = resolved.rawValue
+            bumpRevision()
+            return (true, "ok", nil)
+        case "setAudioFxEnabled":
+            guard let enabled = cmd.enabled else { return (false, "缺少开关参数", "INVALID_PARAM") }
+            if enabled && settings.lowPowerMode { settings.lowPowerMode = false }
+            studio.fxEnabled = enabled
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "selectAudioPreset":
+            guard let id = cmd.presetId, let preset = studio.allPresets.first(where: { $0.id == id }) else {
+                return (false, "未找到对应音效预设", "INVALID_PRESET")
+            }
+            if id != AudioEffectPreset.flat.id && settings.lowPowerMode { settings.lowPowerMode = false }
+            studio.selectPreset(preset)
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "setAudioParams":
+            if settings.lowPowerMode { settings.lowPowerMode = false }
+            var touchedFx = false
+            if let v = cmd.bassPunch, v.isFinite {
+                studio.bassPunch = Float(max(0, min(1, v)))
+                touchedFx = true
+            }
+            if let v = cmd.detailExciter, v.isFinite {
+                studio.detailExciter = Float(max(0, min(1, v)))
+                touchedFx = true
+            }
+            if let v = cmd.stereoWidth, v.isFinite {
+                studio.effectStereoWidth = Float(max(0.5, min(1.8, v)))
+                touchedFx = true
+            }
+            if let raw = cmd.reverbKind, let kind = AudioReverbKind(rawValue: raw) {
+                studio.reverbKind = kind
+                touchedFx = true
+            }
+            if let v = cmd.reverbWetMix, v.isFinite {
+                studio.reverbWetMix = Float(max(0, min(100, v)))
+                touchedFx = true
+            }
+            if let raw = cmd.spatialMode, let mode = AudioSpatialMode(rawValue: raw) {
+                studio.spatialMode = mode
+                touchedFx = true
+            }
+            if let v = cmd.spatialDepth, v.isFinite {
+                studio.spatialDepth = Float(max(0, min(1, v)))
+                touchedFx = true
+            }
+            if touchedFx && !studio.fxEnabled {
+                studio.fxEnabled = true
+            }
+            if let semi = cmd.semitones {
+                studio.tuning.semitones = max(-6, min(6, semi))
+            }
+            if let spd = cmd.speed, spd.isFinite {
+                studio.tuning.speed = max(0.75, min(1.5, spd))
+            }
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        case "resetAudio":
+            studio.resetEffectsToFlat()
+            studio.resetTuningToDefault()
+            bumpRevision()
+            pushControlState()
+            return (true, "ok", nil)
+        default:
+            return (false, "不允许的控制命令", "UNKNOWN_COMMAND")
+        }
+    }
+
+    private func pushClockSample(isSeek: Bool = false) {
         guard isRunning else { return }
         let player = PlayerService.shared
         let settings = SettingsManager.shared
         let playing = player.isPlaying
-        let time = max(0, player.livePlaybackTime + player.lyricsTimeOffset)
-        let duration = max(0, player.duration)
+        let duration = max(0, player.duration > 0 ? player.duration : Double(player.currentTrack?.duration ?? 0) / 1000.0)
+        let rawTime = max(0, player.livePlaybackTime + player.lyricsTimeOffset)
+        let time = duration > 0 ? min(rawTime, duration) : rawTime
         let rate = max(0.25, Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
+        let trackIdStr = player.currentTrack.map { String($0.id) } ?? ""
 
         let spectrum = AudioSpectrum.shared
         let b0, b1, b2, b3, b4, b5: Float
@@ -1114,11 +2013,14 @@ final class FoliaCastServer: ObservableObject {
         }
 
         let json = String(
-            format: "{\"time\":%.4f,\"playing\":%@,\"rate\":%.3f,\"duration\":%.3f,\"bands\":[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]}",
+            format: "{\"time\":%.4f,\"playing\":%@,\"rate\":%.3f,\"duration\":%.3f,\"trackId\":\"%@\",\"rev\":%d,\"seek\":%@,\"bands\":[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]}",
             time,
             playing ? "true" : "false",
             rate,
             duration,
+            trackIdStr,
+            stateRevision,
+            isSeek ? "true" : "false",
             b0, b1, b2, b3, b4, b5
         )
         engine.broadcastClock(json)
@@ -1185,13 +2087,14 @@ final class FoliaCastServer: ObservableObject {
         #endif
     }
 
-    /// Resolves the device's primary Wi-Fi / Ethernet LAN IPv4 address (prefers `en0`, skips loopback & link-local).
-    nonisolated static func resolveLocalIPv4Address() -> String? {
+    /// Resolves both primary Wi-Fi/LAN IPv4 and iPhone Personal Hotspot (`bridge*`) IPv4 addresses.
+    nonisolated static func resolveLocalIPv4Addresses() -> (lan: String?, hotspot: String?, fallback: String?) {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
+        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return (nil, nil, nil) }
         defer { freeifaddrs(ifaddr) }
 
         var preferred: String?
+        var hotspotBridge: String?
         var fallback: String?
 
         var ptr: UnsafeMutablePointer<ifaddrs>? = firstAddr
@@ -1221,7 +2124,9 @@ final class FoliaCastServer: ObservableObject {
                         let name = String(cString: interface.ifa_name)
                         if name == "en0" || name == "en1" {
                             preferred = ip
-                        } else if fallback == nil {
+                        } else if name.hasPrefix("bridge") {
+                            hotspotBridge = ip
+                        } else if !name.hasPrefix("pdp_ip") && !name.hasPrefix("utun") && fallback == nil {
                             fallback = ip
                         }
                     }
@@ -1229,7 +2134,13 @@ final class FoliaCastServer: ObservableObject {
             }
             ptr = interface.ifa_next
         }
-        return preferred ?? fallback
+        return (preferred, hotspotBridge, fallback)
+    }
+
+    /// Resolves the device's primary Wi-Fi / Ethernet LAN IPv4 address (prefers `en0`, skips loopback & link-local).
+    nonisolated static func resolveLocalIPv4Address() -> String? {
+        let addresses = resolveLocalIPv4Addresses()
+        return addresses.lan ?? addresses.hotspot ?? addresses.fallback
     }
 
     private struct SSDPCandidate: Sendable {

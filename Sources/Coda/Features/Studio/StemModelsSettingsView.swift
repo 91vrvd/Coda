@@ -229,6 +229,9 @@ struct PlaybackConvenienceSettingsSection: View {
     @EnvironmentObject private var settings: SettingsManager
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var bluetooth = BluetoothAudioMonitor.shared
+    #if os(iOS)
+    @ObservedObject private var systemVolume = IOSSystemVolumeMonitor.shared
+    #endif
     @ObservedObject private var listeningLog = ListeningLog.shared
     @ObservedObject private var sleepTimer = PlayerService.shared.sleepTimer
     @State private var lastRestoreStatus: String?
@@ -255,6 +258,21 @@ struct PlaybackConvenienceSettingsSection: View {
                 }
             }
             .tint(Theme.accent)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("三层音量诊断（核对手机与车机音量不同步）")
+                    .font(Theme.Typography.caption.weight(.semibold))
+                Text("① Coda 应用增益：\(settings.preferSystemVolumeHUD ? "\(Int((player.volume * 100).rounded()))%（独立软件衰减，不改系统/车机）" : "100% 直通（无二次衰减）")")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                Text("② iOS 媒体音量：\(Int((systemVolume.fraction * 100).rounded()))%（当前路由：\(bluetooth.outputDeviceName.isEmpty ? "本机扬声器" : bluetooth.outputDeviceName)）")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                Text("③ 原厂车机硬件功放：iOS 不允许 App 读取或控制原厂车机旋钮音量。若老款车机不支持蓝牙 AVRCP 绝对音量同步，手机音量只缩放发给车机的音频电平；建议保持关闭上方独立增益、将 iPhone 媒体音量固定在 85%–100%，车内统一用方向盘或车机旋钮调响度。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 2)
             #endif
 
             Toggle(isOn: $settings.listeningStatsEnabled) {
@@ -385,7 +403,7 @@ struct PlaybackConvenienceSettingsSection: View {
         } header: {
             Text("蓝牙设备分级、耳机与驾驶模式")
         } footer: {
-            Text("耳机（如 AirPods）默认归类为「🎧 耳机」不会误弹车载界面；在车载界面点右上角「普通界面」后，本次蓝牙连接期间不会再强行弹回。")
+            Text("耳机（如 AirPods）默认归类为「🎧 耳机」不会误弹车载界面；在车载界面点右上角「普通界面」后，本次蓝牙连接期间不会再强行弹回。系统通话与微信/QQ 语音通话路由由 iOS 与原厂车机免提（HFP）决定，Coda 不会也不接管通话路由；通话或语音消息结束时仅按打断前的播放状态恢复蓝牙音乐，绝不强行续播原本暂停的歌曲。")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
         }
@@ -423,17 +441,27 @@ struct PlaybackConvenienceSettingsSection: View {
             }
             .tint(Theme.accent)
 
-            Toggle(isOn: $settings.carBluetoothLyricsEnabled) {
+            Toggle(isOn: $settings.carAutoInterconnectEnabled) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("车载蓝牙 AVRCP 实时歌词")
-                    Text("连接蓝牙或车机播放时，通过 AVRCP 实时推送同步歌词到中控屏 / 仪表盘；暂停或断开蓝牙自动恢复原歌名")
+                    Text("连上车载蓝牙 / 热点自动开启车机互联")
+                    Text("首次配对信任车机后，后续上车连上车载蓝牙或热点即自动启动局域网互联，车机一打开 App 即可免二次操作双向同步（切歌/播停/进度/喜欢/队列/舞台/音效）；手机切回普通界面也不断连")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .tint(Theme.accent)
 
-            if settings.carBluetoothLyricsEnabled {
+            Toggle(isOn: $settings.bluetoothDeviceLyricsEnabled) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("蓝牙设备显示歌词")
+                    Text("独立控制是否向蓝牙车机 / 蓝牙耳机发送 AVRCP 实时歌词（默认关闭）。关闭后立即停止发送并刷回真实歌名与艺人清除车机残留显示，不影响播放/暂停/切歌、手机端歌词与 Folia 投屏；因 iOS 锁屏文字栏与蓝牙 AVRCP 共用元数据通道，连蓝牙期间关闭本项会优先确保车机不显歌词，断开蓝牙后锁屏文字歌词自动恢复")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            if settings.bluetoothDeviceLyricsEnabled {
                 Toggle("自动预补偿", isOn: Binding(
                     get: { settings.carLyricOffset == nil },
                     set: { settings.carLyricOffset = $0 ? nil : 0.5 }))

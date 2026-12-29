@@ -307,6 +307,9 @@ struct FeatureSwitchSections: View {
         case .folia:
             Toggle("Folia 动态歌词", isOn: $settings.foliaKineticLyricsEnabled)
                 .disabled(!settings.enhancedFeaturesEnabled)
+        case .bluetoothLyrics:
+            Toggle("蓝牙设备显示歌词", isOn: $settings.bluetoothDeviceLyricsEnabled)
+                .disabled(!settings.enhancedFeaturesEnabled)
         case .mv:
             Toggle("多平台 MV", isOn: $settings.mvFeatureEnabled)
                 .disabled(!settings.enhancedFeaturesEnabled)

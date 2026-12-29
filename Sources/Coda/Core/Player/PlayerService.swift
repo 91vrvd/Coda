@@ -809,6 +809,7 @@ final class PlayerService: ObservableObject {
             }
 
         NowPlayingManager.shared.attach(to: self)
+        FoliaCastServer.shared.activateCarAutoInterconnectObserver()
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
             if network.connected {
@@ -1025,13 +1026,23 @@ final class PlayerService: ObservableObject {
     }
 
     /// Invoked by MPRemoteCommandCenter pause/toggle-pause (which includes AirPods Automatic Ear Detection).
+    /// On car Bluetooth head units, a steering-wheel/headunit pause is ALWAYS an explicit user pause and
+    /// MUST NEVER set `pausedByHeadphoneRemovalAt` (otherwise a later phone call's HFP→A2DP route switch
+    /// would erroneously force-play the paused track).
     func pauseFromRemoteCommand() {
         #if os(iOS)
         let onHeadphones = Self.isIOSCurrentRouteHeadphones()
+        let isCar = BluetoothAudioMonitor.shared.isCarAudioConnected
+            || BluetoothAudioMonitor.shared.activeDeviceKind == .car
         #else
         let onHeadphones = Self.isMacDeviceHeadphones(Self.macDefaultOutputDeviceID())
+        let isCar = false
         #endif
-        if onHeadphones && SettingsManager.shared.autoResumeOnHeadphonesReconnect {
+        if HeadphoneAutoResumePolicy.shouldTreatRemotePauseAsEarRemoval(
+            autoResumeEnabled: SettingsManager.shared.autoResumeOnHeadphonesReconnect,
+            isHeadphonePort: onHeadphones,
+            isCarDevice: isCar
+        ) {
             pauseForHeadphoneRemoval(reason: "remote-ear-detect")
         } else {
             pause()
@@ -1329,6 +1340,9 @@ final class PlayerService: ObservableObject {
             carRefreshTask = nil
             headphoneAutoResumeTask?.cancel()
             headphoneAutoResumeTask = nil
+            // Clear any prior ear-removal pause marker so HFP→A2DP transitions after a call
+            // never force-play a track that was already paused before the call began.
+            pausedByHeadphoneRemovalAt = nil
             endBackgroundTransitionGuard()
             isAudioSessionInterrupted = true
             let wasPlayingNow = isPlaying
@@ -1446,6 +1460,8 @@ final class PlayerService: ObservableObject {
                 isPlaying = false
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 persistState()
+            } else {
+                wasPlayingBeforeInterruption = false
             }
         case .end:
             guard SettingsManager.shared.mixWithOtherApps, wasPlayingBeforeInterruption else { return }

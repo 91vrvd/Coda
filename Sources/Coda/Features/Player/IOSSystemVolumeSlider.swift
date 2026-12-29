@@ -410,6 +410,10 @@ struct IOSSystemVolumeSlider: View {
             slider.setValue(next, animated: false)
             slider.sendActions(for: .valueChanged)
             IOSSystemVolumeMonitor.shared.refresh()
+            // Re-read committed AVAudioSession.outputVolume after MediaRemote/AVRCP IPC settles (~160ms).
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                IOSSystemVolumeMonitor.shared.refresh()
+            }
         }
 
         func applyStyle(trackHeight: CGFloat) {

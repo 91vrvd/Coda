@@ -41,6 +41,7 @@ struct SettingsDirectoryTests {
         #expect(controls("染色 强度") == [.ambient])
         #expect(controls("字号") == [.reading])
         #expect(controls("影视").isEmpty)
+        #expect(controls("蓝牙设备显示歌词") == [.bluetoothLyrics])
         #expect(controls("省电") == [.power])
         #expect(!FeatureControl.hasMatch(SettingsSearch("找不到的功能")))
     }
@@ -68,6 +69,7 @@ struct SettingsDirectoryTests {
         #expect(topics("小组件") == [.widget])
         #expect(controls("Siri") == [.siri])
         #expect(controls("锁屏 文字歌词") == [.lockLyrics])
+        #expect(controls("蓝牙设备显示歌词") == [.bluetoothLyrics])
         #expect(controls("桌面歌词").isEmpty)
         #endif
     }

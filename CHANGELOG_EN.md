@@ -9,6 +9,11 @@
 
 Comprehensive fixes and enhancements based on community feedback (Build 139):
 
+### Car Sync, Bluetooth Lyrics & 5.1 Surround Fixes
+- **Folia Car Auto-Interconnect & Two-Way Remote Control**: Automatically reconnects to a previously paired car stage over Bluetooth / Wi-Fi / hotspot with live two-way sync of playback, progress, skips, lyrics, and audio settings.
+- **Dedicated Bluetooth Lyrics Toggle (with Stale-Line Clearing)**: Added a standalone switch to disable Bluetooth AVRCP lyrics while clearing any lingering lyric line back to the real track title.
+- **5.1 Surround Vocal Downmix Fix**: Fixed missing or recessed center-channel vocals when downmixing 5.1 surround streams to stereo.
+
 ### Bug Fixes
 - **iOS 16 TrollStore Widgets Missing (#54)**: Lowered `CodaWidget` deployment target from `17.0` to `16.0`, guarded iOS 17-only `AudioPlaybackIntent` / `.symbolEffect` APIs with iOS 16 `coda-widget://` URL fallbacks, and added `MinimumOSVersion` + Mach-O `minos` verification gates in `Scripts/build-ios-ipa.sh`.
 - **iOS 16.4 Folia Lyrics Stuck on One Line (#64)**: Replaced stale `scenePhase == .active` gating inside `OverFullScreenCover` with live `UIApplication` foreground state tracking, and kept `clockTimer` ticking gently in static/low-power mode so lyrics advance smoothly.

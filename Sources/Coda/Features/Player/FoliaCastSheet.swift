@@ -31,6 +31,9 @@ struct FoliaCastSheet: View {
                 appleScreenCastSection
                 nearbyDevicesSection
                 lanStageSection
+                if cast.isRunning {
+                    carRemoteControlSection
+                }
                 if cast.isRunning || externalDisplay.isProjectingOnExternalDisplay {
                     stageQuickControlSection
                 }
@@ -391,7 +394,7 @@ struct FoliaCastSheet: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("局域网二维码 / 链接投屏（通用电视浏览器）", systemImage: "tv.and.mediabox")
                         .font(.body.weight(.semibold))
-                    Text("同一 Wi-Fi 下任意智能电视浏览器、投影仪、iPad 或电脑扫码/输入地址即可全屏实时同步 19 套 Folia 舞台（无人连接 90 秒自动关闭省电）")
+                    Text("同一 Wi-Fi / 热点下车机或大屏直连实时同步 19 套舞台；关闭本页、切歌、暂停或短暂无连接不会销毁会话，仅手动关闭或退出 Folia 时结束。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -410,10 +413,51 @@ struct FoliaCastSheet: View {
                         .fill(cast.connectedClientsCount > 0 ? Color.green : Color.orange)
                         .frame(width: 9, height: 9)
                     Text(cast.connectedClientsCount > 0
-                         ? "已投上屏 · 实时同步 \(cast.connectedClientsCount) 台大屏"
-                         : "服务待连接（尚未投上屏）· 等待大屏打开下方地址")
+                         ? "已实际连上 · 实时同步 \(cast.connectedClientsCount) 台车机/大屏"
+                         : "服务待连接（尚未连上接收端）· 请在车机 Folia App 点连接或扫码")
                         .font(.subheadline.weight(.medium))
                     Spacer()
+                }
+
+                if !cast.connectedReceivers.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(cast.connectedReceivers) { receiver in
+                            HStack(spacing: 8) {
+                                Image(systemName: receiver.supportsBidirectionalSeek ? "car.fill" : "tv.fill")
+                                    .foregroundStyle(.green)
+                                    .font(.caption.weight(.semibold))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(receiver.clientLabel)
+                                        .font(.caption.weight(.semibold))
+                                    Text("已接入地址：\(receiver.peerAddress)\(receiver.supportsBidirectionalSeek ? " · 支持双向进度拖动" : " · 旧版/只读接收端，不支持车机拖动进度")")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.vertical, 3)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+
+                if let hotspotURL = cast.hotspotCastURLString, hotspotURL != cast.castURLString {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("车机连 iPhone 个人热点直连地址")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(hotspotURL)
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .textSelection(.enabled)
+                        }
+                        Spacer()
+                        Button("复制热点地址") {
+                            copyURL(hotspotURL, toastMessage: "已复制 iPhone 热点直连地址")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
 
                 if selectedDevice == nil, let urlString = cast.castURLString {
@@ -469,6 +513,124 @@ struct FoliaCastSheet: View {
             Text("局域网扫码 / 地址大屏投屏")
         } footer: {
             Text("只有当大屏真正连接上或电视屏幕镜像已接通时，顶部才会高亮显示「已投屏 / 镜像中」；未投上屏前仅提示「待连接」。")
+        }
+    }
+
+    // MARK: - 3.5 Opt-In Car Headunit Remote Control (Default Read-Only)
+
+    private var carRemoteControlSection: some View {
+        Section {
+            Toggle(isOn: $settings.carAutoInterconnectEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("连上车载蓝牙 / 热点自动开启车机互联", systemImage: "bolt.car.fill")
+                        .font(.subheadline.weight(.semibold))
+                    Text("开启并完成一次配对信任后，以后上车连上车载蓝牙或开启热点时自动启动互联服务，车机直接打开 App 即可免二次操作双向同步（手机回普通页也不中断）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            Toggle(isOn: Binding(
+                get: { cast.remoteControlEnabled },
+                set: { enabled in
+                    cast.setRemoteControlEnabled(enabled)
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("允许车机反向控制（一次配对长期信任）", systemImage: "car.front.waves.up")
+                        .font(.subheadline.weight(.semibold))
+                    Text("首次需在车机输入下方 6 位配对码并由本机确认；信任后自动持久化保存，下次上车免输码直连，随时可一键撤销")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            if cast.remoteControlEnabled {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("一次性 6 位配对码")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Text(cast.remotePairingCode)
+                            .font(.system(.title3, design: .monospaced).weight(.bold))
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button {
+                        cast.regenerateRemotePairingCode()
+                    } label: {
+                        Label("刷新", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                ForEach(cast.pendingPairApprovals) { req in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("待确认车机配对：\(req.deviceName)（\(req.peerAddress)）")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        HStack(spacing: 10) {
+                            Button {
+                                cast.approveRemotePairing(id: req.id)
+                            } label: {
+                                Text("同意配对")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.green)
+                            .controlSize(.small)
+
+                            Button(role: .destructive) {
+                                cast.rejectRemotePairing(id: req.id)
+                            } label: {
+                                Text("拒绝")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                HStack {
+                    Text(cast.authorizedRemoteDevices.isEmpty
+                         ? "当前已授权车机：0 台"
+                         : "当前已授权车机：\(cast.authorizedRemoteDevices.count) 台（可随时撤销）")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if !cast.authorizedRemoteDevices.isEmpty {
+                        Button(role: .destructive) {
+                            cast.revokeAllRemoteDevices()
+                        } label: {
+                            Text("撤销全部授权")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                if !cast.diagnosticSummaryLines.isEmpty {
+                    DisclosureGroup("脱敏连接诊断日志（无歌词 / 无令牌）") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(cast.diagnosticSummaryLines.prefix(10), id: \.self) { line in
+                                Text(line)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .font(.caption.weight(.medium))
+                }
+            }
+        } header: {
+            Text("车机局域网反控授权（驻车测试）")
         }
     }
 

@@ -571,6 +571,7 @@ final class SettingsManager: ObservableObject {
         static let drivingModeKeepAwake = "settings.drivingModeKeepAwake"
         static let carLyricOffset = "settings.carLyricOffset"
         static let lockScreenLyricOffset = "settings.lockScreenLyricOffset"
+        static let bluetoothDeviceLyricsEnabled = "settings.bluetoothDeviceLyricsEnabled"
         static let carBluetoothLyricsEnabled = "settings.carBluetoothLyricsEnabled"
         static let carBluetoothLyricsMode = "settings.carBluetoothLyricsMode"
         static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
@@ -594,6 +595,7 @@ final class SettingsManager: ObservableObject {
         static let foliaBackgroundMode = "settings.foliaBackgroundMode"
         static let foliaImmersiveAutoHideSeconds = "settings.foliaImmersiveAutoHideSeconds"
         static let foliaExternalDisplayEnabled = "settings.foliaExternalDisplayEnabled"
+        static let carAutoInterconnectEnabled = "settings.carAutoInterconnectEnabled"
         static let carPlayDynamicLyricsPromptEnabled = "settings.carPlayDynamicLyricsPromptEnabled"
         static let directLikeToTrackPlatform = "settings.directLikeToTrackPlatform"
         static let lowPowerMode = "settings.lowPowerMode"
@@ -1005,7 +1007,16 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Controls which Bluetooth devices trigger Driving Mode automatically.
+    /// Automatically launches LAN Folia stage + trusted car remote control whenever
+    /// iPhone connects to a car Bluetooth headunit or active Personal Hotspot with a paired car,
+    /// eliminating manual second-step casting on every trip.
+    @Published var carAutoInterconnectEnabled: Bool {
+        didSet {
+            RunLog.setting("车载蓝牙/热点自动开启车机互联", oldValue, carAutoInterconnectEnabled)
+            UserDefaults.standard.set(carAutoInterconnectEnabled, forKey: Keys.carAutoInterconnectEnabled)
+            FoliaCastServer.shared.evaluateCarAutoInterconnect(trigger: carAutoInterconnectEnabled ? "setting_on" : "setting_off")
+        }
+    }
     @Published var bluetoothDrivingTriggerMode: BluetoothDrivingTriggerMode {
         didSet {
             RunLog.setting("蓝牙车载触发策略", oldValue, bluetoothDrivingTriggerMode)
@@ -1360,10 +1371,29 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Independent switch controlling whether synced lyrics are pushed over Bluetooth AVRCP
+    /// to car head units / Bluetooth audio devices. When `false`, Bluetooth routes NEVER fall back
+    /// to Lock Screen text lyrics and immediately clear any residual lyric display on the car screen.
+    @Published var bluetoothDeviceLyricsEnabled: Bool {
+        didSet {
+            RunLog.setting("蓝牙设备显示歌词", oldValue, bluetoothDeviceLyricsEnabled)
+            UserDefaults.standard.set(bluetoothDeviceLyricsEnabled, forKey: Keys.bluetoothDeviceLyricsEnabled)
+            UserDefaults.standard.set(bluetoothDeviceLyricsEnabled, forKey: Keys.carBluetoothLyricsEnabled)
+            if carBluetoothLyricsEnabled != bluetoothDeviceLyricsEnabled {
+                carBluetoothLyricsEnabled = bluetoothDeviceLyricsEnabled
+            }
+            NowPlayingManager.shared.handleBluetoothLyricsToggleChanged(enabled: bluetoothDeviceLyricsEnabled)
+        }
+    }
+
+    /// Legacy alias kept synchronized with `bluetoothDeviceLyricsEnabled` for backward compatibility.
     @Published var carBluetoothLyricsEnabled: Bool {
         didSet {
             UserDefaults.standard.set(carBluetoothLyricsEnabled, forKey: Keys.carBluetoothLyricsEnabled)
-            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            UserDefaults.standard.set(carBluetoothLyricsEnabled, forKey: Keys.bluetoothDeviceLyricsEnabled)
+            if bluetoothDeviceLyricsEnabled != carBluetoothLyricsEnabled {
+                bluetoothDeviceLyricsEnabled = carBluetoothLyricsEnabled
+            }
         }
     }
 
@@ -2301,7 +2331,11 @@ final class SettingsManager: ObservableObject {
         drivingModeKeepAwake = defaults.object(forKey: Keys.drivingModeKeepAwake) as? Bool ?? true
         carLyricOffset = (defaults.object(forKey: Keys.carLyricOffset) as? Double).flatMap { $0.isFinite ? min(5, max(-2, $0)) : nil }
         lockScreenLyricOffset = (defaults.object(forKey: Keys.lockScreenLyricOffset) as? Double).flatMap { $0.isFinite ? min(3, max(-2, $0)) : nil }
-        carBluetoothLyricsEnabled = defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool ?? false
+        let storedBluetoothLyrics = defaults.object(forKey: Keys.bluetoothDeviceLyricsEnabled) as? Bool
+            ?? defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool
+            ?? false
+        bluetoothDeviceLyricsEnabled = storedBluetoothLyrics
+        carBluetoothLyricsEnabled = storedBluetoothLyrics
         carBluetoothLyricsMode = defaults.string(forKey: Keys.carBluetoothLyricsMode).flatMap(CarBluetoothLyricsMode.init) ?? .title
         #if os(iOS)
         lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
@@ -2350,6 +2384,7 @@ final class SettingsManager: ObservableObject {
         let storedImmersiveHide = defaults.object(forKey: Keys.foliaImmersiveAutoHideSeconds) as? Int ?? 15
         foliaImmersiveAutoHideSeconds = Self.normalizedFoliaImmersiveAutoHideSeconds(storedImmersiveHide)
         foliaExternalDisplayEnabled = defaults.object(forKey: Keys.foliaExternalDisplayEnabled) as? Bool ?? true
+        carAutoInterconnectEnabled = defaults.object(forKey: Keys.carAutoInterconnectEnabled) as? Bool ?? true
         carPlayDynamicLyricsPromptEnabled = defaults.object(forKey: Keys.carPlayDynamicLyricsPromptEnabled) as? Bool ?? true
         directLikeToTrackPlatform = defaults.object(forKey: Keys.directLikeToTrackPlatform) as? Bool ?? true
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
@@ -2395,7 +2430,9 @@ extension Notification.Name {
 /// WeChat voice, Safari videos, games) while preserving Lock Screen, Control Center, and
 /// Dynamic Island playback controls.
 enum AudioInterruptionRecoveryPolicy {
-    static let maxImplicitAutoResumeSeconds: TimeInterval = 180
+    /// Covers system phone calls, third-party VoIP calls (WeChat/QQ), and voice messages
+    /// even when the interrupting app omits `.shouldResume` upon deactivation (up to 30 min).
+    static let maxImplicitAutoResumeSeconds: TimeInterval = 1800
     static let requiredSilentWatcherTicks: Int = 2
 
     static func shouldReclaimNowPlaying(
@@ -2412,6 +2449,15 @@ enum AudioInterruptionRecoveryPolicy {
               !otherAudioPlaying,
               !isAudioSessionInterrupted,
               !hasVoiceMicRoute else { return false }
+        return true
+    }
+
+    static func shouldTreatRemotePauseAsEarRemoval(
+        autoResumeEnabled: Bool,
+        isHeadphonePort: Bool,
+        isCarDevice: Bool
+    ) -> Bool {
+        guard autoResumeEnabled, isHeadphonePort, !isCarDevice else { return false }
         return true
     }
 
@@ -2543,6 +2589,15 @@ enum PlaybackClockPolicy {
 enum HeadphoneAutoResumePolicy {
     /// Maximum time after taking headphones off during which putting them back on resumes automatically (15 min).
     static let maxAutoResumeWindowSeconds: TimeInterval = 900
+
+    static func shouldTreatRemotePauseAsEarRemoval(
+        autoResumeEnabled: Bool,
+        isHeadphonePort: Bool,
+        isCarDevice: Bool
+    ) -> Bool {
+        guard autoResumeEnabled, isHeadphonePort, !isCarDevice else { return false }
+        return true
+    }
 
     static func shouldAutoResume(
         enabled: Bool,

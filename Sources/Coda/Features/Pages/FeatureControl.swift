@@ -19,6 +19,7 @@ enum FeatureControl: String, CaseIterable {
     case chorus = "高潮速听连播"
     case verbatim = "经典歌词逐字高亮"
     case folia = "Folia 动态歌词 舞台"
+    case bluetoothLyrics = "蓝牙设备显示歌词 车载蓝牙 AVRCP"
     case mv = "多平台 MV 视频"
     case localMusic = "本地音乐库"
     case playlists = "本地歌单"
@@ -55,7 +56,7 @@ enum FeatureControl: String, CaseIterable {
     static let modes: [Self] = [.enhanced, .power]
     static let groups: [Group] = {
         var sound: [Self] = [.gapless, .autoMix, .chorus, .effects, .simpleEQ, .stems]
-        var lyrics: [Self] = [.verbatim, .folia, .mv]
+        var lyrics: [Self] = [.verbatim, .folia, .bluetoothLyrics, .mv]
         var layout: [Self] = [.navigation, .reading, .ambient, .recenter]
         #if os(macOS)
         lyrics.insert(.desktop, at: 2)

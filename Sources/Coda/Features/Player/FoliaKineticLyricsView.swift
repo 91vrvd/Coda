@@ -769,6 +769,7 @@ struct FoliaSeamlessStageView: View {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     stageController.isImmersive = false
                     settings.foliaKineticLyricsEnabled = false
+                    castServer.handleExitedFoliaView()
                 }
             } label: {
                 HStack(spacing: 4) {

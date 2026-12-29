@@ -170,6 +170,128 @@ final class AudioFileStreamProcessor {
         }
         self.inputFormat = inputFormat
         assignMagicCookieToConverterIfNeeded()
+        configureSurroundDownmixIfNeeded()
+    }
+
+    /// Standard multi-channel fallback layout when a surround stream (e.g. 5.1/7.1 FLAC or Atmos)
+    /// does not expose a concrete `AudioChannelLayout` via `AudioFileStream`.
+    nonisolated static func fallbackInputChannelLayoutTag(
+        channels: UInt32,
+        formatID: AudioFormatID
+    ) -> AudioChannelLayoutTag {
+        let isAAC = formatID == kAudioFormatMPEG4AAC
+            || formatID == kAudioFormatMPEG4AAC_HE
+            || formatID == kAudioFormatMPEG4AAC_HE_V2
+        switch channels {
+        case 3:
+            return isAAC ? kAudioChannelLayoutTag_MPEG_3_0_B : kAudioChannelLayoutTag_MPEG_3_0_A
+        case 4:
+            return kAudioChannelLayoutTag_Quadraphonic
+        case 5:
+            return isAAC ? kAudioChannelLayoutTag_MPEG_5_0_D : kAudioChannelLayoutTag_MPEG_5_0_A
+        case 6:
+            // FLAC/WAV/AC-3/E-AC-3 use L,R,C,LFE,Ls,Rs (`MPEG_5_1_A`); AAC uses C,L,R,Ls,Rs,LFE (`MPEG_5_1_D`).
+            return isAAC ? kAudioChannelLayoutTag_MPEG_5_1_D : kAudioChannelLayoutTag_MPEG_5_1_A
+        case 7:
+            return kAudioChannelLayoutTag_MPEG_6_1_A
+        case 8:
+            return isAAC ? kAudioChannelLayoutTag_MPEG_7_1_B : kAudioChannelLayoutTag_MPEG_7_1_C
+        default:
+            return kAudioChannelLayoutTag_DiscreteInOrder | channels
+        }
+    }
+
+    /// Configures proper ITU-R BS.775 stereo downmixing on CoreAudio's `AudioConverter` whenever
+    /// decoding multi-channel surround streams (>2ch, such as KuGou/QQ 5.1 Atmos FLAC / E-AC-3)
+    /// into Coda's 2-channel stereo output.
+    ///
+    /// Without `kAudioConverterInputChannelLayout` + `kAudioConverterOutputChannelLayout` +
+    /// `kAudioConverterPropertyPerformDownmix = 1`, CoreAudio truncates 6ch→2ch to `[FL, FR]` and
+    /// silently drops Channel 2 (`Center = lead vocal`), making surround songs sound like pure
+    /// instrumental accompaniment with no lead vocals.
+    @discardableResult
+    nonisolated static func configureSurroundDownmix(
+        converter: AudioConverterRef,
+        inputFormat: AudioStreamBasicDescription,
+        outputFormat: AudioStreamBasicDescription,
+        fileStream: AudioFileStreamID?
+    ) -> Bool {
+        guard inputFormat.mChannelsPerFrame > outputFormat.mChannelsPerFrame,
+              outputFormat.mChannelsPerFrame == 2,
+              inputFormat.mChannelsPerFrame > 2 else {
+            return false
+        }
+
+        var inputLayoutApplied = false
+        if let fileStream {
+            var layoutSize: UInt32 = 0
+            if AudioFileStreamGetPropertyInfo(fileStream, kAudioFileStreamProperty_ChannelLayout, &layoutSize, nil) == noErr,
+               layoutSize >= UInt32(MemoryLayout<AudioChannelLayout>.size) {
+                var raw = [UInt8](repeating: 0, count: Int(layoutSize))
+                if AudioFileStreamGetProperty(fileStream, kAudioFileStreamProperty_ChannelLayout, &layoutSize, &raw) == noErr {
+                    let tag = raw.withUnsafeBytes { $0.load(as: AudioChannelLayout.self).mChannelLayoutTag }
+                    let isDiscrete = (tag & 0xFFFF0000) == kAudioChannelLayoutTag_DiscreteInOrder
+                    let isUnknown = (tag & 0xFFFF0000) == kAudioChannelLayoutTag_Unknown
+                    if !isDiscrete && !isUnknown {
+                        if AudioConverterSetProperty(converter, kAudioConverterInputChannelLayout, layoutSize, &raw) == noErr {
+                            inputLayoutApplied = true
+                        }
+                    }
+                }
+            }
+        }
+
+        if !inputLayoutApplied {
+            let tag = fallbackInputChannelLayoutTag(
+                channels: inputFormat.mChannelsPerFrame,
+                formatID: inputFormat.mFormatID
+            )
+            var fallbackLayout = AudioChannelLayout(
+                mChannelLayoutTag: tag,
+                mChannelBitmap: [],
+                mNumberChannelDescriptions: 0,
+                mChannelDescriptions: AudioChannelDescription()
+            )
+            let status = AudioConverterSetProperty(
+                converter,
+                kAudioConverterInputChannelLayout,
+                UInt32(MemoryLayout<AudioChannelLayout>.size),
+                &fallbackLayout
+            )
+            inputLayoutApplied = (status == noErr)
+        }
+
+        var stereoOutLayout = AudioChannelLayout(
+            mChannelLayoutTag: kAudioChannelLayoutTag_Stereo,
+            mChannelBitmap: [],
+            mNumberChannelDescriptions: 0,
+            mChannelDescriptions: AudioChannelDescription()
+        )
+        let outStatus = AudioConverterSetProperty(
+            converter,
+            kAudioConverterOutputChannelLayout,
+            UInt32(MemoryLayout<AudioChannelLayout>.size),
+            &stereoOutLayout
+        )
+
+        var performDownmix: UInt32 = 1
+        let dmixStatus = AudioConverterSetProperty(
+            converter,
+            kAudioConverterPropertyPerformDownmix,
+            UInt32(MemoryLayout<UInt32>.size),
+            &performDownmix
+        )
+        return inputLayoutApplied && outStatus == noErr && dmixStatus == noErr
+    }
+
+    private func configureSurroundDownmixIfNeeded() {
+        guard let converter = audioConverter else { return }
+        _ = Self.configureSurroundDownmix(
+            converter: converter,
+            inputFormat: inputFormat,
+            outputFormat: outputAudioFormat,
+            fileStream: audioFileStream
+        )
     }
 
     private func assignMagicCookieToConverterIfNeeded() {
@@ -219,6 +341,8 @@ final class AudioFileStreamProcessor {
             processFileFormat(fileStream: fileStream)
         case kAudioFileStreamProperty_DataFormat:
             processDataFormat(entry: entry, fileStream: fileStream)
+        case kAudioFileStreamProperty_ChannelLayout:
+            configureSurroundDownmixIfNeeded()
         case kAudioFileStreamProperty_AudioDataByteCount:
             processDataByteCount(entry: entry, fileStream: fileStream)
         case kAudioFileStreamProperty_AudioDataPacketCount:
@@ -229,6 +353,7 @@ final class AudioFileStreamProcessor {
             processPacketTableInfo(entry: entry, fileStream: fileStream)
             // check converter for discontinuous stream
             assignMagicCookieToConverterIfNeeded()
+            configureSurroundDownmixIfNeeded()
             processPacketUpperBoundAndMaxPacketSize(entry: entry, fileStream: fileStream)
             processReadyToProducePackets(entry: entry, fileStream: fileStream)
         case kAudioFileStreamProperty_FormatList:

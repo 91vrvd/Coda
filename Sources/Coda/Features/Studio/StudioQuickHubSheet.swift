@@ -320,8 +320,13 @@ struct StudioQuickHubSheet: View {
                     }
                     .tint(Theme.accent)
 
-                    Toggle(isOn: $settings.carBluetoothLyricsEnabled) {
-                        Label("车载蓝牙歌词", systemImage: "car.fill")
+                    Toggle(isOn: $settings.bluetoothDeviceLyricsEnabled) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("蓝牙设备显示歌词", systemImage: "car.fill")
+                            Text("关闭后连蓝牙车机仅显真实歌名与艺人，不发送 AVRCP 歌词")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .tint(Theme.accent)
 
