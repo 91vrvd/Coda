@@ -348,7 +348,7 @@ struct IOSMiniPlayerBar: View {
                 subtitleFont: presentation.isInline ? .caption2 : .caption,
                 titleColor: ink ?? .primary,
                 fallbackSubtitleColor: ink.map { $0.opacity(0.6) } ?? .secondary,
-                lyricColor: Theme.accent
+                lyricColor: prefs.resolvedLiveLyricColor(fallbackPrimary: ink ?? .primary)
             )
         }
         .contentShape(Rectangle())

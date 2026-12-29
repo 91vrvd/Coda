@@ -2,18 +2,18 @@
   "name": "Coda",
   "subtitle": "Coda 7obu 增强版 · Native music client",
   "description": "Coda 是独立维护的原生音乐客户端，应用不内置任何音乐平台，平台与音源由用户自行安装的第三方插件提供。iOS IPA 未签名，需通过适用的侧载签名工具安装。\n\nAn independently maintained native music client. No music service is built in; services and audio sources come from third-party plugins you install yourself. The iOS IPA requires signing before installation.",
-  "iconURL": "https://raw.githubusercontent.com/Wow-CaiCai/Coda/main/docs/assets/icon.png",
-  "website": "https://github.com/Wow-CaiCai/Coda",
+  "iconURL": "https://raw.githubusercontent.com/91vrvd/Coda/main/docs/assets/icon.png",
+  "website": "https://github.com/91vrvd/Coda",
   "tintColor": "#EC4949",
   "featuredApps": ["wow.caicai.coda"],
   "apps": [
     {
       "name": "Coda",
       "bundleIdentifier": "wow.caicai.coda",
-      "developerName": "Wow-CaiCai",
+      "developerName": "91vrvd",
       "subtitle": "Coda 7obu 增强版 · Native music client",
       "localizedDescription": "原生播放、歌词与歌单管理。在「设置 › 插件」安装插件后接入音乐平台，可用功能由插件决定。安装前需对 IPA 签名。\n\nNative playback, lyrics and playlists. Add plugins in Settings to connect music services; available features depend on the plugin. Sign the IPA with an applicable sideloading tool before installation.",
-      "iconURL": "https://raw.githubusercontent.com/Wow-CaiCai/Coda/main/docs/assets/icon.png",
+      "iconURL": "https://raw.githubusercontent.com/91vrvd/Coda/main/docs/assets/icon.png",
       "tintColor": "#EC4949",
       "category": "entertainment",
       "versions": [
@@ -23,8 +23,8 @@
           "marketingVersion": "1.7.1",
           "date": "2026-12-29",
           "localizedDescription": "# Coda 7obu 增强版 v1.7.1（Build 139 · 社区修复、车机互联与新功能）\n\n本次更新集中修复了 GitHub 社区提交的 16 项问题与建议，并合入 **Folia 车机免二次操作自动互联互控**、**蓝牙设备显示歌词独立开关（关闭清残留）**与 **5.1/7.1 全景声主唱还原下混**（Build `139`）：\n\n### 一、车载互联与音频核心新增\n- **Folia 车机免二次操作自动互联与双向互控**：首次配对后，连接车载蓝牙 / Wi-Fi / 热点即可自动重连车机舞台，实时同步播放、进度、切歌、歌词与音效参数，并支持车机端反向控歌；车机方向盘暂停不会在接挂电话后误触发耳返自动续播。\n- **蓝牙设备显示歌词独立开关（关闭自动清残留）**：可在设置与快捷中心一键关闭车载/蓝牙歌词，关闭时自动清除残留歌词行并恢复真歌名。\n- **5.1 / 7.1 全景声主唱还原下混**：修复多声道全景声歌曲在立体声耳机/车机下中置主唱丢失或过小的问题。\n\n### 二、功能新增与体验优化\n- **音乐库 `...` 管理歌单与分区显示（#53）**：新增 `LibraryVisibilitySheet`，可一键隐藏/显示歌单、网易云播客、收藏专辑、最近播放整个分区，或逐个勾选单个歌单与电台。\n- **歌单 / 我喜欢内直点红星取消喜欢（#60）**：曲目行右侧红星改为可点击按钮（不误触播歌），长按菜单同步补齐「喜欢 / 取消喜欢」。\n- **播放界面歌曲过渡快捷切换（#58）**：底部功能栏与 `...` 菜单新增「歌曲过渡」，一键切换 关闭 / 无间隙 / AutoMix 智能混音 / 固定交叉淡化，并修复切换模式或时长未即时重规划下一首的问题。\n- **音质悬浮栏显示各档位体积（#55）**：点击音质徽章弹出紧凑悬浮栏，展示当前音源全部档位与真实/估算 MB 大小，底部一键进入「切换音源」。\n\n### 三、12 项社区 Bug 修复\n- **#54 iOS 16 巨魔桌面小组件不显示**：将 `CodaWidget` 最低部署目标由 `17.0` 降至 `16.0`，补齐 iOS 16 `coda-widget://` 动作回调并在打包脚本中强制校验 `MinimumOSVersion` 与 Mach-O `minos`。\n- **#64 iOS 16.4 Folia 动态歌词卡一句**：改为监听真实 `UIApplication` 前后台状态并修复省电模式/减弱动态效果下歌词停止推进的问题。\n- **#67 iOS 16 下载与复制链接闪退**：菜单/弹窗内的提示与跳转统一延迟至下一 RunLoop 帧执行，精简菜单结构与重复监听，修复「更多」页双层 sheet 冲突、复制空链接与硬编码网易云地址。\n- **#61 微信聊天拍照发送后不自动续播**：中断恢复全程保活 `UIBackgroundTask`，激活音频失败自动退避重试，同时严格保留语音输入共存护栏。\n- **#66 Cover Flow 播放中滑动自动切歌**：默认关闭「滑动停稳自动切歌」（还原原版浏览手感），并在「功能控制」页补充独立开关。\n- **#65 浅色主题状态栏不变色**：将 `.preferredColorScheme` 提至根部，补齐 `.toolbarColorScheme` 并在激活/切换主题/退出播放页时递归刷新状态栏。\n- **#63 歌词滑动粘滞与误触切歌**：移除抢手势的长按识别（改用原生 `.contextMenu`），新增滚动与惯性减速防误触冷却。\n- **#62 Safari 极简胶囊底栏不灵敏**：禁止跑马灯宿主吞触摸，拖拽改为全局坐标 `.simultaneousGesture` 并锁定初始折叠状态，补充速度阈值、下滑收缩并放大折叠态热区。\n- **#59 首页「专属精选推荐小方块模式」滑动跳动与卡顿**：将嵌套 `LazyVGrid` 替换为定高 3 列网格、移除单卡离屏重绘，并将漫游卡片与每秒进度刷新隔离。\n- **#56 汽水音乐歌单部分歌曲无封面**：扩展字节/汽水 CDN 白名单并保护带签名参数链接不被注入 `&param=`，增加过期链接检测、回源刷新与 iTunes 封面兜底。\n- **#52 音乐库隐藏歌单与电台失效**：在默认合并布局、平台子页、侧栏、封面墙和播客分区页统一过滤隐藏项并补齐实时监听。\n- **#57 汽水听歌时长同步说明与宿主就绪**：汽水「最近播放」接口不含精确时长字段，已诚实降级不伪造；宿主 `PlatformCloudSyncManager` 已改为动态检测 `reports@1.reportPlayback` 并补齐 `.playbackLog` 离线补传。\n\n---\n\n### 合规与安装提示\n- 本公开版严格遵循 AGPL-3.0，**零内置第三方插件（`.codaplugin`）、零自定义音源脚本（`LX*.json`）、零硬编码密钥、零影视模块**。\n- **Mac**：下载 `Coda-1.7.1-macOS-Universal.zip`，解压拖入「应用程序」覆盖即可（Apple 芯片 / Intel 通用）。\n- **iPhone / iPad**：下载 `Coda-1.7.1-iOS.ipa`（未签名，内置 iOS 16+ 桌面小组件并内嵌 `group.wow.caicai.coda`）。侧载签名时**请勿开启「移除 embedded / Remove extensions」**，或通过 AltStore / SideStore 添加 `altstore.json` 源覆盖更新（数据不会丢失）。\n- 遇到任何 Bug 或建议，欢迎前往 [GitHub Issues](https://github.com/91vrvd/Coda/issues) 反馈！",
-          "downloadURL": "https://github.com/Wow-CaiCai/Coda/releases/download/v1.7.1/Coda-1.7.1-iOS.ipa",
-          "size": 26903270,
+          "downloadURL": "https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-iOS.ipa",
+          "size": 26939949,
           "minOSVersion": "16.0"
         }
       ],

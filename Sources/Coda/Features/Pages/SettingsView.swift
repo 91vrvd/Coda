@@ -682,6 +682,10 @@ private struct GeneralSettingsPage: View {
                             detail: "在迷你播放条中显示当前这一句歌词。",
                             isOn: $settings.appleMusicBarLiveLyricsEnabled
                         )
+
+                        if settings.appleMusicBarLiveLyricsEnabled {
+                            BottomBarLyricColorPickerRow(settings: settings)
+                        }
                     } header: {
                         Text("底部栏与手势")
                     } footer: {
@@ -1285,3 +1289,118 @@ private struct FeatureControlsSummaryBadge: View {
             }
     }
 }
+
+#if os(iOS)
+private struct BottomBarLyricColorPickerRow: View {
+    @ObservedObject var settings: SettingsManager
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var customColorBinding: Binding<Color> {
+        Binding(
+            get: {
+                if let rgb = BottomBarLyricColorPreset.parseHexRGB(settings.bottomBarLiveLyricCustomHex) {
+                    return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+                }
+                return Theme.accent
+            },
+            set: { newColor in
+                let ui = UIColor(newColor)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                if ui.getRed(&r, green: &g, blue: &b, alpha: &a) {
+                    settings.bottomBarLiveLyricCustomHex = BottomBarLyricColorPreset.formatHexRGB(
+                        red: Double(r),
+                        green: Double(g),
+                        blue: Double(b)
+                    )
+                    settings.bottomBarLiveLyricColorPreset = .custom
+                }
+            }
+        )
+    }
+
+    private var previewColor: Color {
+        settings.bottomBarLiveLyricColorPreset.resolvedColor(
+            customHex: settings.bottomBarLiveLyricCustomHex,
+            fallbackPrimary: .primary
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("底栏歌词颜色")
+                    .font(Theme.Typography.body)
+                Spacer()
+                Text(settings.bottomBarLiveLyricColorPreset == .custom
+                     ? "自定义 \(settings.bottomBarLiveLyricCustomHex)"
+                     : settings.bottomBarLiveLyricColorPreset.title)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 7), spacing: 8) {
+                ForEach(BottomBarLyricColorPreset.selectableSwatches) { preset in
+                    let isSelected = settings.bottomBarLiveLyricColorPreset == preset
+                    let fill = preset.swatchColor(
+                        customHex: settings.bottomBarLiveLyricCustomHex,
+                        colorScheme: colorScheme
+                    )
+                    let checkColor: Color = (preset == .white || (preset == .auto && colorScheme == .dark)) ? .black : .white
+                    Button {
+                        settings.bottomBarLiveLyricColorPreset = preset
+                    } label: {
+                        VStack(spacing: 4) {
+                            ZStack {
+                                Circle()
+                                    .fill(fill)
+                                    .frame(width: 26, height: 26)
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.primary.opacity(0.22), lineWidth: 1)
+                                    )
+                                if isSelected {
+                                    Circle()
+                                        .strokeBorder(Theme.accent, lineWidth: 2)
+                                        .frame(width: 32, height: 32)
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: 11, weight: .bold))
+                                        .foregroundStyle(checkColor)
+                                }
+                            }
+                            .frame(width: 34, height: 34)
+                            Text(preset.title)
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("底栏歌词颜色：\(preset.title)")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                }
+            }
+
+            ColorPicker("自定义颜色", selection: customColorBinding, supportsOpacity: false)
+                .font(Theme.Typography.secondary)
+
+            HStack(spacing: 8) {
+                Image(systemName: "music.note")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("预览：这是一句底栏实时同步歌词")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(previewColor)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+                Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
+                in: Capsule()
+            )
+        }
+        .padding(.vertical, 4)
+    }
+}
+#endif

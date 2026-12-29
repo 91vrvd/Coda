@@ -109,4 +109,214 @@ struct CodaV171RegressionTests {
         #expect(!s.showLibraryPodcastsSection)
         #expect(!s.showLibraryAlbumsSection)
     }
+
+    @Test("Safari compact bottom bar swipe-up always opens Search even while playing")
+    func safariCapsuleSwipeUpAlwaysOpensSearch() {
+        #expect(SafariCapsuleSwipePolicy.swipeUpHint(reachedThreshold: false) == "上划进入探索")
+        #expect(SafariCapsuleSwipePolicy.swipeUpHint(reachedThreshold: true) == "松手进入探索")
+
+        for hasTrack in [false, true] {
+            #expect(
+                SafariCapsuleSwipePolicy.resolveEndAction(
+                    dx: 0,
+                    dy: -34,
+                    predictedX: 0,
+                    predictedY: -40,
+                    scrollCollapseEnabled: true,
+                    swipeToSkipEnabled: true,
+                    hasCurrentTrack: hasTrack
+                ) == .openSearch
+            )
+            #expect(
+                SafariCapsuleSwipePolicy.resolveEndAction(
+                    dx: 4,
+                    dy: -16,
+                    predictedX: 6,
+                    predictedY: -72,
+                    scrollCollapseEnabled: true,
+                    swipeToSkipEnabled: true,
+                    hasCurrentTrack: hasTrack
+                ) == .openSearch
+            )
+        }
+
+        #expect(
+            SafariCapsuleSwipePolicy.resolveEndAction(
+                dx: 0,
+                dy: 36,
+                predictedX: 0,
+                predictedY: 42,
+                scrollCollapseEnabled: true,
+                swipeToSkipEnabled: true,
+                hasCurrentTrack: true
+            ) == .collapseBar
+        )
+        #expect(
+            SafariCapsuleSwipePolicy.resolveEndAction(
+                dx: 0,
+                dy: 36,
+                predictedX: 0,
+                predictedY: 42,
+                scrollCollapseEnabled: false,
+                swipeToSkipEnabled: true,
+                hasCurrentTrack: true
+            ) == nil
+        )
+
+        #expect(
+            SafariCapsuleSwipePolicy.resolveEndAction(
+                dx: -40,
+                dy: 2,
+                predictedX: -80,
+                predictedY: 4,
+                scrollCollapseEnabled: true,
+                swipeToSkipEnabled: true,
+                hasCurrentTrack: true
+            ) == .nextTrack
+        )
+        #expect(
+            SafariCapsuleSwipePolicy.resolveEndAction(
+                dx: 40,
+                dy: -2,
+                predictedX: 80,
+                predictedY: -4,
+                scrollCollapseEnabled: true,
+                swipeToSkipEnabled: true,
+                hasCurrentTrack: true
+            ) == .previousTrack
+        )
+        #expect(
+            SafariCapsuleSwipePolicy.resolveEndAction(
+                dx: -40,
+                dy: 0,
+                predictedX: -80,
+                predictedY: 0,
+                scrollCollapseEnabled: true,
+                swipeToSkipEnabled: true,
+                hasCurrentTrack: false
+            ) == nil
+        )
+    }
+
+    @Test("IOSBottomBarLayoutPlan resolves custom and native modes accurately across iOS versions")
+    func iosBottomBarLayoutPlanMatrix() {
+        let ios26AMSymmetric = IOSBottomBarLayoutPlan.resolve(
+            style: .appleMusicCollapsible,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: true,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: true,
+            isPhone: true,
+            isPhoneLandscape: false
+        )
+        #expect(ios26AMSymmetric.usesCustomBottomBar)
+        #expect(ios26AMSymmetric.hidesNativeTabBar)
+        #expect(!ios26AMSymmetric.enablesNativeMiniPlayerAccessory)
+        #expect(!ios26AMSymmetric.enablesNativeScrollMinimize)
+        #expect(ios26AMSymmetric.rendersAppleMusicCollapsibleBar)
+        #expect(!ios26AMSymmetric.rendersSafariCompactBar)
+        #expect(ios26AMSymmetric.customBottomBarClearance == 126)
+
+        let ios26AMNative = IOSBottomBarLayoutPlan.resolve(
+            style: .appleMusicCollapsible,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: false,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: true,
+            isPhone: true,
+            isPhoneLandscape: false
+        )
+        #expect(!ios26AMNative.usesCustomBottomBar)
+        #expect(!ios26AMNative.hidesNativeTabBar)
+        #expect(ios26AMNative.enablesNativeMiniPlayerAccessory)
+        #expect(ios26AMNative.enablesNativeScrollMinimize)
+        #expect(!ios26AMNative.rendersAppleMusicCollapsibleBar)
+
+        let ios16AM = IOSBottomBarLayoutPlan.resolve(
+            style: .appleMusicCollapsible,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: false,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: false,
+            isPhone: true,
+            isPhoneLandscape: false
+        )
+        #expect(ios16AM.usesCustomBottomBar)
+        #expect(ios16AM.rendersAppleMusicCollapsibleBar)
+
+        let ios26Safari = IOSBottomBarLayoutPlan.resolve(
+            style: .safariCompact,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: false,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: true,
+            isPhone: true,
+            isPhoneLandscape: false
+        )
+        #expect(ios26Safari.hidesNativeTabBar)
+        #expect(ios26Safari.rendersSafariCompactBar)
+        #expect(ios26Safari.customBottomBarClearance == 74)
+
+        let landscape = IOSBottomBarLayoutPlan.resolve(
+            style: .appleMusicCollapsible,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: true,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: true,
+            isPhone: true,
+            isPhoneLandscape: true
+        )
+        #expect(!landscape.usesCustomBottomBar)
+        #expect(!landscape.rendersAppleMusicCollapsibleBar)
+        #expect(!landscape.rendersSafariCompactBar)
+
+        let native = IOSBottomBarLayoutPlan.resolve(
+            style: .native,
+            enhancedFeaturesEnabled: true,
+            symmetricCollapse: true,
+            scrollCollapseEnabled: true,
+            isIOS26OrLater: true,
+            isPhone: true,
+            isPhoneLandscape: false
+        )
+        #expect(!native.usesCustomBottomBar)
+        #expect(!native.rendersAppleMusicCollapsibleBar)
+        #expect(!native.rendersSafariCompactBar)
+    }
+
+    @Test("BottomBarLyricColorPreset parses/formats hex and persists settings")
+    @MainActor func bottomBarLyricColorPresetAndPersistence() throws {
+        #expect(BottomBarLyricColorPreset.allCases == [.accent, .auto, .black, .white, .red, .green, .blue, .custom])
+        let rgb = try #require(BottomBarLyricColorPreset.parseHexRGB("#00FF88"))
+        #expect(BottomBarLyricColorPreset.formatHexRGB(red: rgb.red, green: rgb.green, blue: rgb.blue) == "#00FF88")
+        let noHash = try #require(BottomBarLyricColorPreset.parseHexRGB("112233"))
+        #expect(BottomBarLyricColorPreset.formatHexRGB(red: noHash.red, green: noHash.green, blue: noHash.blue) == "#112233")
+        #expect(BottomBarLyricColorPreset.parseHexRGB("invalid") == nil)
+        #expect(BottomBarLyricColorPreset.parseHexRGB("#12345") == nil)
+
+        let s = SettingsManager.shared
+        let prevPreset = s.bottomBarLiveLyricColorPreset
+        let prevHex = s.bottomBarLiveLyricCustomHex
+        defer {
+            s.bottomBarLiveLyricColorPreset = prevPreset
+            s.bottomBarLiveLyricCustomHex = prevHex
+        }
+        s.bottomBarLiveLyricCustomHex = "#00FF88"
+        s.bottomBarLiveLyricColorPreset = .custom
+        #expect(s.bottomBarLiveLyricColorPreset == .custom)
+        #expect(s.bottomBarLiveLyricCustomHex == "#00FF88")
+    }
+
+    @Test("SafariBarScrollCollapsePolicy.syncAnchor preserves collapsed state across scroll containers")
+    func scrollCollapsePolicySyncAnchor() {
+        var policy = SafariBarScrollCollapsePolicy()
+        let first = policy.update(relativeOffsetY: 50, isUserInteracting: true)
+        #expect(first)
+        policy.syncAnchor(relativeOffsetY: 120, collapsed: true)
+        #expect(policy.isCollapsed)
+        let second = policy.update(relativeOffsetY: 140, isUserInteracting: true)
+        #expect(second)
+        policy.syncAnchor(relativeOffsetY: 4, collapsed: true)
+        #expect(!policy.isCollapsed)
+    }
 }

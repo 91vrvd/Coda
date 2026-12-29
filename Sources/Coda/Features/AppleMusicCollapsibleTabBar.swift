@@ -124,13 +124,15 @@ struct AppleMusicCollapsibleTabBar: View {
 
             GeometryReader { geo in
                 let totalWidth = max(240, geo.size.width)
-                let rightDiameter: CGFloat = isCollapsed ? collapsedRowHeight : expandedTabHeight
+                let rightExpandedWidth: CGFloat = 68
+                let rightWidth: CGFloat = isCollapsed ? collapsedRowHeight : rightExpandedWidth
+                let rightHeight: CGFloat = isCollapsed ? collapsedRowHeight : expandedTabHeight
                 let leftCollapsedWidth: CGFloat = collapsedRowHeight
-                let leftExpandedWidth = max(160, totalWidth - expandedTabHeight - sideGap)
+                let leftExpandedWidth = max(160, totalWidth - rightExpandedWidth - sideGap)
                 let leftWidth: CGFloat = isCollapsed ? leftCollapsedWidth : leftExpandedWidth
                 let leftHeight: CGFloat = isCollapsed ? collapsedRowHeight : expandedTabHeight
 
-                let miniCollapsedWidth = max(140, totalWidth - leftCollapsedWidth - rightDiameter - sideGap * 2)
+                let miniCollapsedWidth = max(140, totalWidth - leftCollapsedWidth - rightWidth - sideGap * 2)
                 let miniWidth: CGFloat = isCollapsed ? miniCollapsedWidth : totalWidth
                 let miniHeight: CGFloat = isCollapsed ? collapsedRowHeight : expandedMiniHeight
                 // When expanded, mini player sits directly above the tab row (`-(56 + 10)`).
@@ -148,11 +150,11 @@ struct AppleMusicCollapsibleTabBar: View {
 
                         Spacer(minLength: 0)
 
-                        // 2. Bottom-trailing anchored Library circle (`音乐库`)
-                        libraryCircleButton(diameter: rightDiameter)
+                        // 2. Bottom-trailing anchored Library button (`音乐库` capsule ↔ circle)
+                        libraryCircleButton(width: rightWidth, height: rightHeight)
                             .zIndex(3)
                     }
-                    .frame(width: totalWidth, height: max(leftHeight, rightDiameter), alignment: .bottom)
+                    .frame(width: totalWidth, height: max(leftHeight, rightHeight), alignment: .bottom)
 
                     // 3. Continuous floating mini-player capsule (strictly sized to `miniWidth × miniHeight`)
                     continuousMiniPlayer(width: miniWidth, height: miniHeight)
@@ -235,9 +237,9 @@ struct AppleMusicCollapsibleTabBar: View {
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.09), radius: 12, y: 5)
     }
 
-    // MARK: - 2. Anchored Trailing Library Orb
+    // MARK: - 2. Anchored Trailing Library Button (`音乐库` Capsule ↔ Circle)
 
-    private func libraryCircleButton(diameter: CGFloat) -> some View {
+    private func libraryCircleButton(width: CGFloat, height: CGFloat) -> some View {
         let isSelected = selectedTab == .library
         return Button {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
@@ -248,18 +250,26 @@ struct AppleMusicCollapsibleTabBar: View {
                 selectedTab = .library
             }
         } label: {
-            Image(uiImage: LibraryStackIcon.tabBarImage)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(isSelected ? Theme.accent : .primary.opacity(0.86))
-                .frame(width: diameter, height: diameter)
-                .modifier(FloatingGlassSurface(shape: Circle(), interactive: true))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.09), radius: 10, y: 4)
+            VStack(spacing: isCollapsed ? 0 : 2.5) {
+                Image(uiImage: LibraryStackIcon.tabBarImage)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: isCollapsed ? 21 : 20, height: isCollapsed ? 21 : 20)
+                if !isCollapsed {
+                    Text("音乐库")
+                        .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .transition(.opacity.combined(with: .scale(scale: 0.75)))
+                }
+            }
+            .foregroundStyle(isSelected ? Theme.accent : .primary.opacity(0.86))
+            .frame(width: width, height: height)
+            .modifier(FloatingGlassSurface(shape: Capsule(), interactive: true))
+            .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.09), radius: 10, y: 4)
         }
         .buttonStyle(.plain)
-        .blocksTouchPassThrough(in: Circle())
+        .blocksTouchPassThrough(in: Capsule())
         .accessibilityLabel("音乐库")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -287,7 +297,7 @@ struct AppleMusicCollapsibleTabBar: View {
                 subtitleFont: .caption,
                 titleColor: .primary,
                 fallbackSubtitleColor: .secondary,
-                lyricColor: Theme.accent
+                lyricColor: prefs.resolvedLiveLyricColor(fallbackPrimary: .primary)
             )
 
             HStack(spacing: isCollapsed ? 0 : 2) {
@@ -371,7 +381,7 @@ struct AppleMusicCollapsibleTabBar: View {
     }
 
     private var miniPlayerGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
@@ -390,6 +400,14 @@ struct AppleMusicCollapsibleTabBar: View {
                 // Upward swipe expands Now Playing immediately.
                 if (dy < -24 || predictedY < -64) && abs(dy) > abs(dx) * 0.85 {
                     openNowPlaying()
+                    return
+                }
+
+                // Downward swipe collapses the expanded two-row bar into a single sleek row.
+                if !isCollapsed && prefs.safariBarScrollCollapseEnabled
+                    && (dy > 26 || predictedY > 60) && abs(dy) > abs(dx) * 0.85 {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    scrollController.collapse()
                     return
                 }
 

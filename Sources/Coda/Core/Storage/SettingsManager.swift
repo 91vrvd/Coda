@@ -451,6 +451,80 @@ enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Color preset for the live synced lyric line displayed inside the bottom mini-player bar.
+enum BottomBarLyricColorPreset: String, CaseIterable, Identifiable, Codable, Sendable {
+    case accent
+    case auto
+    case black
+    case white
+    case red
+    case green
+    case blue
+    case custom
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .accent: return "默认"
+        case .auto: return "自适应"
+        case .black: return "黑色"
+        case .white: return "白色"
+        case .red: return "红色"
+        case .green: return "绿色"
+        case .blue: return "蓝色"
+        case .custom: return "自定义"
+        }
+    }
+
+    static let selectableSwatches: [BottomBarLyricColorPreset] = [
+        .accent, .black, .white, .red, .green, .blue, .auto
+    ]
+
+    static func parseHexRGB(_ raw: String) -> (red: Double, green: Double, blue: Double)? {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("#") { trimmed.removeFirst() }
+        guard trimmed.count == 6, let value = UInt64(trimmed, radix: 16) else { return nil }
+        let r = Double((value >> 16) & 0xFF) / 255.0
+        let g = Double((value >> 8) & 0xFF) / 255.0
+        let b = Double(value & 0xFF) / 255.0
+        return (r, g, b)
+    }
+
+    static func formatHexRGB(red: Double, green: Double, blue: Double) -> String {
+        let r = max(0, min(255, Int((red * 255.0).rounded())))
+        let g = max(0, min(255, Int((green * 255.0).rounded())))
+        let b = max(0, min(255, Int((blue * 255.0).rounded())))
+        return String(format: "#%02X%02X%02X", r, g, b)
+    }
+
+    func resolvedColor(customHex: String, fallbackPrimary: Color = .primary) -> Color {
+        switch self {
+        case .accent: return Theme.accent
+        case .auto: return fallbackPrimary
+        case .black: return .black
+        case .white: return .white
+        case .red: return Color(red: 0.94, green: 0.27, blue: 0.27)
+        case .green: return Color(red: 0.16, green: 0.72, blue: 0.38)
+        case .blue: return Color(red: 0.16, green: 0.49, blue: 0.96)
+        case .custom:
+            if let rgb = Self.parseHexRGB(customHex) {
+                return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
+            }
+            return Theme.accent
+        }
+    }
+
+    func swatchColor(customHex: String, colorScheme: ColorScheme) -> Color {
+        switch self {
+        case .auto:
+            return colorScheme == .dark ? .white : .black
+        default:
+            return resolvedColor(customHex: customHex, fallbackPrimary: .primary)
+        }
+    }
+}
+
 /// Visual style of the chorus highlight overlay on the Now Playing progress scrubber (Issue #16).
 enum ChorusHighlightStyle: String, CaseIterable, Identifiable, Sendable {
     case classicRed
@@ -652,6 +726,8 @@ final class SettingsManager: ObservableObject {
         static let showLibraryAlbumsSection = "settings.showLibraryAlbumsSection"
         static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
         static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
+        static let bottomBarLiveLyricColorPreset = "settings.bottomBarLiveLyricColorPreset"
+        static let bottomBarLiveLyricCustomHex = "settings.bottomBarLiveLyricCustomHex"
         static let lockPortraitLyricsControls = "settings.lockPortraitLyricsControls"
         static let chorusHighlightStyle = "settings.chorusHighlightStyle"
         static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
@@ -1522,6 +1598,20 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Selected preset color for real-time synced lyrics in the bottom mini-player bar.
+    @Published var bottomBarLiveLyricColorPreset: BottomBarLyricColorPreset {
+        didSet {
+            UserDefaults.standard.set(bottomBarLiveLyricColorPreset.rawValue, forKey: Keys.bottomBarLiveLyricColorPreset)
+        }
+    }
+
+    /// Hex string (`#RRGGBB`) used when `bottomBarLiveLyricColorPreset == .custom`.
+    @Published var bottomBarLiveLyricCustomHex: String {
+        didSet {
+            UserDefaults.standard.set(bottomBarLiveLyricCustomHex, forKey: Keys.bottomBarLiveLyricCustomHex)
+        }
+    }
+
     /// Keeps Apple Music collapsible bottom bar symmetric (3-piece [Left | Mini | Library]) on iOS 26/27 (default ON; Issue #30).
     @Published var appleMusicBarSymmetricCollapse: Bool {
         didSet {
@@ -2229,6 +2319,14 @@ final class SettingsManager: ObservableObject {
         iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
         appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
         appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
+        bottomBarLiveLyricColorPreset = defaults.string(forKey: Keys.bottomBarLiveLyricColorPreset)
+            .flatMap(BottomBarLyricColorPreset.init(rawValue:)) ?? .accent
+        if let savedHex = defaults.string(forKey: Keys.bottomBarLiveLyricCustomHex),
+           BottomBarLyricColorPreset.parseHexRGB(savedHex) != nil {
+            bottomBarLiveLyricCustomHex = savedHex
+        } else {
+            bottomBarLiveLyricCustomHex = "#FF6B81"
+        }
         appleMusicBarSymmetricCollapse = defaults.object(forKey: Keys.appleMusicBarSymmetricCollapse) as? Bool ?? true
         preferHighestQualityOverSpeed = defaults.object(forKey: Keys.preferHighestQualityOverSpeed) as? Bool ?? true
         mvFeatureEnabled = defaults.object(forKey: Keys.mvFeatureEnabled) as? Bool ?? false

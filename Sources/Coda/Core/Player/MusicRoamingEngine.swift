@@ -522,15 +522,21 @@ final class MusicRoamingEngine: ObservableObject {
                     self.lastEnrichSourceLabel = "\(provider.name) · \(remote.label)"
                     ToastCenter.shared.show("已切到 \(provider.name) · \(remote.label)")
                 } else {
-                    await self.activateLocalFallback(
-                        in: player,
-                        gen: gen,
-                        seed: seed,
-                        queueSnapshot: queueSnapshot,
-                        feedbackSnapshot: feedbackSnapshot,
-                        restrictToProvider: provider,
-                        interruptCurrent: interruptCurrent
-                    )
+                    await AggregateRoamingService.shared.startRoaming(in: player, keepCurrentTrack: !interruptCurrent)
+                    guard self.roamingGeneration == gen, player.playbackMode == .roaming else { return }
+                    if !AggregateRoamingService.shared.isActiveSession {
+                        await self.activateLocalFallback(
+                            in: player,
+                            gen: gen,
+                            seed: seed,
+                            queueSnapshot: queueSnapshot,
+                            feedbackSnapshot: feedbackSnapshot,
+                            restrictToProvider: provider,
+                            interruptCurrent: interruptCurrent
+                        )
+                    } else {
+                        self.lastEnrichSourceLabel = "跨平台聚合漫游"
+                    }
                 }
             }
         }
@@ -546,6 +552,12 @@ final class MusicRoamingEngine: ObservableObject {
         interruptCurrent: Bool
     ) async {
         var candidates = await collectLibraryCandidates(currentQueue: queueSnapshot)
+        let libraryCandidates = candidates.filter { $0.originPlaylistID != "current-queue" }
+        if !libraryCandidates.isEmpty {
+            let queueIDsToAvoid = Set(queueSnapshot.map(\.id)).subtracting(seed.map { [$0.id] } ?? [])
+            let withoutCurrentQueue = libraryCandidates.filter { !queueIDsToAvoid.contains($0.track.id) }
+            candidates = withoutCurrentQueue.isEmpty ? libraryCandidates : withoutCurrentQueue
+        }
         if let restrictToProvider {
             let scoped = candidates.filter { $0.track.provider == restrictToProvider }
             if !scoped.isEmpty { candidates = scoped }

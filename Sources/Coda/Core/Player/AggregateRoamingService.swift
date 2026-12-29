@@ -444,6 +444,12 @@ final class AggregateRoamingService: ObservableObject {
 
     // MARK: - Playback Lifecycle & Streaming Startup
 
+    func isActuallyPlayingRoamingQueue(in player: PlayerService) -> Bool {
+        guard isActiveSession, let current = player.currentTrack else { return false }
+        if sessionTrackIDs.contains(current.id) { return true }
+        return player.queue.contains { sessionTrackIDs.contains($0.id) }
+    }
+
     /// Starts a fresh Cross-Platform Aggregate Roaming session.
     /// Fetches all enabled lanes concurrently; when `keepCurrentTrack == true` and a song is
     /// already playing, replaces only the upcoming queue so playback never interrupts.
@@ -504,9 +510,11 @@ final class AggregateRoamingService: ObservableObject {
                         tracks: seedTracks,
                         source: .daily,
                         context: .fm,
-                        isRecommendation: true
+                        isRecommendation: true,
+                        keepsRoamingSession: true
                     )
                 }
+                player.markAggregateRoamingSessionActive()
             }
         )
 
@@ -550,8 +558,9 @@ final class AggregateRoamingService: ObservableObject {
             if let current = keepingCurrent ?? (keepCurrentTrack ? player.currentTrack : nil) {
                 player.replaceUpcomingQueueForRoaming(keeping: current, upcoming: merged)
             } else {
-                player.play(tracks: merged, source: .daily, context: .fm, isRecommendation: true)
+                player.play(tracks: merged, source: .daily, context: .fm, isRecommendation: true, keepsRoamingSession: true)
             }
+            player.markAggregateRoamingSessionActive()
         } else {
             // Merge all remaining tracks from every lane into the tail after the currently playing song.
             let currentID = player.currentTrack?.id
@@ -1015,7 +1024,7 @@ final class AggregateRoamingService: ObservableObject {
         let fetchPersonalFM: @MainActor () async -> [Track] = {
             guard provider.supports(.personalFM) else { return [] }
             return (try? await MusicProviderContext.scope(provider) {
-                try await MusicLibrary.personalFM()
+                try await MusicLibrary.capability((any PlatformPersonalFM).self).personalFM()
             }) ?? []
         }
 
@@ -1189,7 +1198,7 @@ final class AggregateRoamingService: ObservableObject {
             for _ in 0..<2 {
                 if collected.count >= limit { break }
                 if let batch = try? await MusicProviderContext.scope(provider, {
-                    try await MusicLibrary.personalFM()
+                    try await MusicLibrary.capability((any PlatformPersonalFM).self).personalFM()
                 }), !batch.isEmpty {
                     appendUnique(batch)
                     sourceLabel = "私人 FM"

@@ -1,6 +1,57 @@
 import Combine
 import SwiftUI
 
+struct IOSBottomBarLayoutPlan: Equatable, Sendable {
+    let usesCustomBottomBar: Bool
+    let hidesNativeTabBar: Bool
+    let enablesNativeMiniPlayerAccessory: Bool
+    let enablesNativeScrollMinimize: Bool
+    let rendersSafariCompactBar: Bool
+    let rendersAppleMusicCollapsibleBar: Bool
+    let customBottomBarClearance: CGFloat
+
+    static func resolve(
+        style: IOSBottomBarStyle,
+        enhancedFeaturesEnabled: Bool,
+        symmetricCollapse: Bool,
+        scrollCollapseEnabled: Bool,
+        isIOS26OrLater: Bool,
+        isPhone: Bool,
+        isPhoneLandscape: Bool
+    ) -> IOSBottomBarLayoutPlan {
+        let effectiveStyle: IOSBottomBarStyle = (isPhone && !isPhoneLandscape && enhancedFeaturesEnabled) ? style : .native
+        let usesCustom: Bool
+        switch effectiveStyle {
+        case .native:
+            usesCustom = false
+        case .safariCompact:
+            usesCustom = true
+        case .appleMusicCollapsible:
+            usesCustom = symmetricCollapse || !isIOS26OrLater
+        }
+        let hidesNative = isPhoneLandscape || usesCustom
+        let enablesAccessory = !isPhoneLandscape && !usesCustom
+        let enablesNativeMinimize = effectiveStyle == .appleMusicCollapsible && !usesCustom && scrollCollapseEnabled && !isPhoneLandscape
+        let rendersSafari = !isPhoneLandscape && effectiveStyle == .safariCompact
+        let rendersAM = !isPhoneLandscape && effectiveStyle == .appleMusicCollapsible && usesCustom
+        let clearance: CGFloat
+        switch effectiveStyle {
+        case .native: clearance = 0
+        case .safariCompact: clearance = 74
+        case .appleMusicCollapsible: clearance = usesCustom ? 126 : 0
+        }
+        return IOSBottomBarLayoutPlan(
+            usesCustomBottomBar: usesCustom,
+            hidesNativeTabBar: hidesNative,
+            enablesNativeMiniPlayerAccessory: enablesAccessory,
+            enablesNativeScrollMinimize: enablesNativeMinimize,
+            rendersSafariCompactBar: rendersSafari,
+            rendersAppleMusicCollapsibleBar: rendersAM,
+            customBottomBarClearance: clearance
+        )
+    }
+}
+
 #if os(iOS)
 @MainActor
 private final class IOSRootAccountSession: ObservableObject {
@@ -924,35 +975,30 @@ public struct IOSMainWindow: View {
         return rootSettings.iosBottomBarStyle
     }
 
-    /// On iOS 26+, `.native` uses Apple's native Liquid Glass `TabView`.
-    /// `.appleMusicCollapsible` uses our symmetric 3-piece `[推荐/探索] [迷你播控] [音乐库]` collapsible bar
-    /// by default (`appleMusicBarSymmetricCollapse == true`, Issue #30), or hands off to iOS 26's
-    /// native 2-piece collapse when the user turns symmetric collapse off.
-    /// `.safariCompact` always renders our Safari compact glass capsule across iOS 16–27.
-    private var usesCustomBottomBar: Bool {
-        if activeBottomBarStyle == .safariCompact {
-            return true
-        }
-        if activeBottomBarStyle == .appleMusicCollapsible {
-            if rootSettings.appleMusicBarSymmetricCollapse {
-                return true
-            }
+    private var bottomBarPlan: IOSBottomBarLayoutPlan {
+        let isIOS26: Bool = {
             #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                return false
-            }
+            if #available(iOS 26.0, *) { return true }
             #endif
-            return true
-        }
-        return false
+            return false
+        }()
+        return IOSBottomBarLayoutPlan.resolve(
+            style: rootSettings.iosBottomBarStyle,
+            enhancedFeaturesEnabled: rootSettings.enhancedFeaturesEnabled,
+            symmetricCollapse: rootSettings.appleMusicBarSymmetricCollapse,
+            scrollCollapseEnabled: rootSettings.safariBarScrollCollapseEnabled,
+            isIOS26OrLater: isIOS26,
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            isPhoneLandscape: isPhoneLandscape
+        )
+    }
+
+    private var usesCustomBottomBar: Bool {
+        bottomBarPlan.usesCustomBottomBar
     }
 
     private var customBottomBarClearance: CGFloat {
-        switch activeBottomBarStyle {
-        case .native: return 0
-        case .safariCompact: return 74
-        case .appleMusicCollapsible: return usesCustomBottomBar ? 126 : 0
-        }
+        bottomBarPlan.customBottomBarClearance
     }
 
     /// The app's intended scheme, read on this ancestor so the search-active
@@ -1284,10 +1330,9 @@ public struct IOSMainWindow: View {
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        let shouldMinimizeOnScroll = activeBottomBarStyle == .appleMusicCollapsible
-            && rootSettings.safariBarScrollCollapseEnabled
-            && !isPhoneLandscape
-        let hidesNativeBar = isPhoneLandscape || activeBottomBarStyle == .safariCompact
+        let plan = bottomBarPlan
+        let shouldMinimizeOnScroll = plan.enablesNativeScrollMinimize
+        let hidesNativeBar = plan.hidesNativeTabBar
         return ZStack(alignment: .bottom) {
             iOS26TabView
                 .tabBarMinimizeBehavior(shouldMinimizeOnScroll ? .onScrollDown : .never)
@@ -1296,13 +1341,24 @@ public struct IOSMainWindow: View {
                 // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
                 // being found as the Now Playing zoom source, so the player grew out of, and
                 // shrank back into, the middle of the screen.
-                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : customBottomBarClearance)
+                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : plan.customBottomBarClearance)
                 .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
 
-            if activeBottomBarStyle == .safariCompact {
+            if plan.rendersSafariCompactBar {
                 SafariCompactBottomBar(
                     selectedTab: tabSelection,
                     onReselect: popToRoot,
+                    transitionNamespace: nowPlayingTransition
+                )
+                .padding(.bottom, 6)
+            } else if plan.rendersAppleMusicCollapsibleBar {
+                AppleMusicCollapsibleTabBar(
+                    selectedTab: tabSelection,
+                    onReselect: popToRoot,
+                    onOpenSearch: {
+                        searchPath = []
+                        exploreFocus = true
+                    },
                     transitionNamespace: nowPlayingTransition
                 )
                 .padding(.bottom, 6)

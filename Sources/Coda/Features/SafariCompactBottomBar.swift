@@ -11,10 +11,16 @@ final class BottomBarPreferences: ObservableObject {
     @Published private(set) var safariBarScrollCollapseEnabled: Bool
     @Published private(set) var appleMusicBarShowSearchTab: Bool
     @Published private(set) var appleMusicBarLiveLyricsEnabled: Bool
+    @Published private(set) var liveLyricColorPreset: BottomBarLyricColorPreset
+    @Published private(set) var liveLyricCustomHex: String
     @Published private(set) var titleMarqueeEnabled: Bool
     @Published private(set) var lowPowerMode: Bool
 
     private var cancellables: Set<AnyCancellable> = []
+
+    func resolvedLiveLyricColor(fallbackPrimary: Color = .primary) -> Color {
+        liveLyricColorPreset.resolvedColor(customHex: liveLyricCustomHex, fallbackPrimary: fallbackPrimary)
+    }
 
     private init() {
         let s = SettingsManager.shared
@@ -22,6 +28,8 @@ final class BottomBarPreferences: ObservableObject {
         self.safariBarScrollCollapseEnabled = s.safariBarScrollCollapseEnabled
         self.appleMusicBarShowSearchTab = s.appleMusicBarShowSearchTab
         self.appleMusicBarLiveLyricsEnabled = s.appleMusicBarLiveLyricsEnabled
+        self.liveLyricColorPreset = s.bottomBarLiveLyricColorPreset
+        self.liveLyricCustomHex = s.bottomBarLiveLyricCustomHex
         self.titleMarqueeEnabled = s.titleMarqueeEnabled
         self.lowPowerMode = s.lowPowerMode
 
@@ -29,6 +37,8 @@ final class BottomBarPreferences: ObservableObject {
         s.$safariBarScrollCollapseEnabled.removeDuplicates().sink { [weak self] in self?.safariBarScrollCollapseEnabled = $0 }.store(in: &cancellables)
         s.$appleMusicBarShowSearchTab.removeDuplicates().sink { [weak self] in self?.appleMusicBarShowSearchTab = $0 }.store(in: &cancellables)
         s.$appleMusicBarLiveLyricsEnabled.removeDuplicates().sink { [weak self] in self?.appleMusicBarLiveLyricsEnabled = $0 }.store(in: &cancellables)
+        s.$bottomBarLiveLyricColorPreset.removeDuplicates().sink { [weak self] in self?.liveLyricColorPreset = $0 }.store(in: &cancellables)
+        s.$bottomBarLiveLyricCustomHex.removeDuplicates().sink { [weak self] in self?.liveLyricCustomHex = $0 }.store(in: &cancellables)
         s.$titleMarqueeEnabled.removeDuplicates().sink { [weak self] in self?.titleMarqueeEnabled = $0 }.store(in: &cancellables)
         s.$lowPowerMode.removeDuplicates().sink { [weak self] in self?.lowPowerMode = $0 }.store(in: &cancellables)
     }
@@ -146,6 +156,14 @@ struct SafariBarScrollCollapsePolicy {
         scrollingDown = false
     }
 
+    mutating func syncAnchor(relativeOffsetY: CGFloat, collapsed: Bool) {
+        let clamped = max(0, relativeOffsetY)
+        isCollapsed = clamped <= Self.topExpandThreshold ? false : collapsed
+        lastOffset = clamped
+        directionAnchor = clamped
+        scrollingDown = false
+    }
+
     /// Updates state from vertical content offset relative to the top content inset (`>= 0` when scrolled down).
     /// When `maxScrollableOffset` is supplied, rubber-band bouncing past the bottom edge will not falsely re-expand the bar.
     @discardableResult
@@ -193,6 +211,39 @@ struct SafariBarScrollCollapsePolicy {
     }
 }
 
+enum SafariCapsuleSwipeAction: Equatable {
+    case openSearch
+    case collapseBar
+    case nextTrack
+    case previousTrack
+}
+
+enum SafariCapsuleSwipePolicy {
+    static func swipeUpHint(reachedThreshold: Bool) -> String {
+        reachedThreshold ? "松手进入探索" : "上划进入探索"
+    }
+
+    static func resolveEndAction(
+        dx: CGFloat,
+        dy: CGFloat,
+        predictedX: CGFloat,
+        predictedY: CGFloat,
+        scrollCollapseEnabled: Bool,
+        swipeToSkipEnabled: Bool,
+        hasCurrentTrack: Bool
+    ) -> SafariCapsuleSwipeAction? {
+        if abs(dy) >= abs(dx) && (predictedY < -60 || dy < -28) {
+            return .openSearch
+        } else if abs(dy) >= abs(dx) && (dy > 28 || predictedY > 60) && scrollCollapseEnabled {
+            return .collapseBar
+        } else if swipeToSkipEnabled && abs(dx) > abs(dy) && (abs(predictedX) > 72 || abs(dx) > 32) {
+            guard hasCurrentTrack else { return nil }
+            return dx < 0 ? .nextTrack : .previousTrack
+        }
+        return nil
+    }
+}
+
 #if os(iOS)
 import UIKit
 
@@ -233,19 +284,26 @@ final class SafariBarScrollController: ObservableObject {
 
     func handleScroll(scrollView: UIScrollView) {
         guard isCollapseTrackingEnabled else { return }
+        // Ignore hidden/detached scroll views so off-screen tabs never steal collapse tracking.
+        guard scrollView.window != nil, !scrollView.isHidden, scrollView.alpha > 0.01 else { return }
         // Only track scrollable vertical pages (ignore tiny non-scrolling containers or horizontal shelves).
-        guard scrollView.contentSize.height > scrollView.bounds.height + 60 else { return }
+        guard scrollView.contentSize.height > scrollView.bounds.height + 60,
+              scrollView.contentSize.height >= scrollView.contentSize.width
+                  || scrollView.contentSize.width <= scrollView.bounds.width + 24 else { return }
         let id = ObjectIdentifier(scrollView)
         let relativeY = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let interacting = scrollView.isDragging || scrollView.isDecelerating
         if activeScrollID != id {
+            guard interacting else { return }
             activeScrollID = id
-            policy.reset()
-            if relativeY <= SafariBarScrollCollapsePolicy.topExpandThreshold && isCollapsed {
-                isCollapsed = false
+            policy.syncAnchor(relativeOffsetY: relativeY, collapsed: isCollapsed)
+            if policy.isCollapsed != isCollapsed {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
+                    isCollapsed = policy.isCollapsed
+                }
             }
             return
         }
-        let interacting = scrollView.isDragging || scrollView.isDecelerating
         let maxScroll = max(0, scrollView.contentSize.height - scrollView.bounds.height
             + scrollView.adjustedContentInset.top + scrollView.adjustedContentInset.bottom)
         let next = policy.update(relativeOffsetY: relativeY, isUserInteracting: interacting, maxScrollableOffset: maxScroll)
@@ -300,6 +358,7 @@ struct SafariCompactBottomBar: View {
     @State private var dragStartCollapsed: Bool?
     @State private var activeSwipeHint: String?
     @State private var swipeUpHapticFired = false
+    @State private var suppressTapUntil: Date = .distantPast
 
     private var isCollapsed: Bool {
         if let dragStartCollapsed {
@@ -464,7 +523,7 @@ struct SafariCompactBottomBar: View {
                 subtitleFont: isCollapsed ? .system(size: 10.5) : .caption2,
                 titleColor: .primary,
                 fallbackSubtitleColor: .secondary,
-                lyricColor: Theme.accent,
+                lyricColor: prefs.resolvedLiveLyricColor(fallbackPrimary: .primary),
                 showsSearchBadge: selectedTab == .search
             )
 
@@ -494,6 +553,7 @@ struct SafariCompactBottomBar: View {
         .compatGlass(interactive: true, in: Capsule())
         .contentShape(Capsule())
         .onTapGesture {
+            guard Date() >= suppressTapUntil else { return }
             dismissKeyboardIfNeeded()
             if isCollapsed {
                 triggerLightHaptic()
@@ -528,20 +588,20 @@ struct SafariCompactBottomBar: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if abs(dy) > abs(dx) && dy < 0 {
+                    suppressTapUntil = Date().addingTimeInterval(0.35)
                     dragOffset = CGSize(width: 0, height: max(-24, dy * 0.35))
-                    if dy < -24 || value.predictedEndTranslation.height < -60 {
-                        if !swipeUpHapticFired {
-                            swipeUpHapticFired = true
-                            triggerLightHaptic()
-                        }
-                        activeSwipeHint = player.hasCurrentTrack ? "松手打开播放页" : "松手进入探索"
-                    } else {
-                        activeSwipeHint = player.hasCurrentTrack ? "上划打开播放页" : "上划进入探索"
+                    let reached = dy < -24 || value.predictedEndTranslation.height < -60
+                    if reached && !swipeUpHapticFired {
+                        swipeUpHapticFired = true
+                        triggerLightHaptic()
                     }
+                    activeSwipeHint = SafariCapsuleSwipePolicy.swipeUpHint(reachedThreshold: reached)
                 } else if abs(dy) > abs(dx) && dy > 0 && prefs.safariBarScrollCollapseEnabled && !(dragStartCollapsed ?? false) {
+                    suppressTapUntil = Date().addingTimeInterval(0.35)
                     dragOffset = CGSize(width: 0, height: min(18, dy * 0.28))
                     activeSwipeHint = (dy > 24 || value.predictedEndTranslation.height > 60) ? "松手收起底栏" : nil
                 } else if HostFeature.swipeToSkip.enabled() && abs(dx) > abs(dy) {
+                    suppressTapUntil = Date().addingTimeInterval(0.35)
                     dragOffset = CGSize(width: max(-26, min(26, dx * 0.32)), height: 0)
                     if dx < -24 {
                         activeSwipeHint = "下一首"
@@ -563,30 +623,39 @@ struct SafariCompactBottomBar: View {
                 activeSwipeHint = nil
                 swipeUpHapticFired = false
 
-                if abs(dy) >= abs(dx) && (predictedY < -60 || dy < -28) {
+                guard let action = SafariCapsuleSwipePolicy.resolveEndAction(
+                    dx: dx,
+                    dy: dy,
+                    predictedX: predictedX,
+                    predictedY: predictedY,
+                    scrollCollapseEnabled: prefs.safariBarScrollCollapseEnabled,
+                    swipeToSkipEnabled: HostFeature.swipeToSkip.enabled(),
+                    hasCurrentTrack: player.hasCurrentTrack
+                ) else { return }
+
+                suppressTapUntil = Date().addingTimeInterval(0.35)
+                switch action {
+                case .openSearch:
                     triggerLightHaptic()
                     if startedCollapsed {
                         scrollController.expand()
                     }
-                    if player.hasCurrentTrack {
-                        player.showNowPlaying = true
-                    } else if selectedTab == .search {
+                    if selectedTab == .search {
                         onReselect(.search)
                     } else {
                         selectedTab = .search
                     }
-                } else if abs(dy) >= abs(dx) && (dy > 28 || predictedY > 60) && prefs.safariBarScrollCollapseEnabled {
+                case .collapseBar:
                     triggerLightHaptic()
                     scrollController.collapse()
-                } else if HostFeature.swipeToSkip.enabled() && abs(dx) > abs(dy) && (abs(predictedX) > 72 || abs(dx) > 32) {
-                    guard player.hasCurrentTrack else { return }
+                case .nextTrack:
                     let impact = UIImpactFeedbackGenerator(style: .medium)
                     impact.impactOccurred()
-                    if dx < 0 {
-                        player.next()
-                    } else {
-                        player.previous()
-                    }
+                    player.next()
+                case .previousTrack:
+                    let impact = UIImpactFeedbackGenerator(style: .medium)
+                    impact.impactOccurred()
+                    player.previous()
                 }
             }
     }

@@ -19,7 +19,7 @@ struct AggregateRoamingBannerCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
                     Button {
-                        if roaming.isActiveSession && chrome.hasCurrentTrack {
+                        if roaming.isActuallyPlayingRoamingQueue(in: player) && chrome.hasCurrentTrack {
                             player.showNowPlaying = true
                         } else {
                             Task { await roaming.startRoaming(in: player) }

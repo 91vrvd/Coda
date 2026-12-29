@@ -1645,11 +1645,21 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil, isRecommendation: Bool? = nil) {
+              context: PlayContext? = nil, isRecommendation: Bool? = nil,
+              keepsRoamingSession: Bool = false) {
         guard !tracks.isEmpty else { return }
         RunLog.info(.playback, "播放列表 \(tracks.count) 首，从 \(PlaybackDiagnostics.name(track ?? tracks[0])) 开始")
         tracks.forEach { PlatformCatalogStore.shared.restore($0) }
         if let context { recordRecent(context) }
+        if !keepsRoamingSession {
+            fmLoadID = nil
+            AggregateRoamingService.shared.stopSession(keepQueue: true)
+            if playbackMode == .roaming {
+                playbackMode = .listLoop
+                repeatMode = .all
+                UserDefaults.standard.set(PlaybackMode.listLoop.rawValue, forKey: "player.playbackMode")
+            }
+        }
         isFMMode = false
         isRecommendationPlayback = isRecommendation ?? Self.inferRecommendationSource(source: source, context: context)
         queue = tracks
@@ -1670,9 +1680,23 @@ final class PlayerService: ObservableObject {
         qishuiContinuation.reset()
     }
 
+    func markAggregateRoamingSessionActive() {
+        isFMMode = false
+        isRecommendationPlayback = true
+        shuffleEnabled = false
+        repeatMode = .off
+        playbackMode = .roaming
+        UserDefaults.standard.set(PlaybackMode.roaming.rawValue, forKey: "player.playbackMode")
+        activePlaylist = ActivePlaylistDescriptor(
+            id: "builtin:roaming:aggregate",
+            kind: .roaming,
+            title: "跨平台聚合漫游"
+        )
+    }
+
     // MARK: - Unified 7-Mode Control & Playlist Switching
 
-    func setPlaybackMode(_ mode: PlaybackMode, triggeredByUser: Bool = true) {
+    func setPlaybackMode(_ mode: PlaybackMode, triggeredByUser: Bool = true, interruptCurrent: Bool? = nil) {
         guard !isSyncingPlaybackMode else { return }
         let previous = playbackMode
         isSyncingPlaybackMode = true
@@ -1718,7 +1742,7 @@ final class PlayerService: ObservableObject {
             MusicRoamingEngine.shared.activateSeamlessRoaming(
                 in: self,
                 originPlaylist: originPlaylist,
-                interruptCurrent: currentTrack == nil
+                interruptCurrent: interruptCurrent ?? (currentTrack == nil)
             )
 
         case .sequential, .listLoop, .singleLoop:
@@ -1890,8 +1914,9 @@ final class PlayerService: ObservableObject {
 
         pendingPlaylistSwitch = nil
         if isRoamingTarget {
-            activePlaylist = .roaming
-            setPlaybackMode(.roaming, triggeredByUser: true)
+            let originPlaylist = activePlaylist
+            activePlaylist = originPlaylist ?? .roaming
+            setPlaybackMode(.roaming, triggeredByUser: true, interruptCurrent: true)
             return
         }
         guard !tracks.isEmpty else {
@@ -3066,7 +3091,9 @@ final class PlayerService: ObservableObject {
         let provider = provider ?? context.current
         let switchesProvider = context.fmProvider != provider
         let switchesScene = qqScene?.id != qqFMSceneID || switchesProvider
-        guard fmLoadID == nil, !isFMMode || !isPlaying || switchesScene else { return }
+        AggregateRoamingService.shared.stopSession(keepQueue: true)
+        fmLoadID = nil
+        guard !isFMMode || !isPlaying || switchesScene else { return }
         context.fmProvider = provider
         if switchesProvider { fmUpcoming = [] }
         if provider == .qq {
@@ -3080,6 +3107,12 @@ final class PlayerService: ObservableObject {
         isRecommendationPlayback = true
         shuffleEnabled = false
         repeatMode = .off
+        activePlaylist = ActivePlaylistDescriptor(
+            id: "builtin:fm:\(provider.rawValue)",
+            kind: .roaming,
+            title: "\(provider.name) · 私人漫游",
+            providerRaw: provider.rawValue
+        )
         queue = []
         shuffledQueue = []
         playNextList = []
@@ -3118,6 +3151,9 @@ final class PlayerService: ObservableObject {
         }
         guard !fmUpcoming.isEmpty else { return }
         let track = fmUpcoming.removeFirst()
+        queue = [track] + fmUpcoming
+        shuffledQueue = []
+        currentIndex = 0
         pendingAutoAdvance = true
         startPlaying(track)
         if fmUpcoming.isEmpty {
@@ -3125,6 +3161,11 @@ final class PlayerService: ObservableObject {
             if let more = try? await MusicLibrary.personalFM(),
                isFMMode, fmLoadID == nil, generation == resolveGeneration {
                 fmUpcoming.append(contentsOf: more)
+                let existing = Set(queue.map(\.id))
+                let fresh = more.filter { !existing.contains($0.id) }
+                if !fresh.isEmpty {
+                    queue.append(contentsOf: fresh)
+                }
             }
         }
     }
