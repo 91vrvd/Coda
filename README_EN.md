@@ -20,24 +20,24 @@ Enhanced fork of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) (AGPL-3.0
 ## Downloads
 
 <!-- DOWNLOADS:START -->
-**Latest Release: v1.7.0 · Apple Platforms**
+**Latest Release: v1.7.1 · Apple Platforms**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · Home Screen widgets included<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple Silicon & Intel Universal<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
 </td>
 </tr>
 </table>
 
-<sub>Total downloads 3,262 · iOS 3,077 · macOS 185 · Updated daily</sub>
+<sub>Total downloads 3,440 · iOS 3,243 · macOS 197 · Updated daily</sub>
 <!-- DOWNLOADS:END -->
 
 > Looking for Windows 10/11 or Android 8.0+? Visit the standalone repository: [91vrvd/Coda-CrossPlatform](https://github.com/91vrvd/Coda-CrossPlatform)

@@ -20,24 +20,24 @@
 ## 下载
 
 <!-- DOWNLOADS:START -->
-**最新版本：v1.7.0 · Apple 端**
+**最新版本：v1.7.1 · Apple 端**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · 含桌面小组件<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple 芯片与 Intel 通用<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.0/Coda-1.7.0-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
 </td>
 </tr>
 </table>
 
-<sub>累计下载 3,262 · iOS 3,077 · macOS 185 · 每日更新</sub>
+<sub>累计下载 3,440 · iOS 3,243 · macOS 197 · 每日更新</sub>
 <!-- DOWNLOADS:END -->
 
 > 需要 Windows 10/11 或 Android 8.0+ 版本？请前往独立仓库：[91vrvd/Coda-CrossPlatform](https://github.com/91vrvd/Coda-CrossPlatform)
