@@ -679,7 +679,6 @@ struct DownloadCollectionButton: View {
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
     @State private var isRemoving = false
-    @State private var showMultiSelect = false
 
     private var collectionJobs: [DownloadJob] { downloads.jobs.filter { $0.owners.contains(owner) } }
     private var uniqueTrackIDs: Set<Int> { Set(tracks.map(\.id)) }
@@ -721,7 +720,7 @@ struct DownloadCollectionButton: View {
                     .accessibilityIdentifier("collection-download-\(owner)")
                 if batchManagement && tracks.count > 1 {
                     Button {
-                        showMultiSelect = true
+                        MeteredDownloadCenter.shared.openBatchDownload(tracks: tracks, owner: owner, name: name)
                     } label: {
                         Label("多选歌曲下载…", systemImage: "checklist")
                     }
@@ -731,10 +730,6 @@ struct DownloadCollectionButton: View {
                 actionButton
             }
             if menuPresentation { auxiliaryActions }
-        }
-        .sheet(isPresented: $showMultiSelect) {
-            TrackSelectionDownloadSheet(tracks: tracks, owner: owner, name: name)
-                .environmentObject(settings)
         }
     }
 
@@ -863,8 +858,8 @@ struct DownloadCollectionButton: View {
     }
 }
 
-/// Safe modal multi-select downloader shared by Playlist, Album, Artist, and Daily pages (Issue #33).
-private struct TrackSelectionDownloadSheet: View {
+/// Safe modal multi-select downloader shared by Playlist, Album, Artist, and Daily pages (Issue #33 / #78).
+struct TrackSelectionDownloadSheet: View {
     let tracks: [Track]
     let owner: String
     let name: String

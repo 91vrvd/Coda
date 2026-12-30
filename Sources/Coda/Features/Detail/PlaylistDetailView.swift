@@ -64,6 +64,11 @@ struct PlaylistDetailView: View {
     @State private var showRename = false
     @State private var isRenaming = false
     @State private var playlistName = ""
+    @State private var isSelectingTracks = false
+    @State private var selectedTrackIDs: Set<Int> = []
+    @State private var confirmBatchRemove = false
+    @State private var isBatchRemoving = false
+    @State private var showBatchAddToPlaylist = false
     @Environment(\.dismiss) private var dismiss
     @State private var searchFocused = false
     #if os(iOS)
@@ -157,6 +162,32 @@ struct PlaylistDetailView: View {
             TextField("歌单名称", text: $playlistName)
             Button("保存") { renamePlaylist() }
             Button("取消", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "从歌单中移除已选的 \(selectedTrackIDs.count) 首歌曲？",
+            isPresented: $confirmBatchRemove,
+            titleVisibility: .visible
+        ) {
+            Button("移除 \(selectedTrackIDs.count) 首歌曲", role: .destructive) {
+                batchRemoveSelectedTracks()
+            }
+            Button("取消", role: .cancel) {}
+        }
+        .sheet(isPresented: $showBatchAddToPlaylist) {
+            BatchAddToPlaylistSheet(
+                tracks: selectedOrderedTracks,
+                provider: provider,
+                excludingPlaylistID: playlistID
+            ) {
+                exitSelectionMode()
+            }
+            .environmentObject(account)
+            .modifier(FollowsAppAppearance())
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelectingTracks, let detail = displayedDetail {
+                playlistSelectionToolbar(detail: detail)
+            }
         }
     }
 
@@ -255,11 +286,12 @@ struct PlaylistDetailView: View {
                             context: .playlist(id: playlistID, name: detail.name),
                             playbackQueue: playable,
                             showsLikeButton: true,
-                            showsMoreMenu: true,
+                            showsMoreMenu: !isSelectingTracks,
                             removableFromPlaylistID: isOwnPlaylist ? playlistID : nil,
                             onRemoved: { track in Task { await model.remove(track) } },
                             recommendationContext: recommendationContext,
-                            onRecommendationReduced: { model.replaceRecommendation($0, with: $1) }
+                            onRecommendationReduced: { model.replaceRecommendation($0, with: $1) },
+                            selection: isSelectingTracks ? $selectedTrackIDs : nil
                         )
                     }
 
@@ -431,6 +463,18 @@ struct PlaylistDetailView: View {
 
     @ViewBuilder
     private func playlistMoreMenuItems(_ detail: PlaylistDetail) -> some View {
+        if !model.tracks.isEmpty {
+            Button {
+                if isSelectingTracks {
+                    exitSelectionMode()
+                } else {
+                    enterSelectionMode()
+                }
+            } label: {
+                Label(isSelectingTracks ? "退出多选" : "多选歌曲", systemImage: isSelectingTracks ? "checkmark.circle.fill" : "checkmark.circle")
+            }
+            .accessibilityIdentifier("playlistMultiSelectToggle")
+        }
         if let description = detail.description, !description.isEmpty {
             Button { showFullDescription = true } label: {
                 Label("歌单简介", systemImage: "text.alignleft")
@@ -525,5 +569,271 @@ struct PlaylistDetailView: View {
 
     private var loadingHeader: some View {
         MusicLibraryHeaderSkeleton()
+    }
+
+    // MARK: - Multi-select Mode (Issue #78)
+
+    private var visibleTracksForSelection: [Track] {
+        model.loadedScope == account.offlineScope ? model.filteredTracks : []
+    }
+
+    private var selectedOrderedTracks: [Track] {
+        visibleTracksForSelection.filter { selectedTrackIDs.contains($0.id) }
+    }
+
+    private func enterSelectionMode() {
+        selectedTrackIDs = []
+        withAnimation(AppAnimation.standard) {
+            isSelectingTracks = true
+        }
+    }
+
+    private func exitSelectionMode() {
+        withAnimation(AppAnimation.standard) {
+            isSelectingTracks = false
+            selectedTrackIDs = []
+        }
+    }
+
+    private func toggleSelectAllTracks() {
+        let visibleIDs = Set(visibleTracksForSelection.map(\.id))
+        guard !visibleIDs.isEmpty else { return }
+        if visibleIDs.isSubset(of: selectedTrackIDs) {
+            selectedTrackIDs.subtract(visibleIDs)
+        } else {
+            selectedTrackIDs.formUnion(visibleIDs)
+        }
+    }
+
+    private func batchRemoveSelectedTracks() {
+        let targets = selectedOrderedTracks
+        let ids = targets.map(\.id)
+        guard !ids.isEmpty, !isBatchRemoving, isOwnPlaylist else { return }
+        isBatchRemoving = true
+        Task {
+            defer { isBatchRemoving = false }
+            do {
+                try await MusicLibrary.playlistTracks(op: "del", playlistID: playlistID, trackIDs: ids)
+                await model.remove(trackIDs: Set(ids))
+                account.bumpLibraryRevision()
+                ToastCenter.shared.show(String(localized: "已从歌单移除 \(ids.count) 首歌曲"))
+                exitSelectionMode()
+            } catch {
+                ToastCenter.shared.show("移除失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func batchDownloadSelectedTracks(detail: PlaylistDetail) {
+        let list = selectedOrderedTracks
+        guard !list.isEmpty else { return }
+        let level = SettingsManager.shared.preferredDownloadQuality.rawValue
+        let owner = "playlist:\(playlistID)"
+        let name = detail.name
+        MeteredDownloadCenter.shared.request(bulk: list.count > 1, count: list.count, network: downloads.network) { metered in
+            Task {
+                let ok = await downloads.enqueue(tracks: list, owner: owner, name: name,
+                                                 quality: level, allowsMetered: metered)
+                if ok {
+                    exitSelectionMode()
+                }
+            }
+        }
+    }
+
+    private func playlistSelectionToolbar(detail: PlaylistDetail) -> some View {
+        let visible = visibleTracksForSelection
+        let allSelected = !visible.isEmpty && Set(visible.map(\.id)).isSubset(of: selectedTrackIDs)
+        let count = selectedOrderedTracks.count
+        return VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Button(allSelected ? "全不选" : "全选") {
+                    toggleSelectAllTracks()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.accent)
+                .buttonStyle(.plain)
+
+                Text("已选 \(count) / \(visible.count) 首")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+
+                Spacer()
+
+                Button("完成") {
+                    exitSelectionMode()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .buttonStyle(.plain)
+            }
+
+            HStack(spacing: 8) {
+                if isOwnPlaylist {
+                    selectionActionButton(
+                        title: "移除",
+                        systemImage: "trash",
+                        tint: .red,
+                        disabled: count == 0 || isBatchRemoving
+                    ) {
+                        confirmBatchRemove = true
+                    }
+                }
+                selectionActionButton(
+                    title: "收藏到歌单",
+                    systemImage: "text.badge.plus",
+                    tint: .primary,
+                    disabled: count == 0 || isBatchRemoving
+                ) {
+                    showBatchAddToPlaylist = true
+                }
+                selectionActionButton(
+                    title: "待播",
+                    systemImage: "text.insert",
+                    tint: .primary,
+                    disabled: count == 0
+                ) {
+                    player.addTracksToPlayNext(selectedOrderedTracks)
+                    exitSelectionMode()
+                }
+                selectionActionButton(
+                    title: "下载",
+                    systemImage: "arrow.down.circle",
+                    tint: Theme.accent,
+                    disabled: count == 0
+                ) {
+                    batchDownloadSelectedTracks(detail: detail)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(.primary.opacity(0.12), lineWidth: 0.75)
+        )
+        .shadow(color: .black.opacity(0.22), radius: 14, y: 6)
+        .padding(.horizontal, 14)
+        #if os(iOS)
+        .padding(.bottom, 68)
+        #else
+        .padding(.bottom, 12)
+        #endif
+    }
+
+    private func selectionActionButton(
+        title: String,
+        systemImage: String,
+        tint: Color,
+        disabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 16, weight: .semibold))
+                Text(title)
+                    .font(.caption2.weight(.medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(disabled ? Color.secondary.opacity(0.5) : tint)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(.primary.opacity(disabled ? 0.03 : 0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+}
+
+/// Modal picker for adding multiple selected tracks to one of the user's playlists on the same platform (Issue #78).
+private struct BatchAddToPlaylistSheet: View {
+    let tracks: [Track]
+    let provider: MusicProvider
+    let excludingPlaylistID: Int
+    let onComplete: () -> Void
+
+    @EnvironmentObject private var account: AccountStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var isSaving = false
+
+    private var candidatePlaylists: [PlaylistSummary] {
+        account.createdPlaylists(on: provider).filter { $0.id != excludingPlaylistID }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if candidatePlaylists.isEmpty {
+                    Text("当前平台暂无其他可添加的自建歌单")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(candidatePlaylists) { playlist in
+                        Button {
+                            add(to: playlist)
+                        } label: {
+                            HStack(spacing: 12) {
+                                CachedAsyncImage(url: playlist.coverURL?.resizedImageURL(120), animated: false)
+                                    .frame(width: 42, height: 42)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(playlist.name)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text("\(playlist.trackCount) 首歌曲")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if isSaving {
+                                    ProgressView().controlSize(.small)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSaving)
+                    }
+                }
+            }
+            .navigationTitle("收藏 \(tracks.count) 首歌曲到歌单")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+            }
+        }
+        #if os(iOS)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        #else
+        .frame(minWidth: 420, minHeight: 420)
+        #endif
+    }
+
+    private func add(to playlist: PlaylistSummary) {
+        let ids = tracks.map(\.id)
+        guard !ids.isEmpty, !isSaving else { return }
+        isSaving = true
+        Task {
+            defer { isSaving = false }
+            do {
+                try await MusicLibrary.playlistTracks(op: "add", playlistID: playlist.id, trackIDs: ids)
+                account.bumpLibraryRevision()
+                ToastCenter.shared.show(String(localized: "已将 \(ids.count) 首歌曲添加到「\(playlist.name)」"))
+                dismiss()
+                onComplete()
+            } catch {
+                ToastCenter.shared.show("添加失败：\(error.localizedDescription)")
+            }
+        }
     }
 }

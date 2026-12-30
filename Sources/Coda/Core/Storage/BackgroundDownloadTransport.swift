@@ -197,8 +197,11 @@ final class DownloadSessionDelegate: NSObject, URLSessionDownloadDelegate, @unch
     static let backgroundSessionUnavailableCodes: Set<Int> = [
         NSURLErrorBackgroundSessionRequiresSharedContainer,
         NSURLErrorBackgroundSessionInUseByAnotherProcess,
+        NSURLErrorBackgroundSessionWasDisconnected,
         NSURLErrorCannotCreateFile,
+        NSURLErrorCannotOpenFile,
         NSURLErrorCannotMoveFile,
+        NSURLErrorNoPermissionsToReadFile,
     ]
 
     static func validToken(_ value: String) -> Bool {

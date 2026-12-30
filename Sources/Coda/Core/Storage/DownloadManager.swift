@@ -325,7 +325,8 @@ final class DownloadManager: ObservableObject {
         try? await persist()
     }
 
-    func enqueue(track: Track, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil, preferOfficial: Bool = false) async {
+    @discardableResult
+    func enqueue(track: Track, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil, preferOfficial: Bool = false) async -> Bool {
         await enqueue(tracks: [track], owner: "single:\(track.id):\(quality)", name: nil, quality: quality, allowsMetered: allowsMetered,
                       pin: pin, preferOfficial: preferOfficial)
     }
@@ -338,12 +339,20 @@ final class DownloadManager: ObservableObject {
                     : "添加下载 \(tracks.count) 首（\(owner.split(separator: ":").first ?? "")），音质 \(quality)\(allowsMetered ? "，允许蜂窝网络" : "")")
         if !preferOfficial {
             guard await requiresCustomSource() else {
-                errorMessage = CustomSourceDownload.Failure.noSource.localizedDescription
+                let message = String(localized: "没有可用的自定义音源，请先在「设置 › 自定义源管理」导入并启用音源")
+                errorMessage = message
+                ToastCenter.shared.show(message)
                 return false
             }
         }
         await start()
-        guard isReady, !tracks.isEmpty else { return false }
+        guard isReady, !tracks.isEmpty else {
+            if !isReady {
+                let message = errorMessage ?? String(localized: "下载服务初始化失败，请重试")
+                ToastCenter.shared.show(message)
+            }
+            return false
+        }
         if let name {
             catalog.collections.removeAll { $0.id == owner }
             catalog.collections.append(.init(id: owner, name: name, tracks: tracks, savedAt: Date()))
@@ -407,7 +416,12 @@ final class DownloadManager: ObservableObject {
                 ToastCenter.shared.show(String(localized: "已开始下载 \(tracks.count) 首歌曲"))
             }
             return true
-        } catch { errorMessage = String(localized: "无法保存下载任务"); return false }
+        } catch {
+            let message = String(localized: "无法保存下载任务")
+            errorMessage = message
+            ToastCenter.shared.show(message)
+            return false
+        }
     }
 
     /// Tests inject their own resolver and need no imported source.

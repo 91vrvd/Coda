@@ -538,7 +538,7 @@ struct FoliaCastSheet: View {
                 }
             )) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label("允许车机反向控制（一次配对长期信任）", systemImage: "car.front.waves.up")
+                    Label("允许车机反向控制（一次配对长期信任）", systemImage: CodaSymbols.carCast)
                         .font(.subheadline.weight(.semibold))
                     Text("首次需在车机输入下方 6 位配对码并由本机确认；信任后自动持久化保存，下次上车免输码直连，随时可一键撤销")
                         .font(.caption)

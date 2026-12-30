@@ -20,6 +20,15 @@ struct DownloadNoticePrompt: Identifiable {
     let accept: () -> Void
 }
 
+/// Request to present the multi-select batch download sheet at window root
+/// (outside `Menu`, because SwiftUI drops `.sheet` modifiers attached inside a `Menu`).
+struct BatchDownloadSelectionRequest: Identifiable {
+    let id = UUID()
+    let tracks: [Track]
+    let owner: String
+    let name: String
+}
+
 @MainActor
 final class MeteredDownloadCenter: ObservableObject {
     static let shared = MeteredDownloadCenter()
@@ -31,6 +40,8 @@ final class MeteredDownloadCenter: ObservableObject {
     /// 音源优选 for the song that is playing; hosted here with the other
     /// presentations menus cannot hold.
     @Published var playbackSourceRequest: DownloadSourceRequest?
+    /// Multi-select track download sheet hoisted out of `Menu` (Issue #78).
+    @Published var batchDownloadRequest: BatchDownloadSelectionRequest?
 
     private let defaults: UserDefaults
     private init(defaults: UserDefaults = .standard) { self.defaults = defaults }
@@ -43,7 +54,7 @@ final class MeteredDownloadCenter: ObservableObject {
     /// Downloads need an enabled custom source and, once, the user's consent.
     func request(bulk: Bool, count: Int, network: DownloadNetworkState, run: @escaping (Bool) -> Void) {
         guard CustomSourceStore.shared.hasEnabledSources else {
-            ToastCenter.shared.show(CustomSourceDownload.Failure.noSource.localizedDescription)
+            ToastCenter.shared.show(String(localized: "没有可用的自定义音源，请先在「设置 › 自定义源管理」导入并启用音源"))
             return
         }
         guard hasAcceptedNotice else {
@@ -62,7 +73,7 @@ final class MeteredDownloadCenter: ObservableObject {
     /// source offers before picking. Needs the same source and consent.
     func chooseSource(for track: Track) {
         guard CustomSourceStore.shared.hasEnabledSources else {
-            ToastCenter.shared.show(CustomSourceDownload.Failure.noSource.localizedDescription)
+            ToastCenter.shared.show(String(localized: "没有可用的自定义音源，请先在「设置 › 自定义源管理」导入并启用音源"))
             return
         }
         guard hasAcceptedNotice else {
@@ -75,6 +86,14 @@ final class MeteredDownloadCenter: ObservableObject {
             return
         }
         presentDeferred { self.sourceRequest = DownloadSourceRequest(track: track) }
+    }
+
+    /// Opens the multi-select batch download sheet from window root so Menu actions never drop it.
+    func openBatchDownload(tracks: [Track], owner: String, name: String) {
+        guard !tracks.isEmpty else { return }
+        presentDeferred {
+            self.batchDownloadRequest = BatchDownloadSelectionRequest(tracks: tracks, owner: owner, name: name)
+        }
     }
 
     /// The network half of `request`, once a source and consent are in place.
@@ -114,8 +133,13 @@ struct MeteredDownloadAlert: ViewModifier {
             }), presenting: enabled ? center.notice : nil) { notice in
                 Button("同意并下载") {
                     center.notice = nil
-                    // Let this alert close before a metered prompt may open.
+                    // On iOS 16, wait for the alert dismissal transition before presenting a follow-up sheet/alert
+                    // so UIKit does not drop the presentation and leave `sourceRequest` stuck.
+                    #if os(iOS)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { notice.accept() }
+                    #else
                     DispatchQueue.main.async { notice.accept() }
+                    #endif
                 }
                 Button("取消", role: .cancel) { center.notice = nil }
             } message: { _ in
@@ -132,6 +156,13 @@ struct MeteredDownloadAlert: ViewModifier {
             })) { request in
                 PlaybackSourcePicker(track: request.track, startsWithQuickQuality: request.startsWithQuickQuality)
                     .environmentObject(PlayerService.shared)
+                    .modifier(FollowsAppAppearance())
+            })
+            .background(Color.clear.sheet(item: Binding(get: { enabled ? center.batchDownloadRequest : nil }, set: {
+                if enabled, $0 == nil { center.batchDownloadRequest = nil }
+            })) { request in
+                TrackSelectionDownloadSheet(tracks: request.tracks, owner: request.owner, name: request.name)
+                    .environmentObject(SettingsManager.shared)
                     .modifier(FollowsAppAppearance())
             })
     }

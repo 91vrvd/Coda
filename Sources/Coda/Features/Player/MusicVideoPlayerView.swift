@@ -548,7 +548,7 @@ struct MusicVideoPlayerSheet: View {
 
     private var emptyErrorView: some View {
         VStack(spacing: 14) {
-            Image(systemName: "film.slash")
+            Image(systemName: CodaSymbols.musicVideoUnavailable)
                 .font(.system(size: 40, weight: .light))
                 .foregroundStyle(.white.opacity(0.55))
             Text(errorMessage ?? "未找到《\(track.name)》的可播放 MV")
@@ -928,7 +928,7 @@ struct NowPlayingEmbeddedMVCard: View {
                             }
                     } else if let errorMessage = mvController.errorMessage, !loading.isLoading {
                         VStack(spacing: 12) {
-                            Image(systemName: "film.slash")
+                            Image(systemName: CodaSymbols.musicVideoUnavailable)
                                 .font(.system(size: 30, weight: .light))
                                 .foregroundStyle(.white.opacity(0.60))
                             Text(errorMessage)
@@ -1180,7 +1180,7 @@ struct NowPlayingLandscapeCinemaMVView: View {
                         }
                 } else if let errorMessage = mvController.errorMessage, !loading.isLoading {
                     VStack(spacing: 14) {
-                        Image(systemName: "film.slash")
+                        Image(systemName: CodaSymbols.musicVideoUnavailable)
                             .font(.system(size: 36, weight: .light))
                             .foregroundStyle(.white.opacity(0.62))
                         Text(errorMessage)

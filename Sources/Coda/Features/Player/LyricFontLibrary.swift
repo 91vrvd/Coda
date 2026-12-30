@@ -18,6 +18,7 @@ import os
         let label: String
         let url: URL
         let graphics: CGFont
+        let registeredByURL: Bool
     }
     @Published private(set) var faces: [Face] = []
     @Published private(set) var selection: String?
@@ -44,34 +45,102 @@ import os
         return accepts(ext: url.pathExtension, bytes: properties.fileSize ?? 0)
     }
 
-    private func register(_ url: URL) -> String? {
+    enum ImportError: LocalizedError {
+        case unsupportedFormat(String)
+        case tooLarge
+        case unreadable
+        case invalidFontFile
+
+        var errorDescription: String? {
+            switch self {
+            case .unsupportedFormat(let ext):
+                let shown = ext.isEmpty ? "未知格式" : ".\(ext)"
+                return "不支持的字体格式（\(shown)），请选择 TTF、OTF 或 TTC 字体文件。"
+            case .tooLarge:
+                return "字体文件超过 64 MB 上限，无法导入。"
+            case .unreadable:
+                return "无法读取所选字体文件，请确认文件已下载到本机后重试。"
+            case .invalidFontFile:
+                return "该文件不是有效的 TTF/OTF/TTC 字体，无法注册使用。"
+            }
+        }
+    }
+
+    private func register(_ url: URL) -> (id: String, label: String, alreadyInstalled: Bool)? {
         guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
               !descriptors.isEmpty, descriptors.count <= 128 else { return nil }
-        var first: String?
+        let urlRegistered = CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+        var firstAdded: (String, String)?
+        var existingMatch: Face?
         for descriptor in descriptors {
             let font = CTFontCreateWithFontDescriptor(descriptor, 24, nil)
             let graphics = CTFontCopyGraphicsFont(font, nil)
             let id = CTFontCopyPostScriptName(font) as String
-            guard !id.isEmpty, !faces.contains(where: { $0.id == id }),
-                  CTFontManagerRegisterGraphicsFont(graphics, nil) else { continue }
-            if first == nil { first = id }
-            faces.append(Face(id: id, label: CTFontCopyDisplayName(font) as String, url: url, graphics: graphics))
+            let label = CTFontCopyDisplayName(font) as String
+            guard !id.isEmpty else { continue }
+            if let existing = faces.first(where: { $0.id == id }) {
+                if existingMatch == nil { existingMatch = existing }
+                continue
+            }
+            if !urlRegistered {
+                guard CTFontManagerRegisterGraphicsFont(graphics, nil) else { continue }
+            }
+            if firstAdded == nil { firstAdded = (id, label.isEmpty ? id : label) }
+            faces.append(Face(id: id, label: label.isEmpty ? id : label, url: url, graphics: graphics, registeredByURL: urlRegistered))
         }
-        return first
+        if let firstAdded {
+            return (firstAdded.0, firstAdded.1, false)
+        }
+        if urlRegistered {
+            CTFontManagerUnregisterFontsForURL(url as CFURL, .process, nil)
+        }
+        if let existingMatch {
+            return (existingMatch.id, existingMatch.label, true)
+        }
+        return nil
     }
 
-    func add(_ source: URL) throws {
+    @discardableResult
+    func add(_ source: URL) throws -> String {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-        guard Self.validFile(source) else { throw CocoaError(.fileReadCorruptFile) }
-        let destination = directory.appendingPathComponent(UUID().uuidString)
-            .appendingPathExtension(source.pathExtension.lowercased())
-        try FileManager.default.copyItem(at: source, to: destination)
-        guard Self.validFile(destination), let id = register(destination) else {
-            try? FileManager.default.removeItem(at: destination)
-            throw CocoaError(.fileReadCorruptFile)
+        let ext = source.pathExtension.lowercased()
+        guard Self.extensions.contains(ext) else {
+            throw ImportError.unsupportedFormat(ext)
         }
-        choose(id)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = directory.appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension(ext)
+        // Copy via Data fallback when `copyItem` fails across iCloud/FileProvider or symlinked sources.
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+        } catch {
+            guard let data = try? Data(contentsOf: source), !data.isEmpty else {
+                throw ImportError.unreadable
+            }
+            guard Self.accepts(ext: ext, bytes: data.count) else {
+                throw ImportError.tooLarge
+            }
+            try data.write(to: destination, options: .atomic)
+        }
+        guard let values = try? destination.resourceValues(forKeys: [.fileSizeKey]),
+              let byteSize = values.fileSize, byteSize > 0 else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ImportError.unreadable
+        }
+        guard Self.accepts(ext: ext, bytes: byteSize) else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ImportError.tooLarge
+        }
+        guard let result = register(destination) else {
+            try? FileManager.default.removeItem(at: destination)
+            throw ImportError.invalidFontFile
+        }
+        if result.alreadyInstalled {
+            try? FileManager.default.removeItem(at: destination)
+        }
+        choose(result.id)
+        return result.label
     }
 
     func choose(_ id: String?) {
@@ -87,7 +156,12 @@ import os
         try FileManager.default.removeItem(at: face.url)
         let group = faces.filter { $0.url == face.url }
         if group.contains(where: { $0.id == selection }) { choose(nil) }
-        for item in group { CTFontManagerUnregisterGraphicsFont(item.graphics, nil) }
+        if group.contains(where: { $0.registeredByURL }) {
+            CTFontManagerUnregisterFontsForURL(face.url as CFURL, .process, nil)
+        }
+        for item in group where !item.registeredByURL {
+            CTFontManagerUnregisterGraphicsFont(item.graphics, nil)
+        }
         faces.removeAll { $0.url == face.url }
     }
 
@@ -99,21 +173,41 @@ import os
 
 struct LyricFontSettings: View {
     @ObservedObject private var library = LyricFontLibrary.shared
-    @State private var importing = false
+    @EnvironmentObject private var fileImporter: FilePicker
     @State private var pending: LyricFontLibrary.Face?
     @State private var message = ""
+
+    /// On iOS, `.item` with `asCopy: true` via `UIDocumentPickerViewController` ensures `.ttf`/`.otf`/`.ttc`
+    /// downloaded from WeChat/QQ/Safari/Files are never greyed out or dropped by SwiftUI `.fileImporter` inside `Form`.
+    static var importContentTypes: [UTType] {
+        #if os(iOS)
+        return [.item]
+        #else
+        return [.font] + LyricFontLibrary.extensions.compactMap { UTType(filenameExtension: $0) }
+        #endif
+    }
+
     var body: some View {
         Section("歌词自定义字体") {
             Text("今晚的风，吹过山海 · Coda")
                 .font(library.font(size: 22, weight: .semibold))
                 .padding(.vertical, 5)
-            Button { importing = true } label: { Label("导入本地字体", systemImage: "plus.circle") }
-                .buttonStyle(.borderless)
-                .fileImporter(isPresented: $importing,
-                              allowedContentTypes: LyricFontLibrary.extensions.compactMap { UTType(filenameExtension: $0) } + [.font]) { result in
-                    do { try library.add(result.get()); message = "" }
-                    catch { message = "无法导入。请检查格式、文件大小，或确认该字体尚未安装。" }
+            Button {
+                fileImporter.present(Self.importContentTypes, asCopy: true, allowsMultipleSelection: false) { result in
+                    do {
+                        guard let url = try result.get().first else { return }
+                        let label = try library.add(url)
+                        message = ""
+                        ToastCenter.shared.show("已导入并启用歌词字体：\(label)")
+                    } catch {
+                        let detail = (error as? LocalizedError)?.errorDescription
+                            ?? "无法导入。请检查格式（TTF/OTF/TTC）、文件大小（≤ 64 MB）后重试。"
+                        message = detail
+                        ToastCenter.shared.show(detail)
+                    }
                 }
+            } label: { Label("导入本地字体", systemImage: "plus.circle") }
+                .buttonStyle(.borderless)
             Button("恢复系统字体") { library.choose(nil) }.disabled(library.selection == nil)
             ForEach(library.faces) { face in
                 HStack {
@@ -129,7 +223,7 @@ struct LyricFontSettings: View {
                         .buttonStyle(.borderless).accessibilityLabel("移除字体文件")
                 }
             }
-            if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.secondary) }
+            if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.red) }
             Text("支持 TTF、OTF 和 TTC，单个文件最多 64 MB。字体仅保存在本机，移除字体集将一并移除其中的字形。")
                 .font(.caption).foregroundStyle(.secondary)
         }

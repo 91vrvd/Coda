@@ -126,7 +126,7 @@ enum FoliaStageMode: String, CaseIterable, Identifiable, Sendable {
         case .cadenza: return "light.beacon.max.fill"
         case .partita: return "text.alignleft"
         case .fume: return "doc.richtext"
-        case .tilt: return "rectangle.portrait.rotate"
+        case .tilt: return CodaSymbols.foliaTiltStage
         case .claddagh: return "circle.dashed"
         case .monet: return "opticaldisc.fill"
         case .pendolo: return "gearshape.2.fill"

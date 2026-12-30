@@ -20,19 +20,19 @@
 ## 下载
 
 <!-- DOWNLOADS:START -->
-**最新版本：v1.7.1 · Apple 端**
+**最新版本：v1.7.3 · Apple 端**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · 含桌面小组件<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.3/Coda-1.7.3-iOS.ipa"><b>下载 IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore 源</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple 芯片与 Intel 通用<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.1/Coda-1.7.1-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.3/Coda-1.7.3-macOS-Universal.zip"><b>下载 Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -47,6 +47,8 @@ macOS 15+ · Apple 芯片与 Intel 通用<br>
 ## 功能一览
 
 本软件面向 iPhone、iPad 与 Mac 提供原生 SwiftUI 音乐体验，聚集了：**统一五模式播控与快捷歌单切换**、**全平台收藏融合与按平台精准聚合漫游 2.0**、**离线内嵌 Folia 19 套动态歌词舞台与长按 WebGL 歌词分享卡片**、**Folia 车机免二次操作自动互联互控与蓝牙歌词独立开关**、**5.1/7.1 全景声主唱还原下混**、**48kHz K 歌录音棚与本地/在线 AI 分轨伴奏**、**专业升降调/变速无极补偿与 38 套音效 10 段 EQ**、**多平台原生高清 MV 全幅影院（按需开启）**、**高潮定位与高潮速听连播**、**双引擎听歌识曲与本机离线音乐扫描**、**Metal 水波纹切歌与全端自定义壁纸**、**锁屏控制/灵动岛与 iOS 16+ 120Hz 桌面小组件**、**车载蓝牙系统音量真同步/打断恢复、驾驶模式与 CarPlay 单击切模式**、**平台云端双向同步队列**、**听歌报告 v2（日维度/专辑榜/跨源去重/CSV 与 JSON v2 备份）**、**音乐库显示管理、列表直点红星取消喜欢、歌曲过渡快捷切换与音质体积悬浮栏**、**自定义播放页功能栏与 3 套底栏样式**、**设置精准搜索**、**`.codabackup` 免重登本地同步备份**、**跨端「一起听」同步房间**及**纯净原版省电模式与闪退一键上报**。
+
+**v1.7.3 更新**：四端同号同步升级（Build 140），集中修复 11 项最新社区反馈——修复 iOS 16.4 Folia 动态歌词仅停留在切换后首句（#76，`syncClock` 播放态推进 + rAF/定时器兜底 + iOS 16 禁用异常 `OffscreenCanvas`）；重构逐字歌词字形独立渲染，解决英文字母 `y`/`v` 左上角提前剥离跳动（#68）；音质快捷悬浮窗改为向上展开并在控制栏收起时自动关闭（#69/#70）；完成全仓库 SF Symbols 审计补齐 iOS 16 图标回退（#72）；修复自定义字体导入无反应（#74）；修复 iOS 16 播放页下载误报与弹窗衔接丢弃、补齐侧载前台回退（#75）；Safari 极简底栏新增独立搜索放大镜按钮（#77）；修复「多选歌曲下载…」点不动并恢复歌单多选批量删歌/收藏/下载（#78）；美化小组件切歌按钮并为暂停态补齐底部播控栏（#71/#73）。
 
 **v1.7.1 更新**：合入 **Folia 车机免二次操作自动互联与双向互控**、**蓝牙设备显示歌词独立开关（关闭自动清残留）**与 **5.1 全景声主唱还原下混**；并集中修复 16 项社区反馈——将 `CodaWidget` 最低版本降至 iOS 16.0（#54）；修复 iOS 16.4 Folia 歌词卡一句（#64）；修复 iOS 16 菜单下载与复制链接闪退（#67）；修复微信拍照发送后不自动续播（#61）；Cover Flow 默认滑动不自动切歌并补开关（#66）；修复浅色主题状态栏不变色（#65）；优化歌词滑动防误触（#63）与 Safari 极简胶囊底栏灵敏度（#62）；修复首页精选小方块模式滑动跳动（#59）；修复汽水封面签名与缺失兜底（#56）；修复音乐库隐藏歌单/播客失效并新增 `...` 显示管理（#52/#53）；支持歌单内直点红星取消喜欢（#60）；新增播放页歌曲过渡快捷切换（#58）与带体积估算的音质悬浮栏（#55）；汽水听歌时长宿主动态就绪（#57，诚实提示上游接口限制）。
 

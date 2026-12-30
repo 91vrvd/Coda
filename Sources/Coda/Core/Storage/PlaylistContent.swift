@@ -180,14 +180,23 @@ final class PlaylistContent: ObservableObject {
     }
 
     func remove(_ track: Track) async {
-        removedTrackIDs.insert(track.id)
-        tracks.removeAll { $0.id == track.id }
-        detail?.tracks.removeAll { $0.id == track.id }
-        detail?.trackIds.removeAll { $0.id == track.id }
+        await remove(trackIDs: [track.id])
+    }
+
+    func remove(trackIDs: Set<Int>) async {
+        guard !trackIDs.isEmpty else { return }
+        removedTrackIDs.formUnion(trackIDs)
+        tracks.removeAll { trackIDs.contains($0.id) }
+        detail?.tracks.removeAll { trackIDs.contains($0.id) }
+        detail?.trackIds.removeAll { trackIDs.contains($0.id) }
         detail?.trackCount = detail?.trackIds.count ?? 0
-        privileges[track.id] = nil
+        for id in trackIDs {
+            privileges[id] = nil
+        }
         if let scope = loadedScope, scope == accountScope() {
-            try? await snapshots?.remove(trackID: track.id, playlistID: playlistID, scope: scope)
+            for id in trackIDs {
+                try? await snapshots?.remove(trackID: id, playlistID: playlistID, scope: scope)
+            }
         }
     }
 

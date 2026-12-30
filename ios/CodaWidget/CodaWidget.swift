@@ -766,19 +766,35 @@ struct TimeRow:View{var entry:Entry;var size:CGFloat;var color:Color;var playing
  // size); the time and ＞ shift 5pt left. The 44x44 hit frame is
  // offset +2.5pt so it stays exactly where it was, centred on
  // the old 22pt slot. Small widget layout is untouched.
- var leadW:CGFloat{leadingGlyph ? 17 : 22}
- var body:some View{HStack(spacing:2){
+ var leadW:CGFloat{leadingGlyph ? 20 : 24}
+ var body:some View{HStack(spacing:3){
   if playing{
    Color.clear.frame(width:leadW,height:20).overlay{
-    widgetPrevTrackControl{Text("＜").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20,alignment:leadingGlyph ? .leading : .center).frame(width:44,height:44).contentShape(Rectangle())}.offset(x:leadingGlyph ? 2.5 : 0)
+    widgetPrevTrackControl{
+     Image(systemName:"backward.fill")
+      .font(.system(size:max(10,size-2),weight:.semibold))
+      .foregroundColor(color)
+      .frame(width:24,height:20,alignment:leadingGlyph ? .leading : .center)
+      .background(color.opacity(0.12),in:Capsule())
+      .frame(width:44,height:44)
+      .contentShape(Rectangle())
+    }.offset(x:leadingGlyph ? 2 : 0)
    }
   }else{Color.clear.frame(width:leadW,height:20).allowsHitTesting(false)}
   TimeView(entry:entry,size:size,color:color).allowsHitTesting(false)
   if playing{
-   Color.clear.frame(width:22,height:20).overlay{
-    widgetNextTrackControl{Text("＞").font(.system(size:12,weight:.semibold)).foregroundColor(color).frame(width:22,height:20).frame(width:44,height:44).contentShape(Rectangle())}
+   Color.clear.frame(width:24,height:20).overlay{
+    widgetNextTrackControl{
+     Image(systemName:"forward.fill")
+      .font(.system(size:max(10,size-2),weight:.semibold))
+      .foregroundColor(color)
+      .frame(width:24,height:20)
+      .background(color.opacity(0.12),in:Capsule())
+      .frame(width:44,height:44)
+      .contentShape(Rectangle())
+    }
    }
-  }else{Color.clear.frame(width:22,height:20).allowsHitTesting(false)}
+  }else{Color.clear.frame(width:24,height:20).allowsHitTesting(false)}
  }.frame(height:size+2).frame(width:rowWidth>0 ? rowWidth : nil,alignment:.leading)}}
 // v2.1 融色: saturation-weighted average of a 24x24 downsample.
 func blendDominant(_ img:UIImage?)->(Double,Double,Double){
@@ -1100,14 +1116,92 @@ struct WidgetView:View{
       VStack(spacing:large ? 8 : 4){Image(systemName:"music.note").font(.system(size:large ? 56 : 36)).foregroundColor(.gray).allowsHitTesting(false);Text(entry.displayTitle).font(.system(size:large ? 20 : 13,weight:.medium)).foregroundColor(fg).lineLimit(1).allowsHitTesting(false);Text(entry.subtitle).font(.system(size:large ? 15 : 11)).foregroundColor(subFG).lineLimit(1).allowsHitTesting(false);TimeRow(entry:entry,size:large ? 16 : 12,color:timeColor,playing:playing)}.padding(.horizontal,10).frame(width:w,height:h)
      }
     }
-    if !playing && !medium && entry.cover != nil{
-     // v2.5 test (owner 2026-12-23): small paused only. Open-app
-     // region is the same full-width rectangle as playing (above
-     // disc/edge intersection line y=0.399017w), not disc semicircle.
-     // Below rectangle: play (direct toggle alive, open?play=1 gone).
-     // Top rectangle: plain open, playback unchanged. Medium/playing untouched.
-     widgetTogglePlayControl(playing:false,tapLink:entry.tapLink){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:h-openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.bottom)
-     Link(destination:URL(string:"coda-widget://open")!){Rectangle().fill(Color.black.opacity(0.001)).frame(width:w,height:openRectH).contentShape(Rectangle())}.frame(width:w,height:h,alignment:.top)
+    if !playing && entry.cover != nil{
+     // Issue #71 / #73: When paused, keep the full-bleed cover artwork while surfacing a
+     // crisp translucent bottom control overlay (track title + prev / play / next) so users
+     // can resume or skip directly instead of facing a bare cover image with no controls.
+     // Tapping the upper cover opens Coda cleanly without altering playback state.
+     let controlsH:CGFloat = large ? 96 : (medium ? 64 : 68)
+     let coverTapH:CGFloat = max(40, h - controlsH)
+     VStack(spacing:0){
+      Link(destination:URL(string:"coda-widget://open")!){
+       Color.black.opacity(0.001).frame(width:w,height:coverTapH).contentShape(Rectangle())
+      }
+      ZStack(alignment:.bottom){
+       LinearGradient(
+        colors:[Color.black.opacity(0),Color.black.opacity(0.56),Color.black.opacity(0.78)],
+        startPoint:.top,endPoint:.bottom
+       ).allowsHitTesting(false)
+       if medium{
+        HStack(spacing:10){
+         VStack(alignment:.leading,spacing:2){
+          Text(entry.title).font(.system(size:14,weight:.semibold)).foregroundColor(.white).lineLimit(1)
+          if !entry.subtitle.isEmpty{
+           Text(entry.subtitle).font(.system(size:11,weight:.medium)).foregroundColor(.white.opacity(0.78)).lineLimit(1)
+          }
+         }
+         .frame(maxWidth:.infinity,alignment:.leading)
+         .allowsHitTesting(false)
+         HStack(spacing:8){
+          widgetPrevTrackControl{
+           Image(systemName:"backward.fill").font(.system(size:13,weight:.semibold)).foregroundColor(.white)
+            .frame(width:32,height:32).background(Color.white.opacity(0.18),in:Circle()).contentShape(Circle())
+          }
+          widgetTogglePlayControl(playing:false,tapLink:entry.tapLink){
+           Image(systemName:"play.fill").font(.system(size:15,weight:.bold)).foregroundColor(.black)
+            .frame(width:36,height:36).background(Color.white.opacity(0.94),in:Circle()).contentShape(Circle())
+          }
+          widgetNextTrackControl{
+           Image(systemName:"forward.fill").font(.system(size:13,weight:.semibold)).foregroundColor(.white)
+            .frame(width:32,height:32).background(Color.white.opacity(0.18),in:Circle()).contentShape(Circle())
+          }
+         }
+        }
+        .padding(.horizontal,14)
+        .padding(.bottom,12)
+       }else{
+        VStack(spacing:large ? 8 : 5){
+         Text(entry.title)
+          .font(.system(size:large ? 16 : 12,weight:.semibold))
+          .foregroundColor(.white)
+          .lineLimit(1)
+          .shadow(color:.black.opacity(0.45),radius:2,y:1)
+          .allowsHitTesting(false)
+         HStack(spacing:large ? 18 : 10){
+          widgetPrevTrackControl{
+           Image(systemName:"backward.fill")
+            .font(.system(size:large ? 16 : 12,weight:.semibold))
+            .foregroundColor(.white)
+            .frame(width:large ? 40 : 30,height:large ? 40 : 30)
+            .background(Color.white.opacity(0.18),in:Circle())
+            .contentShape(Circle())
+          }
+          widgetTogglePlayControl(playing:false,tapLink:entry.tapLink){
+           Image(systemName:"play.fill")
+            .font(.system(size:large ? 18 : 14,weight:.bold))
+            .foregroundColor(.black)
+            .frame(width:large ? 46 : 34,height:large ? 46 : 34)
+            .background(Color.white.opacity(0.94),in:Circle())
+            .contentShape(Circle())
+          }
+          widgetNextTrackControl{
+           Image(systemName:"forward.fill")
+            .font(.system(size:large ? 16 : 12,weight:.semibold))
+            .foregroundColor(.white)
+            .frame(width:large ? 40 : 30,height:large ? 40 : 30)
+            .background(Color.white.opacity(0.18),in:Circle())
+            .contentShape(Circle())
+          }
+         }
+        }
+        .padding(.horizontal,10)
+        .padding(.bottom,large ? 14 : 10)
+       }
+      }
+      .frame(width:w,height:controlsH)
+     }
+     .frame(width:w,height:h)
+     .transition(.opacity)
     }
     if playing && entry.cover != nil{
      // v2.3 owner design: while playing, tapping the cover area

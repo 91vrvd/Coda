@@ -211,7 +211,7 @@ struct DrivingModePlayerView: View {
                 .buttonStyle(.plain)
             } else {
                 HStack(spacing: 6) {
-                    Image(systemName: "steeringwheel")
+                    Image(systemName: CodaSymbols.steeringWheel)
                         .font(.caption.weight(.bold))
                     Text("车载驾驶模式")
                         .font(.caption.weight(.semibold))

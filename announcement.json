@@ -1,25 +1,25 @@
 {
-  "id": "2026-12-30-v171-community-fixes",
+  "id": "2026-12-30-v173-community-fixes",
   "enabled": true,
-  "badge": "新版本 · v1.7.1",
-  "title": "Coda 7obu 增强版 v1.7.1 四端已发布",
-  "message": "Coda 7obu 增强版 v1.7.1 现已在 Mac、iPhone/iPad、Windows 与 Android 四端全部发布，已集中修复 GitHub 上提交的社区问题并带来多项新增功能：\n\n1. 苹果端（iPhone / iPad / Mac）修复已交 GitHub 问题：iOS 16 巨魔桌面小组件不显示（最低支持降回 iOS 16.0）、iOS 16.4 Folia 动态歌词只显示一句、iOS 16 下载与复制链接闪退、微信聊天拍照发完不自动续播、Cover Flow 播放中滑动误切歌、浅色主题状态栏不变色、歌词滑动粘滞误触、Safari 极简胶囊底栏不灵敏、首页精选小方块跳动卡顿、汽水歌单部分无封面、隐藏歌单/电台失效。\n2. 苹果端新增功能：Folia 车机免二次操作自动互联互控、蓝牙设备显示歌词独立开关（关闭清残留）、5.1/7.1 全景声主唱还原、音乐库「...」管理歌单与分区显示、歌单/我喜欢直点红星取消喜欢、播放页歌曲过渡快捷切换、音质悬浮栏展示全部档位体积。\n3. Windows / Android 端同步修复与升级：修复安卓下载后闪退、Windows 在线音频区间缓存为空与 SMTC 边界；新增安卓 TV 高对比度悬浮遥控焦点框与手机扫码辅助网页（点歌/远程输入/传 `.js` 音源与插件）；升级弹簧滚动原生歌词、4 套 Folia 动态歌词舞台与分类设置侧栏。\n\n使用中遇到任何新问题，欢迎随时提交到 GitHub，我们会持续修复！",
-  "ctaTitle": "下载 Coda 苹果版 v1.7.1（iOS / Mac）",
-  "ctaURL": "https://github.com/91vrvd/Coda/releases/tag/v1.7.1",
-  "secondaryCTATitle": "下载 Coda Win / 安卓版 v1.7.1",
-  "secondaryCTAURL": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.1",
+  "badge": "新版本 · v1.7.3",
+  "title": "Coda 7obu 增强版 v1.7.3 四端同号发布",
+  "message": "Coda 7obu 增强版 v1.7.3 现已在 iOS / iPadOS / macOS / Windows / Android 全端同步发布，集中修复最新社区反馈：\n\n1. Apple 端（Build 140）：修复 iOS 16.4 Folia 动态歌词停在首句（#76）、逐字歌词 y/v 左上角剥离提前跳动（#68）、音质悬浮窗朝下且收起不关闭（#69/#70）、iOS 16 缺失图标（#72）、自定义字体导入无反应（#74）、iOS 16 下载误报与侧载回退（#75）；Safari 极简底栏新增独立搜索放大镜按钮（#77）；修复多选下载点不动并恢复歌单多选批量删歌/收藏/下载（#78）；美化小组件切歌图标并新增暂停态底部播控栏（#71/#73）。\n2. Windows / Android / Android TV 端（versionCode 10703）：新增播放页歌词字号调节（70%–135%，同时作用于经典歌词与 Folia 19 舞台，并优化安卓手机默认字号，#9）；重构 Android TV 手机扫码网卡识别（自动过滤热点/p2p/VPN 虚拟网卡、支持多 IP 切换与手动配对码）并换装 Apple TV 风格优雅焦点光环（#8）；同步合入 Folia 歌词时钟推进修复。\n\n使用中遇到任何问题欢迎继续到 GitHub 反馈！",
+  "ctaTitle": "下载 Coda 苹果版 v1.7.3（iOS / Mac）",
+  "ctaURL": "https://github.com/91vrvd/Coda/releases/tag/v1.7.3",
+  "secondaryCTATitle": "下载 Coda Win / 安卓版 v1.7.3",
+  "secondaryCTAURL": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.3",
   "dismissTitle": "我知道了",
   "actions": [
     {
-      "title": "下载 Coda 苹果版 v1.7.1（iOS / Mac）",
-      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.7.1",
+      "title": "下载 Coda 苹果版 v1.7.3（iOS / Mac）",
+      "url": "https://github.com/91vrvd/Coda/releases/tag/v1.7.3",
       "icon": "arrow.down.circle.fill",
       "style": "primary",
       "dismissOnTap": false
     },
     {
-      "title": "下载 Coda Win / 安卓版 v1.7.1",
-      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.1",
+      "title": "下载 Coda Win / 安卓版 v1.7.3",
+      "url": "https://github.com/91vrvd/Coda-CrossPlatform/releases/tag/v1.7.3",
       "icon": "desktopcomputer",
       "style": "secondary",
       "dismissOnTap": false

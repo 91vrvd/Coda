@@ -2802,7 +2802,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .sleepTimer: return "moon.zzz.fill"
         case .similarSongs: return "sparkles"
         case .lyricShare: return "square.and.arrow.up"
-        case .playbackSpeed: return "gauge.with.dots.needle.67percent"
+        case .playbackSpeed: return CodaSymbols.playbackSpeed
         case .abLoop: return "repeat.1.circle"
         case .download: return "arrow.down.circle"
         case .addToPlaylist: return "text.badge.plus"

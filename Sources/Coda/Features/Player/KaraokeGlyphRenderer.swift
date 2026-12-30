@@ -96,6 +96,12 @@ struct KaraokeGlyphRenderer {
     private var cachedStatesReduced = false
     private var cachedScale: CGFloat = 0
     private var tiles: [Tile] = []
+
+    /// Exposes baked glyph tiles for unit tests verifying glyph isolation (Issue #68).
+    mutating func buildTilesForTesting(in bounds: CGRect, scale: CGFloat = 2) -> [Tile] {
+        guard let attributed, bounds.width > 0, bounds.height > 0 else { return [] }
+        return makeTiles(attributed, bounds: bounds, scale: scale)
+    }
     private var cachedBounds: CGRect = .null
     private var attributed: NSAttributedString?
     private var timing: [LyricTimingTextAttribute] = []
@@ -299,17 +305,10 @@ struct KaraokeGlyphRenderer {
         let fitted = RubyAttributedString.fittedSize(string, width: bounds.width)
         let height = max(bounds.height, ceil(fitted.height))
         let width = bounds.width
-        guard width.isFinite, height.isFinite, width < 8192, height < 16384,
-              let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
-                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
-        bitmap.scaleBy(x: scale, y: scale)
-        bitmap.textMatrix = .identity
+        guard width.isFinite, height.isFinite, width < 8192, height < 16384 else { return [] }
         let framesetter = CTFramesetterCreateWithAttributedString(string)
         let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
             CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
-        CTFrameDraw(frame, bitmap)
-        guard let image = bitmap.makeImage() else { return [] }
         let lines = CTFrameGetLines(frame) as! [CTLine]
         var origins = [CGPoint](repeating: .zero, count: lines.count)
         CTFrameGetLineOrigins(frame, CFRangeMake(0, 0), &origins)
@@ -320,6 +319,22 @@ struct KaraokeGlyphRenderer {
             characterRanges.append(NSRange(location: offset, length: length))
             offset += length
         }
+
+        // Lazy whole-frame bitmap fallback, used ONLY for lines containing ruby annotations
+        // (where base + reading share a single tile and have no Latin negative-kerning shear).
+        var fallbackLineImage: CGImage?
+        func wholeLineImage() -> CGImage? {
+            if let fallbackLineImage { return fallbackLineImage }
+            guard let bitmap = CGContext(data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            bitmap.scaleBy(x: scale, y: scale)
+            bitmap.textMatrix = .identity
+            CTFrameDraw(frame, bitmap)
+            fallbackLineImage = bitmap.makeImage()
+            return fallbackLineImage
+        }
+
         var result: [Tile] = []
         var top = height
         for (index, line) in lines.enumerated() {
@@ -329,6 +344,27 @@ struct KaraokeGlyphRenderer {
             let bottom = index == lines.count - 1 ? 0 : max(0, origin.y - descent - 1)
             let lineRange = CTLineGetStringRange(line)
             let nsLine = NSRange(location: lineRange.location, length: lineRange.length)
+
+            if !lineHasRubyAnnotation(line),
+               let isolated = makeIsolatedGlyphTiles(
+                   for: line,
+                   origin: origin,
+                   nsLine: nsLine,
+                   string: string,
+                   characterRanges: characterRanges,
+                   bounds: bounds,
+                   frameHeight: height,
+                   scale: scale
+               ) {
+                result.append(contentsOf: isolated)
+                top = bottom
+                continue
+            }
+
+            guard let image = wholeLineImage() else {
+                top = bottom
+                continue
+            }
             for range in ranges {
                 let intersection = NSIntersectionRange(range, nsLine)
                 guard intersection.length > 0,
@@ -351,6 +387,211 @@ struct KaraokeGlyphRenderer {
             top = bottom
         }
         return result
+    }
+
+    private func lineHasRubyAnnotation(_ line: CTLine) -> Bool {
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        for run in runs {
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            if attrs[kCTRubyAnnotationAttributeName as NSString] != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    private struct PositionedGlyph {
+        let font: CTFont
+        let glyph: CGGlyph
+        let position: CGPoint
+        let textMatrix: CGAffineTransform
+        let fillColor: CGColor
+        let boundingBox: CGRect
+    }
+
+    /// Renders each character/ligature cluster from its own exact Core Text glyph outlines
+    /// instead of vertically slicing a pre-rasterized line bitmap. This prevents slanted or
+    /// negatively-kerned letters (`y`, `v`, `w`, `T`, `Y`, `V`, etc.) from having their
+    /// overhanging top-left tips sliced into the preceding character's tile (Issue #68).
+    private func makeIsolatedGlyphTiles(
+        for line: CTLine,
+        origin: CGPoint,
+        nsLine: NSRange,
+        string: NSAttributedString,
+        characterRanges: [NSRange],
+        bounds: CGRect,
+        frameHeight: CGFloat,
+        scale: CGFloat
+    ) -> [Tile]? {
+        let nsText = string.string as NSString
+        let lineRanges: [NSRange] = ranges.compactMap { range in
+            let inter = NSIntersectionRange(range, nsLine)
+            guard inter.length > 0 else { return nil }
+            return inter
+        }
+        guard !lineRanges.isEmpty else { return [] }
+
+        // Collect all shaped glyphs with their exact line-level kerning positions, grouped by range index.
+        var buckets: [Int: [PositionedGlyph]] = [:]
+        var bucketSpans: [Int: NSRange] = [:]
+        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
+        let defaultColor = CGColor(gray: 1, alpha: 1)
+
+        for run in runs {
+            let count = CTRunGetGlyphCount(run)
+            guard count > 0 else { continue }
+            let attrs = CTRunGetAttributes(run) as NSDictionary
+            guard let fontObj = attrs[kCTFontAttributeName as NSString] else { return nil }
+            let font = fontObj as! CTFont
+            let fillColor = Self.extractCGColor(from: attrs) ?? defaultColor
+            let textMatrix = CTRunGetTextMatrix(run)
+
+            var glyphs = [CGGlyph](repeating: 0, count: count)
+            var positions = [CGPoint](repeating: .zero, count: count)
+            var stringIndices = [CFIndex](repeating: 0, count: count)
+            CTRunGetGlyphs(run, CFRangeMake(0, count), &glyphs)
+            CTRunGetPositions(run, CFRangeMake(0, count), &positions)
+            CTRunGetStringIndices(run, CFRangeMake(0, count), &stringIndices)
+
+            var bboxes = [CGRect](repeating: .zero, count: count)
+            CTFontGetBoundingRectsForGlyphs(font, .default, glyphs, &bboxes, count)
+
+            let runRange = CTRunGetStringRange(run)
+            let runEnd = runRange.location + runRange.length
+
+            // Determine string span owned by each glyph (handles ligatures like "fi" spanning 2+ chars).
+            let sortedUniqueIndices = Array(Set(stringIndices)).sorted()
+            var nextIndexMap: [CFIndex: CFIndex] = [:]
+            for idxPos in sortedUniqueIndices.indices {
+                let startIdx = sortedUniqueIndices[idxPos]
+                let endIdx = (idxPos + 1 < sortedUniqueIndices.count) ? sortedUniqueIndices[idxPos + 1] : runEnd
+                nextIndexMap[startIdx] = max(startIdx + 1, endIdx)
+            }
+
+            for k in 0..<count {
+                let strIdx = stringIndices[k]
+                guard let rangeIdx = lineRanges.firstIndex(where: { NSLocationInRange(strIdx, $0) }) else {
+                    continue
+                }
+                let rawBox = bboxes[k]
+                // Skip pure whitespace or zero-ink glyphs.
+                if rawBox.width <= 0 || rawBox.height <= 0 { continue }
+                let absPos = CGPoint(x: origin.x + positions[k].x, y: origin.y + positions[k].y)
+                let transformedBox = textMatrix.isIdentity ? rawBox : rawBox.applying(textMatrix)
+                let inkRect = CGRect(
+                    x: absPos.x + transformedBox.minX,
+                    y: absPos.y + transformedBox.minY,
+                    width: transformedBox.width,
+                    height: transformedBox.height
+                )
+                let item = PositionedGlyph(
+                    font: font,
+                    glyph: glyphs[k],
+                    position: absPos,
+                    textMatrix: textMatrix,
+                    fillColor: fillColor,
+                    boundingBox: inkRect
+                )
+                buckets[rangeIdx, default: []].append(item)
+
+                let glyphEnd = nextIndexMap[strIdx] ?? (strIdx + 1)
+                let glyphSpan = NSRange(location: strIdx, length: max(1, glyphEnd - strIdx))
+                if let existing = bucketSpans[rangeIdx] {
+                    bucketSpans[rangeIdx] = NSUnionRange(existing, glyphSpan)
+                } else {
+                    bucketSpans[rangeIdx] = NSUnionRange(lineRanges[rangeIdx], glyphSpan)
+                }
+            }
+        }
+
+        let pad: CGFloat = max(2.0, ceil(size * 0.08))
+        var tiles: [Tile] = []
+        tiles.reserveCapacity(buckets.count)
+
+        for rangeIdx in buckets.keys.sorted() {
+            guard let items = buckets[rangeIdx], !items.isEmpty else { continue }
+            let span = bucketSpans[rangeIdx] ?? lineRanges[rangeIdx]
+            let clampedSpan = NSIntersectionRange(span, nsLine)
+            guard clampedSpan.length > 0,
+                  !nsText.substring(with: clampedSpan).allSatisfy(\.isWhitespace) else { continue }
+
+            var unionInk = CGRect.null
+            for item in items {
+                unionInk = unionInk.union(item.boundingBox)
+            }
+            guard !unionInk.isNull, unionInk.width > 0, unionInk.height > 0 else { continue }
+
+            // Align tile origin and dimensions to exact device pixels so Core Graphics never
+            // blurs glyphs with half-pixel resampling.
+            let minX = floor((unionInk.minX - pad) * scale) / scale
+            let minY = floor((unionInk.minY - pad) * scale) / scale
+            let maxX = ceil((unionInk.maxX + pad) * scale) / scale
+            let maxY = ceil((unionInk.maxY + pad) * scale) / scale
+            let tileW = maxX - minX
+            let tileH = maxY - minY
+            let pxW = Int(round(tileW * scale))
+            let pxH = Int(round(tileH * scale))
+            guard pxW > 0, pxH > 0, pxW < 4096, pxH < 4096,
+                  let ctx = CGContext(
+                      data: nil,
+                      width: pxW,
+                      height: pxH,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 0,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else { continue }
+
+            ctx.setAllowsAntialiasing(true)
+            ctx.setShouldAntialias(true)
+            ctx.setAllowsFontSmoothing(true)
+            ctx.setShouldSmoothFonts(false)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -minX, y: -minY)
+
+            for item in items {
+                ctx.saveGState()
+                ctx.setFillColor(item.fillColor)
+                ctx.textMatrix = item.textMatrix
+                var g = item.glyph
+                var p = item.position
+                CTFontDrawGlyphs(item.font, &g, &p, 1, ctx)
+                ctx.restoreGState()
+            }
+
+            guard let glyphImage = ctx.makeImage() else { continue }
+
+            let indices = characterRanges.indices.filter {
+                NSIntersectionRange(characterRanges[$0], clampedSpan).length > 0
+            }
+            let times = indices.compactMap { $0 < timing.count ? timing[$0] : nil }
+            // Convert Core Text frame coordinates (origin bottom-left of `frameHeight`, top aligned to `bounds.maxY`)
+            // into `bounds` coordinates so tile placement matches `CTFrameDraw` to the exact subpixel.
+            let tileRect = CGRect(
+                x: bounds.minX + minX,
+                y: bounds.maxY - (frameHeight - minY),
+                width: tileW,
+                height: tileH
+            )
+            tiles.append(Tile(image: glyphImage, rect: tileRect, timings: times))
+        }
+        return tiles
+    }
+
+    private static func extractCGColor(from attrs: NSDictionary) -> CGColor? {
+        if let color = attrs[NSAttributedString.Key.foregroundColor] as? PlatformColor {
+            return color.cgColor
+        }
+        if let raw = attrs[kCTForegroundColorAttributeName as NSString] {
+            let cf = raw as CFTypeRef
+            if CFGetTypeID(cf) == CGColor.typeID {
+                return (cf as! CGColor)
+            }
+            if let color = raw as? PlatformColor {
+                return color.cgColor
+            }
+        }
+        return nil
     }
 }
 

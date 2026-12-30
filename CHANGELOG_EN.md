@@ -5,6 +5,25 @@
 
 ---
 
+## v1.7.3 (2026-12-30 · Unified v1.7.3 · iOS 16 Compatibility, Folia Lyric Progression Fix, Playlist Multi-Select & Verbatim Glyph Isolation)
+
+Unified release v1.7.3 across all 4 platforms (Apple Build 140), addressing the latest community issues:
+
+### Bug Fixes
+- **iOS 16.4 Folia Lyrics Stuck on First Switched Line (#76)**: Fixed `syncClock` skipping immediate `T(n)` updates while playing, removed `document.hidden` blocking in the rAF loop with a 150ms fallback timer, removed `duration` from `CodaFoliaBridge` effect dependencies, disabled faulty WebKit 16.4 `OffscreenCanvas` on iOS 16 with DOM `<canvas>` fallback, and guarded non-finite clock values (synced to CrossPlatform as well).
+- **Verbatim Lyric `y`/`v` Top-Left Tip Lifting Early (#68)**: Replaced vertical bitmap slicing in `KaraokeGlyphRenderer` with per-glyph/ligature-cluster isolated rendering into padded tiles so negatively-kerned `y`/`v` arms never bleed into preceding character slices.
+- **Quick Quality Popover Below Badge & Stuck After Collapse (#69 / #70)**: Anchored popover above the badge (`arrowEdge: .bottom`), paused portrait auto-collapse while presented, and auto-dismissed on track change, view disappear, or controls collapse.
+- **iOS 16 Missing SF Symbols & Full Codebase Audit (#72)**: Added `CodaSymbols` cross-version fallbacks for playback speed, song transition, desktop lyrics, Folia tilt stage, and replaced nonexistent `film.slash` with `video.slash`.
+- **Custom Lyric Font Import Unresponsive (#74)**: Replaced `.fileImporter` inside SwiftUI `Form` with `FilePicker` (`UIDocumentPickerViewController` `asCopy: true`), prioritized `CTFontManagerRegisterFontsForURL`, added duplicate re-selection handling and clear Toast feedback.
+- **iOS 16 Download Fixes & Clear Guidance (#75)**: Routed Now Playing one-tap download through `MeteredDownloadCenter`, added explicit Toast errors when no custom source is imported/enabled, added iOS 16 alert-to-sheet presentation delay, and expanded TrollStore/sideload background-session fallback error codes (`-997`/`-3001`/`-1102`).
+- **Unclickable "Multi-Select Download…" & Restored Playlist Multi-Select (#78)**: Hoisted batch download sheet out of `Menu` into `MeteredDownloadCenter`, and added full Playlist multi-select mode (batch remove from own playlists, batch add to playlist, batch play next, batch download).
+
+### Enhancements
+- **Visible Search Button in Safari Compact Bottom Bar (#77)**: Added a liquid-glass magnifying glass button alongside Library while keeping the swipe-up-to-Explore gesture.
+- **Desktop Widget Controls & Paused Overlay (#71 / #73)**: Upgraded skip controls to crisp `backward.fill`/`forward.fill` capsule buttons and added a bottom gradient bar with song title + Prev/Play/Next controls while paused (upper artwork still opens the app without altering playback; note iOS 16 WidgetKit system rules still open the app on tap, whereas iOS 17+ skips in place).
+
+---
+
 ## v1.7.1 (2026-12-30 · Community Fixes, iOS 16 Widgets & Folia Compatibility, Quick Transition Control & Quality Sizes)
 
 Comprehensive fixes and enhancements based on community feedback (Build 139):

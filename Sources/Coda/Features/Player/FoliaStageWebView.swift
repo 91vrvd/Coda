@@ -596,13 +596,26 @@ enum FoliaThermalBudget {
         )
     }
 
-    static func makeThermalGuardScript(initial: Limits) -> WKUserScript {
-        // Only cap devicePixelRatio (safe, zero interference with PixiJS / Three.js / React rAF loops).
-        // Never hijack window.requestAnimationFrame — Folia natively honors `paused` & `lowPower`.
+    static func makeThermalGuardScript(initial: Limits, isLegacyOS: Bool = FoliaThermalBudget.isCurrentOSLegacy) -> WKUserScript {
+        // Cap devicePixelRatio without hijacking requestAnimationFrame.
+        // On iOS 16.x (especially 16.4 where OffscreenCanvas was newly introduced with partial
+        // 2D/WebGL interop bugs in WKWebView), disable OffscreenCanvas so Three.js, PixiJS,
+        // and text-measurement modules cleanly use standard HTMLCanvasElement instead of stalling.
         let source = #"""
         (function(){
           if (window.__codaThermalGuardInstalled) return;
           window.__codaThermalGuardInstalled = true;
+          if (__IS_LEGACY_OS__) {
+            try {
+              Object.defineProperty(window, 'OffscreenCanvas', {
+                configurable: true,
+                writable: true,
+                value: undefined
+              });
+            } catch(_) {
+              try { window.OffscreenCanvas = undefined; } catch(__) {}
+            }
+          }
           var rawDPR = Math.max(1, Number(window.devicePixelRatio) || 1);
           window.__codaFoliaMaxDPR = __INIT_DPR__;
           try {
@@ -616,9 +629,25 @@ enum FoliaThermalBudget {
               window.__codaFoliaMaxDPR = maxDPR;
             }
           };
+          window.addEventListener('error', function(ev) {
+            try {
+              var msg = (ev && (ev.message || (ev.error && ev.error.message))) || 'Window error';
+              window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.codaStage &&
+                window.webkit.messageHandlers.codaStage.postMessage({ type: 'error', message: String(msg) });
+            } catch(_) {}
+          });
+          window.addEventListener('unhandledrejection', function(ev) {
+            try {
+              var r = ev && ev.reason;
+              var msg = (r && r.message) ? r.message : String(r || 'Unhandled rejection');
+              window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.codaStage &&
+                window.webkit.messageHandlers.codaStage.postMessage({ type: 'error', message: String(msg) });
+            } catch(_) {}
+          });
         })();
         """#
             .replacingOccurrences(of: "__INIT_DPR__", with: String(format: "%.2f", initial.maxDPR))
+            .replacingOccurrences(of: "__IS_LEGACY_OS__", with: isLegacyOS ? "true" : "false")
 
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }
@@ -874,8 +903,12 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         )
 
         let player = PlayerService.shared
-        let liveTime = max(0, player.livePlaybackTime + player.lyricsTimeOffset)
-        let rate = max(0.25, Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
+        let rawLive = player.livePlaybackTime + player.lyricsTimeOffset
+        let liveTime = rawLive.isFinite ? max(0, rawLive) : 0
+        let rawRate = Double(AudioStudioManager.shared.tuning.effectivePlaybackRate)
+        let rate = rawRate.isFinite ? max(0.25, rawRate) : 1.0
+        let safePlayerDuration = player.duration.isFinite && player.duration > 0 ? player.duration : 0
+        let effectiveInitialPlaying = isPlaying && isVisible && !staticMode
 
         if contentSignature != lastContentSignature {
             lastContentSignature = contentSignature
@@ -923,10 +956,10 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
                 staticMode: staticMode,
                 lowPower: effectiveLowPower,
                 isDaylight: false,
-                playing: isPlaying,
+                playing: effectiveInitialPlaying,
                 time: liveTime,
                 rate: rate,
-                duration: player.duration
+                duration: safePlayerDuration
             )
 
             if let data = try? JSONEncoder().encode(dto),
@@ -1056,9 +1089,11 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         let player = PlayerService.shared
         let settings = SettingsManager.shared
         let playing = player.isPlaying && isVisible && !isStaticMode
-        let time = max(0, player.livePlaybackTime + player.lyricsTimeOffset)
-        let duration = max(0, player.duration)
-        let rate = max(0.25, Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
+        let rawTime = player.livePlaybackTime + player.lyricsTimeOffset
+        let time = rawTime.isFinite ? max(0, rawTime) : 0
+        let duration = player.duration.isFinite ? max(0, player.duration) : 0
+        let rawRate = Double(AudioStudioManager.shared.tuning.effectivePlaybackRate)
+        let rate = rawRate.isFinite ? max(0.25, rawRate) : 1.0
         lastPushedPlaying = playing
         lastPushedOffset = player.lyricsTimeOffset
         lastPushedTime = time
@@ -1066,14 +1101,15 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
         let thermal = FoliaThermalBudget.currentLimits(userLowPower: userLowPower)
         let skipSpectrum = lastModeRaw == FoliaStageMode.still.rawValue || settings.lowPowerMode || thermal.forceLowPowerShader || !playing
         let spectrum = AudioSpectrum.shared
+        let clampBand: (Float) -> Float = { $0.isFinite ? max(0, min(1, $0)) : 0 }
         let b0, b1, b2, b3, b4, b5: Float
         if !skipSpectrum && spectrum.isLive {
-            b0 = spectrum.backgroundLevel(at: 0)
-            b1 = spectrum.backgroundLevel(at: 1)
-            b2 = spectrum.backgroundLevel(at: 2)
-            b3 = spectrum.backgroundLevel(at: 3)
-            b4 = spectrum.backgroundLevel(at: 4)
-            b5 = spectrum.backgroundLevel(at: 5)
+            b0 = clampBand(spectrum.backgroundLevel(at: 0))
+            b1 = clampBand(spectrum.backgroundLevel(at: 1))
+            b2 = clampBand(spectrum.backgroundLevel(at: 2))
+            b3 = clampBand(spectrum.backgroundLevel(at: 3))
+            b4 = clampBand(spectrum.backgroundLevel(at: 4))
+            b5 = clampBand(spectrum.backgroundLevel(at: 5))
         } else {
             b0 = 0; b1 = 0; b2 = 0; b3 = 0; b4 = 0; b5 = 0
         }
@@ -1086,7 +1122,11 @@ final class FoliaStageCoordinator: NSObject, WKNavigationDelegate {
             duration,
             b0, b1, b2, b3, b4, b5
         )
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { _, error in
+            if let error {
+                RunLog.warning(.playback, "Folia 时钟同步脚本异常：\(error.localizedDescription)")
+            }
+        }
     }
 
     func teardown() {

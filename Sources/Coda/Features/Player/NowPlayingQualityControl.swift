@@ -3,7 +3,7 @@ import SwiftUI
 /// Coordinates opening the Quick Quality Popover from either the capsule Button
 /// or the iOS 16 scrubber-row finger fallback tap.
 @MainActor
-private final class QuickQualityPopoverPresenter: ObservableObject {
+final class QuickQualityPopoverPresenter: ObservableObject {
     static let shared = QuickQualityPopoverPresenter()
     @Published var isPresented = false
     @Published var track: Track?
@@ -76,7 +76,7 @@ struct NowPlayingQualityControl: View {
                 set: { if !$0 { popoverPresenter.dismiss() } }
             ),
             attachmentAnchor: .rect(.bounds),
-            arrowEdge: .top
+            arrowEdge: .bottom
         ) {
             if let track = popoverPresenter.track ?? player.currentTrack {
                 QuickQualityPopoverContent(
@@ -95,6 +95,12 @@ struct NowPlayingQualityControl: View {
                 .environmentObject(player)
                 .modifier(QuickQualityCompactAdaptation())
             }
+        }
+        .onChange(of: player.currentTrack?.id) { _ in
+            popoverPresenter.dismiss()
+        }
+        .onDisappear {
+            popoverPresenter.dismiss()
         }
     }
 

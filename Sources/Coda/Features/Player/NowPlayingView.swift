@@ -1034,17 +1034,29 @@ struct NowPlayingView: View {
                     registerPortraitControlsActivity()
                 }
             }
+            .onReceive(QuickQualityPopoverPresenter.shared.$isPresented) { presented in
+                if !presented {
+                    registerPortraitControlsActivity()
+                }
+            }
+            .onChange(of: portraitControlsCollapsed) { collapsed in
+                if collapsed {
+                    QuickQualityPopoverPresenter.shared.dismiss()
+                }
+            }
             .task(id: portraitControlsActivityGeneration) {
                 let delaySeconds = settings.lyricsAutoFullscreenSeconds
                 guard delaySeconds > 0,
                       !settings.lockPortraitLyricsControls,
                       !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
-                      !playerVoiceOverEnabled, !portraitControlsInteractionActive, !portraitMoreMenuOpen else { return }
+                      !playerVoiceOverEnabled, !portraitControlsInteractionActive, !portraitMoreMenuOpen,
+                      !QuickQualityPopoverPresenter.shared.isPresented else { return }
                 do { try await Task.sleep(for: .seconds(delaySeconds)) }
                 catch { return }
                 guard !Task.isCancelled, settings.lyricsAutoFullscreenSeconds > 0,
                       !settings.lockPortraitLyricsControls,
-                      usesPortraitLyricsInterface, !portraitMoreMenuOpen else { return }
+                      usesPortraitLyricsInterface, !portraitMoreMenuOpen,
+                      !QuickQualityPopoverPresenter.shared.isPresented else { return }
                 setPortraitControlsVisible(false)
             }
     }
@@ -1476,6 +1488,7 @@ struct NowPlayingView: View {
             registerPortraitControlsActivity()
             return
         }
+        QuickQualityPopoverPresenter.shared.dismiss()
         portraitControlsActivityGeneration &+= 1
         withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
             portraitControlsCollapsed = true
@@ -1488,7 +1501,9 @@ struct NowPlayingView: View {
         } else {
             guard !settings.lockPortraitLyricsControls,
                   player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
-                  !portraitControlsCollapsed, !portraitControlsInteractionActive, !portraitMoreMenuOpen else { return }
+                  !portraitControlsCollapsed, !portraitControlsInteractionActive, !portraitMoreMenuOpen,
+                  !QuickQualityPopoverPresenter.shared.isPresented else { return }
+            QuickQualityPopoverPresenter.shared.dismiss()
             portraitControlsActivityGeneration &+= 1
             withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
                 portraitControlsCollapsed = true
@@ -1906,7 +1921,7 @@ struct NowPlayingView: View {
                     }
                 }
             } label: {
-                Image(systemName: "gauge.with.dots.needle.67percent")
+                Image(systemName: CodaSymbols.playbackSpeed)
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(speedChanged ? Theme.accent : .white.opacity(0.65))
                     .frame(width: 44, height: 44)
@@ -1940,10 +1955,14 @@ struct NowPlayingView: View {
                     ToastCenter.shared.show("《\(track.name)》已离线下载")
                 } else {
                     let quality = settings.preferredDownloadQuality.rawValue
-                    Task {
-                        await downloads.enqueue(track: track, quality: quality, allowsMetered: true)
+                    MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
+                        Task {
+                            let started = await downloads.enqueue(track: track, quality: quality, allowsMetered: metered)
+                            if !started, let msg = downloads.errorMessage, !msg.isEmpty {
+                                ToastCenter.shared.show(msg)
+                            }
+                        }
                     }
-                    ToastCenter.shared.show("已开始下载《\(track.name)》")
                 }
             }
             .disabled(track == nil)
@@ -3069,7 +3088,7 @@ struct NowPlayingTrackMoreMenu: View {
                         Button {
                             settings.showDesktopLyrics.toggle()
                             showsMorePopover = false
-                        } label: { Label("桌面歌词", systemImage: "inset.filled.bottomthird.square") }
+                        } label: { Label("桌面歌词", systemImage: CodaSymbols.desktopLyrics) }
                         Button {
                             player.activePanel = player.activePanel == .queue ? nil : .queue
                             showsMorePopover = false

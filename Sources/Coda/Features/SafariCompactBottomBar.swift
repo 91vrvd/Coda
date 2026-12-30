@@ -377,18 +377,24 @@ struct SafariCompactBottomBar: View {
         liveLyricsEnabled && !(player.lyrics?.lines.isEmpty ?? true)
     }
 
-    private let circleSize: CGFloat = 52
+    private let barHeight: CGFloat = 52
     private var capsuleHeight: CGFloat {
-        isCollapsed ? 44 : 52
+        isCollapsed ? 44 : 50
     }
 
     var body: some View {
         GeometryReader { geo in
             let totalWidth = max(240, geo.size.width)
-            let sideSpacing: CGFloat = 10
-            let expandedCenterWidth = max(140, totalWidth - circleSize * 2 - sideSpacing * 2)
+            let compactButtons = totalWidth < 370
+            let circleSize: CGFloat = compactButtons ? 44 : 46
+            let sideSpacing: CGFloat = compactButtons ? 6 : 8
+            // Reserve left (Home) + right (Explore/Search + Library) circular glass buttons so
+            // search is always visibly discoverable while keeping the Safari capsule aesthetic (#77).
+            let rightClusterWidth = circleSize * 2 + sideSpacing
+            let expandedCenterWidth = max(128, totalWidth - circleSize - rightClusterWidth - sideSpacing * 2)
             let collapsedCenterWidth = min(max(196, totalWidth * 0.62), 238)
             let centerWidth: CGFloat = isCollapsed ? collapsedCenterWidth : expandedCenterWidth
+            let expandedCenterOffsetX = (circleSize + sideSpacing - (rightClusterWidth + sideSpacing)) / 2
 
             // Keep each glass pill/orb in its own independent coordinate frame (NO outer
             // `GlassEffectContainer` bridging `.scaleEffect`/`.offset` across collapsing orbs),
@@ -408,7 +414,7 @@ struct SafariCompactBottomBar: View {
                             }
                         } label: {
                             Image(systemName: selectedTab == .home ? "house.fill" : "house")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(selectedTab == .home ? Color.accentColor : Color.secondary)
                                 .frame(width: circleSize, height: circleSize)
                                 .compatGlass(interactive: true, in: Circle())
@@ -420,7 +426,30 @@ struct SafariCompactBottomBar: View {
 
                         Spacer(minLength: expandedCenterWidth)
 
-                        // Right circular glass button: 音乐库 (Library)
+                        // Right-inner circular glass button: 探索 / 搜索 (Explore & Search, Issue #77)
+                        Button {
+                            dismissKeyboardIfNeeded()
+                            triggerLightHaptic()
+                            scrollController.expand()
+                            if selectedTab == .search {
+                                onReselect(.search)
+                            } else {
+                                selectedTab = .search
+                            }
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 18, weight: selectedTab == .search ? .bold : .semibold))
+                                .foregroundStyle(selectedTab == .search ? Color.accentColor : Color.secondary)
+                                .frame(width: circleSize, height: circleSize)
+                                .compatGlass(interactive: true, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .blocksTouchPassThrough(in: Circle())
+                        .accessibilityLabel("探索与搜索")
+                        .accessibilityIdentifier("safariBarSearchButton")
+
+                        // Right-outer circular glass button: 音乐库 (Library)
                         Button {
                             dismissKeyboardIfNeeded()
                             triggerLightHaptic()
@@ -435,7 +464,7 @@ struct SafariCompactBottomBar: View {
                                 .renderingMode(.template)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 22, height: 22)
+                                .frame(width: 20, height: 20)
                                 .foregroundStyle(selectedTab == .library ? Color.accentColor : Color.secondary)
                                 .frame(width: circleSize, height: circleSize)
                                 .compatGlass(interactive: true, in: Circle())
@@ -445,7 +474,7 @@ struct SafariCompactBottomBar: View {
                         .blocksTouchPassThrough(in: Circle())
                         .accessibilityLabel("音乐库")
                     }
-                    .frame(width: totalWidth, height: circleSize, alignment: .center)
+                    .frame(width: totalWidth, height: barHeight, alignment: .center)
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
                 }
 
@@ -453,15 +482,15 @@ struct SafariCompactBottomBar: View {
                 // before `.offset(...)` so dragging never feeds back into itself on iOS 16.
                 centerCapsule
                     .frame(width: centerWidth, height: capsuleHeight)
-                    .offset(x: dragOffset.width, y: dragOffset.height)
+                    .offset(x: (isCollapsed ? 0 : expandedCenterOffsetX) + dragOffset.width, y: dragOffset.height)
                     .nowPlayingTransitionSource(in: transitionNamespace)
                     .contentShape(Rectangle())
                     .simultaneousGesture(capsuleSwipeGesture)
                     .zIndex(2)
             }
-            .frame(width: totalWidth, height: circleSize, alignment: .bottom)
+            .frame(width: totalWidth, height: barHeight, alignment: .bottom)
         }
-        .frame(height: circleSize)
+        .frame(height: barHeight)
         .padding(.horizontal, 14)
         .overlay(alignment: .top) {
             if let hint = activeSwipeHint {

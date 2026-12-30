@@ -448,7 +448,7 @@ private struct AutoMixSettingsLink: View {
         SettingsPageLink(
             page: .autoMix,
             title: settings.enhancedFeaturesEnabled ? "歌曲过渡" : "AutoMix",
-            systemImage: "point.topleft.down.to.point.bottomright.curvepath"
+            systemImage: CodaSymbols.songTransition
         ) {
             if settings.gaplessPlaybackEnabled {
                 Text("无间隙")
@@ -981,6 +981,7 @@ private struct GeneralSettingsPage: View {
 /// Dedicated page for Lyrics Styling, Duet Alignment, Folia 19-Mode Stage, Custom Font & Share Cards.
 private struct LyricsAndStageSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @StateObject private var fileImporter = FilePicker()
 
     var body: some View {
         SettingsPageForm {
@@ -1032,6 +1033,7 @@ private struct LyricsAndStageSettingsPage: View {
                 }
             }
         }
+        .filePickerHost(fileImporter)
         .settingsPageTitle("歌词与舞台")
     }
 }
