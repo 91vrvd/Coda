@@ -486,6 +486,11 @@ struct PersonalOptimizationAndSettingsTests {
         // Accounts & Login must be expanded/selected first by default
         #expect(settingsSource.contains("expandedCategories: Set<SettingsCategory> = [.accountsLibrary]"))
         #expect(settingsSource.contains("selectedRail: SettingsRailSelection = .accountsLibraryRail"))
+        // iPad wide split Settings is pushed inside MainWindow's NavigationStack and must NEVER nest a second NavigationStack
+        #expect(!settingsSource.contains("NavigationStack(path: $splitRightPath)"))
+        #expect(!settingsSource.contains("splitRightPath"))
+        #expect(settingsSource.contains("splitSubpageBar(for:"))
+        #expect(settingsSource.contains("if let openSettingsPage"))
     }
 
     @Test("Ported features expose independent Settings toggles, search entries, A-Z index, ByteRange backfill, and cross-platform cache matching")

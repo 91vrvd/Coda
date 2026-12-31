@@ -129,6 +129,7 @@ struct PluginsView: View {
     @ObservedObject private var flow = PluginInstallFlow.shared
     @StateObject private var fileImporter = FilePicker()
     @Environment(\.openDestination) private var openDestination
+    @Environment(\.openSettingsPage) private var openSettingsPage
 
     var body: some View {
         Form {
@@ -155,10 +156,26 @@ struct PluginsView: View {
                         }
                         .pageFormNavigationRow()
                         #else
-                        NavigationLink(value: Destination.settings(.pluginDetail(plugin.id))) {
-                            PluginRow(plugin: plugin)
+                        if let openSettingsPage {
+                            Button {
+                                openSettingsPage(.pluginDetail(plugin.id))
+                            } label: {
+                                HStack {
+                                    PluginRow(plugin: plugin)
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.primary)
+                        } else {
+                            NavigationLink(value: Destination.settings(.pluginDetail(plugin.id))) {
+                                PluginRow(plugin: plugin)
+                            }
+                            .pageFormNavigationRow()
                         }
-                        .pageFormNavigationRow()
                         #endif
                     }
                 }
@@ -190,10 +207,27 @@ struct PluginsView: View {
                     }
                     .pageFormNavigationRow()
                     #else
-                    NavigationLink(value: Destination.settings(.pluginIndexes)) {
-                        Label("插件源", systemImage: "tray.full")
+                    if let openSettingsPage {
+                        Button {
+                            openSettingsPage(.pluginIndexes)
+                        } label: {
+                            HStack {
+                                Label("插件源", systemImage: "tray.full")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                    } else {
+                        NavigationLink(value: Destination.settings(.pluginIndexes)) {
+                            Label("插件源", systemImage: "tray.full")
+                        }
+                        .pageFormNavigationRow()
                     }
-                    .pageFormNavigationRow()
                     #endif
                     Button {
                         Task {

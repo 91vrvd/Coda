@@ -4,6 +4,7 @@ import UIKit
 
 struct WidgetSettingsPage: View {
     @ObservedObject private var bridge = WidgetSyncBridge.shared
+    @Environment(\.openSettingsPage) private var openSettingsPage
     @State private var logPreview = ""
 
     var body: some View {
@@ -18,15 +19,35 @@ struct WidgetSettingsPage: View {
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
 
-                NavigationLink {
-                    WidgetSpinSettingsPage()
-                } label: {
-                    HStack {
-                        Text("播放转动")
-                        Spacer()
-                        Text(bridge.spinSummary)
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
+                if let openSettingsPage {
+                    Button {
+                        openSettingsPage(.widgetSpin)
+                    } label: {
+                        HStack {
+                            Text("播放转动")
+                            Spacer()
+                            Text(bridge.spinSummary)
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
+                } else {
+                    NavigationLink {
+                        WidgetSpinSettingsPage()
+                    } label: {
+                        HStack {
+                            Text("播放转动")
+                            Spacer()
+                            Text(bridge.spinSummary)
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
 
@@ -113,7 +134,7 @@ struct WidgetSettingsPage: View {
     }
 }
 
-private struct WidgetSpinSettingsPage: View {
+struct WidgetSpinSettingsPage: View {
     @ObservedObject private var bridge = WidgetSyncBridge.shared
 
     var body: some View {

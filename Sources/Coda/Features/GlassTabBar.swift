@@ -731,9 +731,12 @@ private struct LandscapeShortcutCapsule: View {
             HStack(spacing: 0) {
                 ForEach(items, id: \.self) { item in
                     Button(item.title) { onSelect(item) }
+                        .frame(width: cellWidth, height: barHeight)
                         .accessibilityAddTraits(item == selection ? .isSelected : [])
                 }
             }
+            .padding(.horizontal, innerInset)
+            .frame(width: barWidth, height: barHeight)
         }
         .onAppear {
             engine.configure(itemCount: items.count, selectedIndex: selectedIndex, reduceMotion: reduceMotion)

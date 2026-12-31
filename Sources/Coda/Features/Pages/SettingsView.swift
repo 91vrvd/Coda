@@ -9,6 +9,7 @@ enum SettingsPage: Hashable {
     case customBackground
     #if os(iOS)
     case widget
+    case widgetSpin
     #endif
     /// Lyrics appearance, Folia 19-mode stage, duet layout, custom font & share card.
     case lyricsAndStage
@@ -45,6 +46,7 @@ enum SettingsPage: Hashable {
         case .customBackground: return "自定义背景"
         #if os(iOS)
         case .widget: return "桌面小组件"
+        case .widgetSpin: return "播放转动"
         #endif
         case .lyricsAndStage: return "歌词与舞台"
         case .playerActionBar: return "播放页功能栏"
@@ -118,9 +120,6 @@ struct SettingsView: View {
     @State private var selectedRail: SettingsRailSelection = .accountsLibraryRail
     @State private var splitRightPages: [SettingsPage] = []
     @State private var splitDestinationRouter = DestinationRouter()
-    #if os(iOS)
-    @State private var splitRightPath: [Destination] = []
-    #endif
     @State private var preSearchExpandedCategories: Set<SettingsCategory> = [.accountsLibrary]
     @State private var preSearchSelectedRail: SettingsRailSelection = .accountsLibraryRail
     @State private var wasSearching = false
@@ -164,14 +163,16 @@ struct SettingsView: View {
         .toolbar {
             if settings.enhancedFeaturesEnabled {
                 #if os(iOS)
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showQuickHubSheet = true
-                    } label: {
-                        Image(systemName: "puzzlepiece.extension.fill")
+                if !isWideLayout {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            showQuickHubSheet = true
+                        } label: {
+                            Image(systemName: "puzzlepiece.extension.fill")
+                        }
+                        .accessibilityLabel("快捷插件面板")
+                        .accessibilityIdentifier("settingsQuickHubButton")
                     }
-                    .accessibilityLabel("快捷插件面板")
-                    .accessibilityIdentifier("settingsQuickHubButton")
                 }
                 #else
                 ToolbarItem(placement: .navigation) {
@@ -200,9 +201,6 @@ struct SettingsView: View {
         .onChange(of: settings.enhancedFeaturesEnabled) { _ in
             query = ""
             splitRightPages.removeAll()
-            #if os(iOS)
-            splitRightPath.removeAll()
-            #endif
         }
         .filePickerHost(fileImporter)
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
@@ -365,11 +363,27 @@ struct SettingsView: View {
                 HStack(spacing: 0) {
                     // Left Category Rail
                     VStack(spacing: 0) {
-                        SettingsSearchField(placeholder: "搜索设置 / 拼音 / 首字母", query: $query)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .padding(12)
+                        HStack(spacing: 8) {
+                            SettingsSearchField(placeholder: "搜索设置 / 拼音 / 首字母", query: $query)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            #if os(iOS)
+                            Button {
+                                showQuickHubSheet = true
+                            } label: {
+                                Image(systemName: "puzzlepiece.extension.fill")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Theme.accent)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("快捷插件面板")
+                            .accessibilityIdentifier("settingsQuickHubButton")
+                            #endif
+                        }
+                        .padding(12)
 
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 14) {
@@ -416,7 +430,6 @@ struct SettingsView: View {
                     // Right Detail Pane (keeps left rail visible while pushing secondary pages)
                     wideSplitRightPane(search: search)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .accessibilityIdentifier("settingsForm")
                 }
             }
         }
@@ -434,42 +447,28 @@ struct SettingsView: View {
             }
         }
 
-        #if os(iOS)
-        NavigationStack(path: $splitRightPath) {
-            rootContent
-                .navigationDestination(for: Destination.self) { destination in
-                    if case .settings(let page) = destination {
-                        SettingsPageView(page: page)
-                    }
-                }
-        }
-        .environment(\.openSettingsPage, { page in
-            splitRightPath.append(.settings(page))
-        })
-        .environment(\.openDestination, splitDestinationRouter.action { destination in
-            if case .settings = destination {
-                splitRightPath.append(destination)
-            } else {
-                openDestination(destination)
-            }
-        })
-        #else
+        // Never nest a `NavigationStack` inside `MainWindow`'s outer `NavigationStack`:
+        // on iPadOS (especially iOS 18–26), pushing a view that owns a nested
+        // `NavigationStack` fails to present / blanks the screen and desyncs the outer path.
+        // Keep root mounted so returning restores category, scroll position, and search state.
         ZStack {
-            // Keep root mounted so returning restores category, scroll position, and search state.
             rootContent
+                .accessibilityIdentifier("settingsForm")
                 .opacity(splitRightPages.isEmpty ? 1 : 0)
                 .allowsHitTesting(splitRightPages.isEmpty)
                 .accessibilityHidden(!splitRightPages.isEmpty)
 
             if let topPage = splitRightPages.last {
                 VStack(spacing: 0) {
-                    macSplitSubpageBar(for: topPage)
+                    splitSubpageBar(for: topPage)
                     Divider()
                     SettingsPageView(page: topPage)
                         .id(topPage)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                #if os(macOS)
                 .background(.background)
+                #endif
             }
         }
         .environment(\.openSettingsPage, { page in
@@ -486,11 +485,9 @@ struct SettingsView: View {
                 openDestination(destination)
             }
         })
-        #endif
     }
 
-    #if os(macOS)
-    private func macSplitSubpageBar(for page: SettingsPage) -> some View {
+    private func splitSubpageBar(for page: SettingsPage) -> some View {
         let backLabel: String = {
             if splitRightPages.count > 1 {
                 return splitRightPages[splitRightPages.count - 2].paneTitle
@@ -515,13 +512,17 @@ struct SettingsView: View {
                         .lineLimit(1)
                 }
                 .foregroundStyle(Theme.accent)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .background(Theme.accent.opacity(0.10), in: Capsule())
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
+            #if os(macOS)
             .keyboardShortcut("[", modifiers: .command)
+            #endif
             .accessibilityLabel("返回 \(backLabel)")
+            .accessibilityIdentifier("settingsSplitSubpageBack")
 
             Text(page.paneTitle)
                 .font(.headline)
@@ -533,7 +534,6 @@ struct SettingsView: View {
         .padding(.vertical, 10)
         .background(Color.primary.opacity(0.02))
     }
-    #endif
 
     private func narrowPillButton(selection: SettingsRailSelection, title: String, icon: String, isSearching: Bool) -> some View {
         let active = !isSearching && selectedRail == selection
@@ -541,9 +541,6 @@ struct SettingsView: View {
             selectedRail = selection
             preSearchSelectedRail = selection
             splitRightPages.removeAll()
-            #if os(iOS)
-            splitRightPath.removeAll()
-            #endif
             query = ""
         } label: {
             Label(title, systemImage: icon)
@@ -568,9 +565,6 @@ struct SettingsView: View {
             selectedRail = selection
             preSearchSelectedRail = selection
             splitRightPages.removeAll()
-            #if os(iOS)
-            splitRightPath.removeAll()
-            #endif
             query = ""
         } label: {
             HStack(spacing: 9) {
@@ -945,6 +939,7 @@ struct SettingsPageView: View {
         case .customBackground: CustomBackgroundSettingsPage()
         #if os(iOS)
         case .widget: WidgetSettingsPage()
+        case .widgetSpin: WidgetSpinSettingsPage()
         #endif
         case .lyricsAndStage: LyricsAndStageSettingsPage()
         case .playerActionBar: PlayerActionBarSettingsPage()
@@ -1007,15 +1002,34 @@ struct SettingsPageLink<Status: View>: View {
         }
         .pageFormNavigationRow()
         #else
-        NavigationLink(value: Destination.settings(page)) {
-            HStack {
-                Label(title, systemImage: systemImage)
-                Spacer()
-                status.font(Theme.Typography.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
+        if let openSettingsPage {
+            Button {
+                openSettingsPage(page)
+            } label: {
+                HStack {
+                    Label(title, systemImage: systemImage)
+                    Spacer()
+                    status.font(Theme.Typography.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        } else {
+            NavigationLink(value: Destination.settings(page)) {
+                HStack {
+                    Label(title, systemImage: systemImage)
+                    Spacer()
+                    status.font(Theme.Typography.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .pageFormNavigationRow()
         }
-        .pageFormNavigationRow()
         #endif
     }
 }

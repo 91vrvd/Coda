@@ -8,6 +8,7 @@ import UIKit
 struct AboutSections: View {
     @Binding var showsDisclaimer: Bool
     @EnvironmentObject private var settings: SettingsManager
+    @Environment(\.openSettingsPage) private var openSettingsPage
     @State private var versionTapTracker = VanillaModeEasterEggTracker()
     private let info = AppAboutInfo()
 
@@ -54,15 +55,36 @@ struct AboutSections: View {
 
             AboutUpdateRows()
 
-            NavigationLink(value: Destination.settings(.sponsor)) {
-                LabeledContent {
-                    Text("爱发电 · 赞助 / 专属定制")
-                        .foregroundStyle(.secondary)
+            if let openSettingsPage {
+                Button {
+                    openSettingsPage(.sponsor)
                 } label: {
-                    Label("赞助支持与专属定制", systemImage: "heart.circle.fill")
+                    HStack {
+                        LabeledContent {
+                            Text("爱发电 · 赞助 / 专属定制")
+                                .foregroundStyle(.secondary)
+                        } label: {
+                            Label("赞助支持与专属定制", systemImage: "heart.circle.fill")
+                        }
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+            } else {
+                NavigationLink(value: Destination.settings(.sponsor)) {
+                    LabeledContent {
+                        Text("爱发电 · 赞助 / 专属定制")
+                            .foregroundStyle(.secondary)
+                    } label: {
+                        Label("赞助支持与专属定制", systemImage: "heart.circle.fill")
+                    }
+                }
+                .pageFormNavigationRow()
             }
-            .pageFormNavigationRow()
 
             if let url = info.customWebsiteURL ?? info.websiteURL {
                 AboutLinkRow(title: "官网", systemImage: "globe", detail: AppAboutInfo.displayAddress(url), url: url)
@@ -81,10 +103,27 @@ struct AboutSections: View {
                 AboutLinkRow(title: "版本发布", systemImage: "shippingbox", detail: AppAboutInfo.displayAddress(url), url: url)
             }
 
-            NavigationLink(value: Destination.settings(.licenses)) {
-                Label("开源许可与致谢", systemImage: "doc.text")
+            if let openSettingsPage {
+                Button {
+                    openSettingsPage(.licenses)
+                } label: {
+                    HStack {
+                        Label("开源许可与致谢", systemImage: "doc.text")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+            } else {
+                NavigationLink(value: Destination.settings(.licenses)) {
+                    Label("开源许可与致谢", systemImage: "doc.text")
+                }
+                .pageFormNavigationRow()
             }
-            .pageFormNavigationRow()
 
             Button {
                 showsDisclaimer = true

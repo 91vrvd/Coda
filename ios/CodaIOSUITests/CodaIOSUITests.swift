@@ -1767,6 +1767,100 @@ final class CodaIOSUITests: XCTestCase {
     }
 
     @MainActor
+    func testIPadSettingsAndNavigationRegression() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("iPad-only regression test")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-AppleLanguages", "(zh-Hans)",
+            "-AppleLocale", "zh_CN",
+            "-onboarding.completed", "YES",
+            "-disclaimer.acceptedVersion", "99",
+            "-settings.wideCoverFlowEnabled", "YES",
+        ]
+        let originalOrientation = XCUIDevice.shared.orientation
+        defer { XCUIDevice.shared.orientation = originalOrientation }
+        XCUIDevice.shared.orientation = .portrait
+        app.launch()
+        sleep(2)
+
+        // 1. Switch to Library tab (CoverFlow enabled)
+        let libraryTab = app.buttons["音乐库"].firstMatch
+        XCTAssertTrue(libraryTab.waitForExistence(timeout: 5), "音乐库 tab missing")
+        libraryTab.tap()
+        sleep(2)
+        attachScreen("ipad_01_library_coverflow")
+
+        // 2. Tap Settings gear button from Library CoverFlow
+        let settingsBtn = app.buttons["wideSettingsButton"].firstMatch
+        XCTAssertTrue(settingsBtn.waitForExistence(timeout: 5), "wideSettingsButton missing")
+        settingsBtn.tap()
+        sleep(2)
+        attachScreen("ipad_02_settings_portrait")
+
+        // Verify real Settings left rail & right pane rendered on screen (not stuck on Library or blank!)
+        let allRailBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS '全部'")).firstMatch
+        let sourcesRailBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS '音源与插件'")).firstMatch
+        XCTAssertTrue(allRailBtn.waitForExistence(timeout: 5), "Settings left rail '全部' missing — Settings failed to push!")
+        XCTAssertTrue(sourcesRailBtn.exists, "Settings left rail '音源与插件' missing")
+        XCTAssertTrue(app.descendants(matching: .any)["settingsForm"].exists, "Settings right form missing")
+
+        // 3. Switch rail category -> open Plugins subpage -> open Plugin Indexes (2 levels deep!) inside right pane
+        sourcesRailBtn.tap()
+        sleep(1)
+        let pluginsBtn = app.buttons.matching(NSPredicate(format: "label == '插件' OR label BEGINSWITH '插件,'")).firstMatch
+        XCTAssertTrue(pluginsBtn.waitForExistence(timeout: 5), "插件 link missing in 音源与插件")
+        pluginsBtn.tap()
+        sleep(1)
+        attachScreen("ipad_03_settings_subpage_plugins")
+
+        let subpageBack = app.buttons["settingsSplitSubpageBack"].firstMatch
+        XCTAssertTrue(subpageBack.waitForExistence(timeout: 5), "Split subpage back button missing")
+        XCTAssertTrue(sourcesRailBtn.exists, "Left rail disappeared after opening subpage")
+
+        // Push a 2nd-level subpage inside Plugins (插件源) to verify nested split stack!
+        let indexesBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS '插件源'")).firstMatch
+        if indexesBtn.waitForExistence(timeout: 3) {
+            indexesBtn.tap()
+            sleep(1)
+            attachScreen("ipad_03b_settings_subpage_level2")
+            XCTAssertTrue(subpageBack.exists, "Split subpage back button missing on level-2 subpage")
+            XCTAssertTrue(sourcesRailBtn.exists, "Left rail disappeared on level-2 subpage")
+            subpageBack.tap()
+            sleep(1)
+        }
+
+        // 4. Return from level-1 subpage to category
+        subpageBack.tap()
+        sleep(1)
+        XCTAssertFalse(subpageBack.exists, "Subpage did not dismiss after tapping split back button")
+
+        // 5. Rotate to landscape while in Settings
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        attachScreen("ipad_04_settings_landscape")
+        XCTAssertTrue(allRailBtn.exists, "Settings left rail missing in landscape")
+
+        // 6. Tap floating top-left back button -> cleanly returns to Library CoverFlow
+        let topBack = app.buttons["wideTopBackButton"].firstMatch
+        XCTAssertTrue(topBack.waitForExistence(timeout: 5), "wideTopBackButton missing")
+        topBack.tap()
+        sleep(2)
+        attachScreen("ipad_05_back_to_library_coverflow")
+        XCTAssertTrue(settingsBtn.waitForExistence(timeout: 5), "wideSettingsButton did not reappear after leaving Settings")
+        XCTAssertFalse(topBack.exists, "wideTopBackButton stayed stuck after leaving Settings")
+
+        // 7. Open Settings a second time (exact sequence from user's bug video) -> still works cleanly!
+        settingsBtn.tap()
+        sleep(2)
+        XCTAssertTrue(allRailBtn.waitForExistence(timeout: 5), "Settings failed on 2nd open!")
+        topBack.tap()
+        sleep(1)
+        XCTAssertTrue(settingsBtn.waitForExistence(timeout: 5), "wideSettingsButton missing after 2nd back")
+    }
+
+    @MainActor
     private func attachScreen(_ name: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

@@ -7,7 +7,10 @@
 
 ## v1.7.4 (2026-12-31 · Cross-Platform Music Social, Performance & UX Overhaul, Full-Bleed Folia & macOS Speedups)
 
-Major Apple platform release (iOS / iPadOS / macOS Build `147`):
+Major Apple platform release (macOS Build `147` / iOS & iPadOS Build `148`):
+
+### iPadOS Hotfix (Build `148`)
+- **Fixed iPad Settings Blank Black Screen & Stuck Back Button**: Removed the illegal nested `NavigationStack` inside `SettingsView`'s wide right pane (which was already pushed inside `MainWindow`'s outer `NavigationStack`), unifying iPad wide Settings onto the non-nested right-pane subpage stack with a dedicated back bar while keeping the left category rail visible. Routed Plugins, About, and Widget subpages cleanly through `openSettingsPage`, added the Quick Hub button to the iPad Settings rail, and aligned bottom-bar capsule accessibility frames with their touch surfaces.
 
 ### New Features
 - **Cross-Platform Music Social**: Always-on User search tab, Feed, cross-platform Profiles (posts, playlists, listening rankings, works, followers/following), synced cross-platform follow store, and smart share-link/UID parsing with domain allowlisting.
