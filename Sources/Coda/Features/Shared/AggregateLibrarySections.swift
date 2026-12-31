@@ -1,5 +1,55 @@
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
+
+@MainActor
+private final class AggregateLibraryChromeSettings: ObservableObject {
+    static let shared = AggregateLibraryChromeSettings()
+    @Published private(set) var enhancedFeaturesEnabled: Bool
+    @Published private(set) var mergedCollectionEnabled: Bool
+    @Published private(set) var showRecentCollectionsSection: Bool
+    @Published private(set) var showLibraryPlaylistsSection: Bool
+    @Published private(set) var showLibraryPodcastsSection: Bool
+    @Published private(set) var showLibraryAlbumsSection: Bool
+    @Published private(set) var collapsedLibraryProviders: Set<String>
+    @Published private(set) var hiddenLibraryPlaylistIDs: Set<String>
+
+    private init() {
+        let s = SettingsManager.shared
+        enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
+        mergedCollectionEnabled = s.mergedCollectionEnabled
+        showRecentCollectionsSection = s.showRecentCollectionsSection
+        showLibraryPlaylistsSection = s.showLibraryPlaylistsSection
+        showLibraryPodcastsSection = s.showLibraryPodcastsSection
+        showLibraryAlbumsSection = s.showLibraryAlbumsSection
+        collapsedLibraryProviders = s.collapsedLibraryProviders
+        hiddenLibraryPlaylistIDs = s.hiddenLibraryPlaylistIDs
+        s.$enhancedFeaturesEnabled.removeDuplicates().assign(to: &$enhancedFeaturesEnabled)
+        s.$mergedCollectionEnabled.removeDuplicates().assign(to: &$mergedCollectionEnabled)
+        s.$showRecentCollectionsSection.removeDuplicates().assign(to: &$showRecentCollectionsSection)
+        s.$showLibraryPlaylistsSection.removeDuplicates().assign(to: &$showLibraryPlaylistsSection)
+        s.$showLibraryPodcastsSection.removeDuplicates().assign(to: &$showLibraryPodcastsSection)
+        s.$showLibraryAlbumsSection.removeDuplicates().assign(to: &$showLibraryAlbumsSection)
+        s.$collapsedLibraryProviders.removeDuplicates().assign(to: &$collapsedLibraryProviders)
+        s.$hiddenLibraryPlaylistIDs.removeDuplicates().assign(to: &$hiddenLibraryPlaylistIDs)
+    }
+
+    func isLibraryProviderCollapsed(_ provider: MusicProvider) -> Bool {
+        collapsedLibraryProviders.contains(provider.rawValue)
+    }
+
+    func isLibraryPlaylistHidden(provider: MusicProvider, id: Int) -> Bool {
+        hiddenLibraryPlaylistIDs.contains("\(provider.rawValue):\(id)")
+    }
+
+    func toggleLibraryProviderCollapsed(_ provider: MusicProvider) {
+        SettingsManager.shared.toggleLibraryProviderCollapsed(provider)
+    }
+
+    func setLibraryPlaylistHidden(_ hidden: Bool, provider: MusicProvider, id: Int) {
+        SettingsManager.shared.setLibraryPlaylistHidden(hidden, provider: provider, id: id)
+    }
+}
 
 extension AggregateMode {
     /// 「我喜欢」 leads, then the lists the user made, then the saved ones.
@@ -63,7 +113,7 @@ struct PlatformPlaylistsView: View {
     let provider: MusicProvider
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var settings = AggregateLibraryChromeSettings.shared
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
 
     var body: some View {
@@ -271,7 +321,7 @@ struct AggregateLibrarySections: View {
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var collections = AggregateCollections.shared
     @ObservedObject private var recentCollections = RecentCollectionHistory.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var settings = AggregateLibraryChromeSettings.shared
     @Environment(\.openDestination) private var openDestination
     var sectionSpacing: CGFloat = Theme.Spacing.control
     /// The enclosing List already insets its section contents.

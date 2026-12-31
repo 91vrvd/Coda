@@ -145,6 +145,7 @@ final class PluginRuntime: @unchecked Sendable {
     private let registrationsLock = OSAllocatedUnfairLock(initialState: Sources())
     private var files: [String: URL] = [:]
     private var pages: [String: any PluginPage] = [:]
+    private var activeNetTasks: [Int: Task<Void, Never>] = [:]
     private var isClosed = false
 
     /// `protocolClasses` replaces the network in tests (recorded responses).
@@ -242,6 +243,8 @@ final class PluginRuntime: @unchecked Sendable {
             isClosed = true
             let pending = calls
             calls.removeAll()
+            for (_, task) in activeNetTasks { task.cancel() }
+            activeNetTasks.removeAll()
             for (_, finish) in pending { finish(.failure(.notRunning)) }
             context = nil
             for url in files.values { url.stopAccessingSecurityScopedResource() }
@@ -304,7 +307,16 @@ final class PluginRuntime: @unchecked Sendable {
     private final class CallBox: @unchecked Sendable { var id: Int? }
 
     private func finish(_ id: Int, _ result: Result<JSONValue, PluginError>) {
-        calls.removeValue(forKey: id)?(result)
+        guard let handler = calls.removeValue(forKey: id) else { return }
+        if case .failure(let err) = result,
+           (err.code == "cancelled" || err.code == "timeout"),
+           calls.isEmpty,
+           !activeNetTasks.isEmpty {
+            let tasksToCancel = Array(activeNetTasks.values)
+            activeNetTasks.removeAll()
+            for task in tasksToCancel { task.cancel() }
+        }
+        handler(result)
     }
 
     private func takeException(_ context: JSContext) -> String? {
@@ -650,10 +662,15 @@ final class PluginRuntime: @unchecked Sendable {
                 let options = args.first?.toDictionary() as? [String: Any] ?? [:]
                 let redirect = RedirectControl.Mode(rawValue: options["redirect"] as? String ?? "") ?? .follow
                 let useCookies = options["cookies"] as? Bool ?? true
-                Task { [weak self] in
+                let netTask = Task { [weak self] in
                     guard let self else { return }
-                    settle(await self.perform(request, body: body, redirect: redirect, cookies: useCookies))
+                    let result = await self.perform(request, body: body, redirect: redirect, cookies: useCookies)
+                    self.queue.async { [weak self] in
+                        self?.activeNetTasks.removeValue(forKey: id)
+                    }
+                    settle(result)
                 }
+                activeNetTasks[id] = netTask
             case "net.upload":
                 try requirePermission("net")
                 var request = try netRequest(args.first)
@@ -665,10 +682,15 @@ final class PluginRuntime: @unchecked Sendable {
                 let length = (options["length"] as? NSNumber)?.int64Value ?? -1
                 if request.httpMethod == "GET" { request.httpMethod = "POST" }
                 let useCookies = options["cookies"] as? Bool ?? true
-                Task { [weak self] in
+                let uploadTask = Task { [weak self] in
                     guard let self else { return }
-                    settle(await self.upload(request, file: file, offset: offset, length: length, cookies: useCookies, progressID: id))
+                    let result = await self.upload(request, file: file, offset: offset, length: length, cookies: useCookies, progressID: id)
+                    self.queue.async { [weak self] in
+                        self?.activeNetTasks.removeValue(forKey: id)
+                    }
+                    settle(result)
                 }
+                activeNetTasks[id] = uploadTask
             case "files.pick":
                 try requirePermission("files.pick")
                 let types = (args.first?.toDictionary()?["types"] as? [String]) ?? ["audio"]

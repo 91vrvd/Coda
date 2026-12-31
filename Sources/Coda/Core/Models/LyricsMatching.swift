@@ -99,7 +99,9 @@ enum LyricsMatching {
     /// final word. Otherwise matched candidates vote: instrumental only when
     /// none of them has real lyrics, since an instrumental flag on a
     /// mismatched recording (an accompaniment upload) is the likelier error.
-    static func best(_ candidates: [LyricsCandidate], for track: Track) -> LyricsSelection? {
+    static func best(_ candidates: [LyricsCandidate], for track: Track,
+                     preferredOrder: [LyricsSource] = LyricsSource.providers,
+                     honorPreferredOrder: Bool = false) -> LyricsSelection? {
         let scored = candidates.compactMap { candidate -> (candidate: LyricsCandidate, score: Double, instrumental: Bool)? in
             // Parsed once for both the score and the vote below.
             var known: Bool?
@@ -109,7 +111,11 @@ enum LyricsMatching {
                 known = value
                 return value
             }
-            guard let score = score(candidate, for: track, instrumental: instrumental) else { return nil }
+            guard var score = score(candidate, for: track, instrumental: instrumental) else { return nil }
+            if honorPreferredOrder, !instrumental(),
+               let rankIndex = preferredOrder.firstIndex(of: candidate.source) {
+                score += Double(max(0, preferredOrder.count - rankIndex)) * 6.0
+            }
             return (candidate, score, instrumental())
         }
         if let native = scored.first(where: { $0.candidate.matchedByID && $0.instrumental }) {
@@ -117,9 +123,8 @@ enum LyricsMatching {
         }
         let ranked = scored.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let order = LyricsSource.providers
-            let left = order.firstIndex(of: lhs.candidate.source) ?? order.count
-            let right = order.firstIndex(of: rhs.candidate.source) ?? order.count
+            let left = preferredOrder.firstIndex(of: lhs.candidate.source) ?? preferredOrder.count
+            let right = preferredOrder.firstIndex(of: rhs.candidate.source) ?? preferredOrder.count
             if left != right { return left < right }
             return lhs.candidate.id < rhs.candidate.id
         }

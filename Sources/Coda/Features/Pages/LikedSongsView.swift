@@ -33,9 +33,24 @@ struct LikedSongsView: View {
     /// Nil lists every platform.
     @State private var selection: MusicProvider?
     @State private var filter = ""
-    @State private var sort: MusicLibrarySort = .original
+    @AppStorage("sort.likedSongs") private var sort: MusicLibrarySort = .original
+    @State private var temporaryAlphabetSort = false
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
+
+    private var effectiveSort: MusicLibrarySort {
+        temporaryAlphabetSort ? .song : sort
+    }
+
+    private var sortBinding: Binding<MusicLibrarySort> {
+        Binding(
+            get: { effectiveSort },
+            set: { newValue in
+                temporaryAlphabetSort = false
+                sort = newValue
+            }
+        )
+    }
 
     private struct Source {
         let provider: MusicProvider
@@ -53,23 +68,23 @@ struct LikedSongsView: View {
         let provider = selection.flatMap { selected in lists.contains { $0.provider == selected } ? selected : nil }
         let shown = lists.filter { provider == nil || $0.provider == provider }
             .map { Source(provider: $0.provider, summary: $0.summary, content: sources.content(for: $0.summary.id)) }
-        let tracks = Self.merge(shown.map(\.content.orderedTracks))
+        let tracks = Self.merge(shown.map(\.content.tracks))
         // Search narrows the rows; playback still queues the whole sorted list.
-        let queue = sort.tracks(tracks, matching: "")
-        let displayed = sort.tracks(tracks, matching: filter)
+        let queue = effectiveSort.tracks(tracks, matching: "")
+        let displayed = effectiveSort.tracks(tracks, matching: filter)
         let isLoading = shown.contains { $0.content.isLoading } && tracks.isEmpty
         let error = shown.compactMap { source in
             source.content.errorMessage.map { shown.count > 1 ? "\(source.provider.name)：\($0)" : $0 }
         }.joined(separator: "\n")
         let single = provider.flatMap { _ in shown.first }
 
-        SongCollectionSplitPage {
+        SongCollectionSplitPage(alphabetIndex: effectiveSort.alphabetIndexData(for: displayed, filter: filter), onRequestAlphabetSort: { temporaryAlphabetSort = true }) {
             if isLoading && provider == nil {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
             } else {
                 MusicLibraryHeader(title: String(localized: "我喜欢的音乐"), icon: "heart.fill",
                                    tracks: tracks, subtitle: provider?.name ?? String(localized: "全部平台"),
-                                   filter: $filter, sort: $sort,
+                                   filter: $filter, sort: sortBinding,
                                    historySource: $selection, historyProviders: lists.map(\.provider),
                                    historyAll: (String(localized: "全部平台"), "heart.fill",
                                                 String(localized: "红心来源"), "likedSourceMenu")) {
@@ -133,7 +148,7 @@ struct LikedSongsView: View {
     }
 
     /// Each platform lists its latest likes first, so the lists are taken side by side.
-    private static func merge(_ lists: [[Track]]) -> [Track] {
+    static func merge(_ lists: [[Track]]) -> [Track] {
         var seen = Set<Int>()
         var merged: [Track] = []
         for rank in 0..<(lists.map(\.count).max() ?? 0) {

@@ -77,12 +77,22 @@ struct CustomAudioSource: AudioSource {
             let results = CustomSourceResults.shared
             let stats = CustomSourceStats.shared
             let last = results.lastChosen(query)
+            let settings = SettingsManager.shared
+            let customOrderEnabled = settings.customAudioSourceOrderEnabled
+            let customOrder = settings.audioSourceOrder
             let everyPlatform = Dictionary(uniqueKeysWithValues: searchablePlatforms.map { ($0, [String]()) })
             return store.enabledSources.flatMap { script in
                 // Platforms the script declared last time it loaded, or every one before that.
                 let declared = script.capabilities ?? everyPlatform
+                let orderBonus: Double
+                if customOrderEnabled,
+                   let idx = customOrder.firstIndex(of: AudioSourcePreferenceKey.custom(script.id)) {
+                    orderBonus = max(0, Double(customOrder.count - idx)) * 18.0
+                } else {
+                    orderBonus = 0
+                }
                 return platforms(for: query.origin, declared: declared).map { platform in
-                    var score = stats.successRate(script.id, platform: platform) * 10
+                    var score = stats.successRate(script.id, platform: platform) * 10 + orderBonus
                     score += store.speedPriorityBonus(for: script.id)
                     if platform == platforms(for: query.origin, declared: everyPlatform).first { score += 20 }
                     if last?.sourceID == script.id, last?.platform == platform { score += 50 }

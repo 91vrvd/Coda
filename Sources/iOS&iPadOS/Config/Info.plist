@@ -47,6 +47,20 @@
     <array>
         <string>audio</string>
     </array>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>INPlayMediaIntent</string>
+    </array>
+    <key>INIntentsSupported</key>
+    <array>
+        <string>INPlayMediaIntent</string>
+    </array>
+    <key>INSupportedMediaCategories</key>
+    <array>
+        <string>INMediaCategoryMusic</string>
+    </array>
+    <key>NSSiriUsageDescription</key>
+    <string>用于在控制中心与锁屏展示继续播放及常用歌单快捷推荐卡片。</string>
     <!-- URL scheme improves foreground app activation & Lock Screen / Dynamic Island routing. -->
     <key>CFBundleURLTypes</key>
     <array>

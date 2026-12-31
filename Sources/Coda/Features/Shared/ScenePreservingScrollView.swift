@@ -84,7 +84,10 @@ struct ScenePreservingScrollView<Content: View>: View {
         self.isPrimaryContent = isPrimaryContent
         self.content = content
         #if os(iOS)
-        _position = StateObject(wrappedValue: SceneScrollPosition(label: "\(file):\(line)"))
+        _position = StateObject(wrappedValue: SceneScrollPosition(
+            label: "\(file):\(line)",
+            tracksBarCollapse: isPrimaryContent && axes == .vertical
+        ))
         #endif
     }
 
@@ -735,6 +738,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
     private var restoreScheduled = false
     private var settleWork: DispatchWorkItem?
     private var lastEmittedTopScroll: CGFloat = -1
+    private var tracksBarCollapse = false
     var onTopScrollChange: ((CGFloat) -> Void)?
 
     var currentTopScrollDistance: CGFloat {
@@ -742,8 +746,9 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
         return max(0, scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
-    init(label: String) {
+    init(label: String, tracksBarCollapse: Bool = false) {
         self.label = label
+        self.tracksBarCollapse = tracksBarCollapse
         super.init()
         suspended = UIApplication.shared.applicationState != .active
         // UIApplication resigns before the scene's snapshot layout starts.
@@ -790,7 +795,7 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
                 guard !self.applying, !self.followLeadingInset(of: scroll) else { return }
                 if self.restoring { self.scheduleRestore() }
                 else if !self.suspended && !self.startsAtTop { self.offset = self.recorded(scroll) }
-                if !self.suspended {
+                if !self.suspended && self.tracksBarCollapse && SafariBarScrollController.isCollapseTrackingEnabledFast {
                     if Thread.isMainThread {
                         MainActor.assumeIsolated {
                             SafariBarScrollController.shared.handleScroll(scrollView: scroll)

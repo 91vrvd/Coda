@@ -6,7 +6,7 @@ import os
 /// Imported files live in the application sandbox. Only fonts registered
 /// by this process are removed; system fonts are never replaced or deleted.
 @MainActor final class LyricFontLibrary: ObservableObject {
-    static let shared = LyricFontLibrary()
+    static let shared = LyricFontLibrary(updatesGlobalActive: true)
     nonisolated private static let active = OSAllocatedUnfairLock<String?>(initialState: nil)
     nonisolated static var fontName: String? { active.withLock { $0 } }
     nonisolated static let extensions = ["ttf", "otf", "ttc"]
@@ -25,10 +25,12 @@ import os
     private let directory: URL
     private let key = "studio.lyricFont.v1"
     private let defaults: UserDefaults
+    private let updatesGlobalActive: Bool
 
-    init(directory: URL? = nil, defaults: UserDefaults = .standard) {
+    init(directory: URL? = nil, defaults: UserDefaults = .standard, updatesGlobalActive: Bool = false) {
         self.directory = directory ?? CodaDirectories.applicationSupport("LyricFonts")
         self.defaults = defaults
+        self.updatesGlobalActive = updatesGlobalActive
         let files = (try? FileManager.default.contentsOfDirectory(
             at: self.directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
             options: [.skipsHiddenFiles])) ?? []
@@ -145,7 +147,9 @@ import os
 
     func choose(_ id: String?) {
         guard id == nil || faces.contains(where: { $0.id == id }) else { return }
-        Self.active.withLock { $0 = id }
+        if updatesGlobalActive {
+            Self.active.withLock { $0 = id }
+        }
         defaults.set(id, forKey: key)
         selection = id
     }
@@ -171,29 +175,19 @@ import os
     }
 }
 
-struct LyricFontSettings: View {
+struct LyricFontSettingsRows: View {
     @ObservedObject private var library = LyricFontLibrary.shared
     @EnvironmentObject private var fileImporter: FilePicker
     @State private var pending: LyricFontLibrary.Face?
     @State private var message = ""
 
-    /// On iOS, `.item` with `asCopy: true` via `UIDocumentPickerViewController` ensures `.ttf`/`.otf`/`.ttc`
-    /// downloaded from WeChat/QQ/Safari/Files are never greyed out or dropped by SwiftUI `.fileImporter` inside `Form`.
-    static var importContentTypes: [UTType] {
-        #if os(iOS)
-        return [.item]
-        #else
-        return [.font] + LyricFontLibrary.extensions.compactMap { UTType(filenameExtension: $0) }
-        #endif
-    }
-
     var body: some View {
-        Section("歌词自定义字体") {
+        Group {
             Text("今晚的风，吹过山海 · Coda")
                 .font(library.font(size: 22, weight: .semibold))
                 .padding(.vertical, 5)
             Button {
-                fileImporter.present(Self.importContentTypes, asCopy: true, allowsMultipleSelection: false) { result in
+                fileImporter.present(LyricFontSettings.importContentTypes, asCopy: true, allowsMultipleSelection: false) { result in
                     do {
                         guard let url = try result.get().first else { return }
                         let label = try library.add(url)
@@ -224,7 +218,7 @@ struct LyricFontSettings: View {
                 }
             }
             if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.red) }
-            Text("支持 TTF、OTF 和 TTC，单个文件最多 64 MB。字体仅保存在本机，移除字体集将一并移除其中的字形。")
+            Text("支持 TTF、OTF 和 TTC，单文件 ≤ 64 MB，仅保存在本机。")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .confirmationDialog("移除此字体文件及其包含的字形？", isPresented: Binding(
@@ -233,6 +227,24 @@ struct LyricFontSettings: View {
                 do { try library.remove(face) } catch { message = "未能移除该字体文件。" }
             }
             Button("取消", role: .cancel) {}
+        }
+    }
+}
+
+struct LyricFontSettings: View {
+    /// On iOS, `.item` with `asCopy: true` via `UIDocumentPickerViewController` ensures `.ttf`/`.otf`/`.ttc`
+    /// downloaded from WeChat/QQ/Safari/Files are never greyed out or dropped by SwiftUI `.fileImporter` inside `Form`.
+    static var importContentTypes: [UTType] {
+        #if os(iOS)
+        return [.item]
+        #else
+        return [.font] + LyricFontLibrary.extensions.compactMap { UTType(filenameExtension: $0) }
+        #endif
+    }
+
+    var body: some View {
+        Section("歌词自定义字体") {
+            LyricFontSettingsRows()
         }
     }
 }

@@ -50,7 +50,7 @@ struct PlaylistDetailView: View {
 
     @State private var refreshGate = PanelRefreshGate()
     @StateObject private var model: PlaylistContent
-    @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var downloadNetwork = DownloadNetworkChromeState.shared
     // This page only sends playback commands; individual rows observe playback.
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
@@ -116,7 +116,7 @@ struct PlaylistDetailView: View {
     }
 
     private var isCompact: Bool { phoneLayout.isEnabled }
-    private var isOffline: Bool { downloads.network.isKnown && !downloads.network.connected }
+    private var isOffline: Bool { downloadNetwork.network.isKnown && !downloadNetwork.network.connected }
 
     var phoneLayout = PhonePageLayout()
     private var usesPhoneHeader: Bool { phoneLayout.isEnabled }
@@ -140,7 +140,7 @@ struct PlaylistDetailView: View {
     var body: some View {
         ScrollViewReader { proxy in
             onlineContent
-                .panelRefresh(key: "playlist:\(playlistID):\(account.libraryRevision):\(downloads.network.isKnown):\(downloads.network.connected)") {
+                .panelRefresh(key: "playlist:\(playlistID):\(account.libraryRevision):\(downloadNetwork.network.isKnown):\(downloadNetwork.network.connected)") {
                     await loadPlaylist(force: $0)
                 }
 
@@ -237,7 +237,8 @@ struct PlaylistDetailView: View {
             if let detail = displayedDetail {
                 let filteredTracks = model.loadedScope == account.offlineScope ? model.filteredTracks : []
                 let hasSearchQuery = !model.filter.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                SongCollectionSplitPage {
+                let alphaIndex = model.loadedScope == account.offlineScope ? model.alphabetIndex : nil
+                SongCollectionSplitPage(alphabetIndex: alphaIndex, onRequestAlphabetSort: { model.applyTemporarySortOrder(.songName) }) {
                     collectionHeader(detail)
                 } content: {
                     #if os(iOS)
@@ -474,6 +475,18 @@ struct PlaylistDetailView: View {
                 Label(isSelectingTracks ? "退出多选" : "多选歌曲", systemImage: isSelectingTracks ? "checkmark.circle.fill" : "checkmark.circle")
             }
             .accessibilityIdentifier("playlistMultiSelectToggle")
+            if SettingsManager.shared.cacheToLocalEnabled {
+                let cachedCount = DownloadManager.shared.cachedUnsavedCount(in: model.tracks)
+                Button {
+                    Task { await DownloadManager.shared.saveCachedTracksToDownloads(model.tracks) }
+                } label: {
+                    Label(
+                        cachedCount > 0 ? String(localized: "缓存转本地（\(cachedCount)）") : String(localized: "缓存转本地"),
+                        systemImage: "arrow.down.to.line.compact"
+                    )
+                }
+                .disabled(cachedCount == 0)
+            }
         }
         if let description = detail.description, !description.isEmpty {
             Button { showFullDescription = true } label: {
@@ -503,6 +516,9 @@ struct PlaylistDetailView: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            if SettingsManager.shared.alphabetIndexBarEnabled {
+                Section("点击右侧 A-Z 索引可快速定位（默认顺序下自动按歌曲名排序）") {}
+            }
         } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
         DownloadCollectionButton(tracks: model.tracks, owner: "playlist:\(playlistID)", name: detail.name,
                                  enabled: model.canDownloadAll, menuPresentation: true)
@@ -630,10 +646,10 @@ struct PlaylistDetailView: View {
         let level = SettingsManager.shared.preferredDownloadQuality.rawValue
         let owner = "playlist:\(playlistID)"
         let name = detail.name
-        MeteredDownloadCenter.shared.request(bulk: list.count > 1, count: list.count, network: downloads.network) { metered in
+        MeteredDownloadCenter.shared.request(bulk: list.count > 1, count: list.count, network: downloadNetwork.network) { metered in
             Task {
-                let ok = await downloads.enqueue(tracks: list, owner: owner, name: name,
-                                                 quality: level, allowsMetered: metered)
+                let ok = await DownloadManager.shared.enqueue(tracks: list, owner: owner, name: name,
+                                                              quality: level, allowsMetered: metered)
                 if ok {
                     exitSelectionMode()
                 }

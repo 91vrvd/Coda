@@ -13,6 +13,14 @@ final class StudioSettingsPresentation: ObservableObject {
         case customSleepTimer
         case runLog
         case quickHub
+        case foliaCast
+        case libraryVisibility
+        case localAudio
+        case localPlaylists
+        case roamingConfig
+        case mergedSources
+        case volumeDiagnostics
+        case listenTogether
 
         var id: String { rawValue }
     }
@@ -23,6 +31,7 @@ final class StudioSettingsPresentation: ObservableObject {
 struct StudioSettingsPresenter: ViewModifier {
     @ObservedObject var presentation: StudioSettingsPresentation
     @EnvironmentObject private var player: PlayerService
+    @EnvironmentObject private var account: AccountStore
 
     func body(content: Content) -> some View {
         content
@@ -75,8 +84,95 @@ struct StudioSettingsPresenter: ViewModifier {
                 case .quickHub:
                     StudioQuickHubSheet()
                         .environmentObject(player)
+                        .environmentObject(SettingsManager.shared)
+                        .environmentObject(account)
+                case .foliaCast:
+                    FoliaCastSheet()
+                        .environmentObject(player)
+                case .libraryVisibility:
+                    LibraryVisibilitySheet()
+                        .environmentObject(account)
+                case .localAudio:
+                    LocalAudioLibraryManagerSheet()
+                        .environmentObject(player)
+                case .localPlaylists:
+                    LocalPlaylistsManagerSheet()
+                        .environmentObject(player)
+                case .roamingConfig:
+                    AggregateRoamingConfigSheet()
+                        .environmentObject(player)
+                case .mergedSources:
+                    NavigationStack {
+                        SettingsPageForm {
+                            MergedCollectionSettingsSections(includeChorusSection: false)
+                        }
+                        .settingsPageTitle("融合收藏来源歌单")
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { presentation.activeSheet = nil }
+                            }
+                        }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 540, minHeight: 520)
+                    #endif
+                case .volumeDiagnostics:
+                    NavigationStack {
+                        VolumeDiagnosticsSheet()
+                            .environmentObject(player)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完成") { presentation.activeSheet = nil }
+                                }
+                            }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 480, minHeight: 360)
+                    #endif
+                case .listenTogether:
+                    ListenTogetherSheet()
+                        .environmentObject(player)
                 }
             }
+    }
+}
+
+private struct VolumeDiagnosticsSheet: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var bluetooth = BluetoothAudioMonitor.shared
+    #if os(iOS)
+    @ObservedObject private var systemVolume = IOSSystemVolumeMonitor.shared
+    #endif
+
+    var body: some View {
+        SettingsPageForm {
+            Section("三层音量实时状态") {
+                LabeledContent("① Coda 应用增益") {
+                    Text(settings.preferSystemVolumeHUD
+                         ? "\(Int((player.volume * 100).rounded()))%（独立软件衰减）"
+                         : "100% 直通（无二次衰减）")
+                        .foregroundStyle(.secondary)
+                }
+                #if os(iOS)
+                LabeledContent("② iOS 媒体音量") {
+                    Text("\(Int((systemVolume.fraction * 100).rounded()))%")
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                #endif
+                LabeledContent("当前音频路由") {
+                    Text(bluetooth.outputDeviceName.isEmpty ? "本机扬声器" : bluetooth.outputDeviceName)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section("说明与建议") {
+                Text("iOS 不允许 App 读取或控制原厂车机硬件旋钮音量。若老款车机不支持蓝牙 AVRCP 绝对音量同步，手机音量只缩放发给车机的音频电平；建议保持关闭「独立应用内音量增益」、将 iPhone 媒体音量保持在 85%–100%，车内统一用方向盘或车机旋钮调响度。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .settingsPageTitle("三层音量诊断")
     }
 }
 
@@ -690,7 +786,7 @@ struct StemModelsManagementPage: View {
     @State private var importError: String?
 
     var body: some View {
-        Form {
+        SettingsPageForm {
             Section {
                 Toggle(isOn: $settings.aiStemsEnabled) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -841,7 +937,7 @@ struct StemModelsManagementPage: View {
                 .disabled(manager.stemCacheBytes == 0)
             }
         }
-        .navigationTitle("AI 伴奏与分轨引擎")
+        .settingsPageTitle("AI 伴奏与分轨引擎")
         .onAppear { manager.refreshStates() }
         .fileImporter(
             isPresented: $showFileImporter,

@@ -192,13 +192,22 @@ struct MergedCollectionDetailView: View {
     @ObservedObject private var aggregate = AggregateMode.shared
     @State private var filterText = ""
     @State private var selectedProvider: MusicProvider?
+    @State private var temporaryAlphabetSort = false
     @State private var showManageSheet = false
     @State private var searchFocused = false
+    @State private var cachedDisplayedTracks: [Track] = []
+    @State private var cachedRowIDs: [String] = []
+    @State private var cachedAlphaIndex: AlphabetIndexData?
+    @State private var cachedComputeKey = ""
 
     private let player = PlayerService.shared
     private var phoneLayout = PhonePageLayout()
 
-    private var filteredTracks: [Track] {
+    private var currentComputeKey: String {
+        "\(store.tracks.count)|\(store.tracks.first?.id ?? 0)|\(store.tracks.last?.id ?? 0)|\(selectedProvider?.rawValue ?? "all")|\(filterText)|\(store.sortMode.rawValue)|\(temporaryAlphabetSort)"
+    }
+
+    private func computeDisplayed() -> (tracks: [Track], rowIDs: [String], alphaIndex: AlphabetIndexData?) {
         var list = store.tracks
         if let provider = selectedProvider {
             list = list.filter { $0.provider == provider }
@@ -212,16 +221,69 @@ struct MergedCollectionDetailView: View {
                     || $0.provider.name.localizedStandardContains(q)
             }
         }
-        return list
+        if temporaryAlphabetSort && store.sortMode != .trackTitle {
+            list = PlaylistTrackSort.songName.sorted(list)
+        }
+        let rowIDs = list.map { "\($0.provider.rawValue):\($0.id)" }
+        let isAlphabetSorted = store.sortMode == .trackTitle || temporaryAlphabetSort
+        let alphaIndex: AlphabetIndexData? = isAlphabetSorted
+            ? PlaylistTrackSort.songName.alphabetIndexData(for: list, filter: filterText, rowIDs: rowIDs)
+            : AlphabetIndexData.fromTracks(list, filter: filterText, rowIDs: rowIDs, requiresAlphabetSort: true)
+        return (list, rowIDs, alphaIndex)
+    }
+
+    private func refreshDisplayedCacheIfNeeded() {
+        let key = currentComputeKey
+        guard key != cachedComputeKey else { return }
+        let result = computeDisplayed()
+        cachedDisplayedTracks = result.tracks
+        cachedRowIDs = result.rowIDs
+        cachedAlphaIndex = result.alphaIndex
+        cachedComputeKey = key
     }
 
     var body: some View {
-        SongCollectionSplitPage {
-            headerView
+        let key = currentComputeKey
+        let hasCache = (key == cachedComputeKey)
+        let computed = hasCache
+            ? (tracks: cachedDisplayedTracks, rowIDs: cachedRowIDs, alphaIndex: cachedAlphaIndex)
+            : computeDisplayed()
+        let displayed = computed.tracks
+        let rowIDs = computed.rowIDs
+        let alphaIndex = computed.alphaIndex
+        SongCollectionSplitPage(
+            alphabetIndex: alphaIndex,
+            onRequestAlphabetSort: { temporaryAlphabetSort = true }
+        ) {
+            headerView(displayedTracks: displayed)
         } content: {
             VStack(alignment: .leading, spacing: Theme.Spacing.component) {
                 platformFilterStrip
                     .padding(.horizontal, Theme.Layout.contentInset)
+
+                if temporaryAlphabetSort && store.sortMode != .trackTitle {
+                    HStack(spacing: 8) {
+                        Image(systemName: "textformat.abc")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        Text("已按歌名临时排序")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("恢复原排序") {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                temporaryAlphabetSort = false
+                            }
+                        }
+                        .font(Theme.Typography.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
 
                 if let error = store.lastError {
                     HStack(spacing: 8) {
@@ -242,15 +304,15 @@ struct MergedCollectionDetailView: View {
 
                 if store.isSyncing && store.tracks.isEmpty {
                     MusicLibraryLoadingView(rowsPerColumn: 8)
-                } else if filteredTracks.isEmpty {
+                } else if displayed.isEmpty {
                     emptyStateView
                 } else {
                     MusicTrackPanel(
-                        tracks: filteredTracks,
-                        rowIDs: filteredTracks.map { "\($0.provider.rawValue):\($0.id)" },
+                        tracks: displayed,
+                        rowIDs: rowIDs,
                         source: .none,
                         context: selectedProvider == nil ? .mergedFavorites : nil,
-                        playbackQueue: filteredTracks,
+                        playbackQueue: displayed,
                         showsLikeButton: true
                     )
                 }
@@ -265,12 +327,24 @@ struct MergedCollectionDetailView: View {
         .sheet(isPresented: $showManageSheet) {
             MergedCollectionManageSheet()
         }
+        .onChange(of: settings.mergedCollectionSortModeRaw) { _ in
+            temporaryAlphabetSort = false
+            refreshDisplayedCacheIfNeeded()
+        }
+        .onChange(of: filterText) { _ in refreshDisplayedCacheIfNeeded() }
+        .onChange(of: selectedProvider) { _ in refreshDisplayedCacheIfNeeded() }
+        .onChange(of: temporaryAlphabetSort) { _ in refreshDisplayedCacheIfNeeded() }
+        .onChange(of: store.tracks.count) { _ in refreshDisplayedCacheIfNeeded() }
+        .onAppear {
+            refreshDisplayedCacheIfNeeded()
+        }
         .task {
             await store.syncNow(force: store.tracks.isEmpty)
+            refreshDisplayedCacheIfNeeded()
         }
     }
 
-    private var headerView: some View {
+    private func headerView(displayedTracks: [Track]) -> some View {
         VStack(alignment: phoneLayout.isEnabled ? .center : .leading, spacing: 14) {
             PlaylistSearchBar(text: $filterText, isFocused: $searchFocused, placeholder: "在全平台收藏中搜索歌名、歌手或平台")
                 .padding(.horizontal, phoneLayout.isEnabled ? phoneLayout.contentInset : 0)
@@ -330,17 +404,17 @@ struct MergedCollectionDetailView: View {
             }
             .padding(.horizontal, phoneLayout.isEnabled ? phoneLayout.contentInset : 0)
 
-            actionBar
+            actionBar(displayedTracks: displayedTracks)
                 .padding(.horizontal, phoneLayout.isEnabled ? phoneLayout.contentInset : 0)
         }
         .padding(.vertical, 12)
     }
 
-    private var actionBar: some View {
+    private func actionBar(displayedTracks: [Track]) -> some View {
         HStack(spacing: 10) {
             Button {
-                guard !filteredTracks.isEmpty else { return }
-                player.play(tracks: filteredTracks, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
+                guard !displayedTracks.isEmpty else { return }
+                player.play(tracks: displayedTracks, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
             } label: {
                 Label("播放全部", systemImage: "play.fill")
                     .font(.subheadline.weight(.semibold))
@@ -350,12 +424,11 @@ struct MergedCollectionDetailView: View {
                     .background(Theme.accent, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(filteredTracks.isEmpty)
+            .disabled(displayedTracks.isEmpty)
 
             Button {
-                guard !filteredTracks.isEmpty else { return }
-                let shuffled = filteredTracks.shuffled()
-                player.play(tracks: shuffled, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
+                guard !displayedTracks.isEmpty else { return }
+                player.playShuffled(tracks: displayedTracks, source: .none, context: selectedProvider == nil ? .mergedFavorites : nil, isRecommendation: false)
             } label: {
                 Label("随机", systemImage: "shuffle")
                     .font(.subheadline.weight(.semibold))
@@ -365,7 +438,7 @@ struct MergedCollectionDetailView: View {
                     .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
             .buttonStyle(.plain)
-            .disabled(filteredTracks.isEmpty)
+            .disabled(displayedTracks.isEmpty)
 
             Button {
                 showManageSheet = true

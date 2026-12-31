@@ -15,31 +15,55 @@ struct OfflineLyrics: Codable, Sendable {
     var checks: [String: Bool] = [:]
     /// Active plugin providers present when this entry was saved.
     var activeProviders: [String]? = nil
-    /// Schema version; older entries written before plugin lyrics routing
-    /// still render offline and refresh silently when online.
+    /// Signed-in enabled platforms signature when this entry was saved (e.g. "netease,qq").
+    /// Logging into a new platform invalidates prior miss entries immediately.
+    var accountSignature: String? = nil
+    /// True only when every queried source definitively confirmed no lyrics (zero timeouts/errors/auth failures).
+    var definitiveMiss: Bool? = nil
+    /// Schema version; older entries written before definitive-miss classification
+    /// still render found lyrics offline and force-refresh old empty miss entries online.
     var version: Int? = nil
     var savedAt: Date
 
-    /// Current schema version for newly stored lyrics.
-    static let currentVersion = 2
-    /// Found lyrics are asked again after a month; "none found" after a day.
+    /// Current schema version for newly stored lyrics (v3 invalidates legacy v2 poisoned miss caches).
+    static let currentVersion = 3
+    /// Found lyrics are asked again after a month; confirmed "none found" after a day.
     static let lifetime: TimeInterval = 30 * 24 * 3600
     static let missLifetime: TimeInterval = 24 * 3600
 
     init(requested: LyricsSource, selection: LyricsSelection?, checks: [LyricsSource: Bool],
-         activeProviders: [LyricsSource]? = nil, savedAt: Date = Date()) {
+         activeProviders: [LyricsSource]? = nil, accountSignature: String? = nil,
+         definitiveMiss: Bool? = nil, savedAt: Date = Date()) {
         self.requested = requested.rawValue
         source = selection?.source.rawValue
         response = selection?.response
         self.checks = Dictionary(uniqueKeysWithValues: checks.map { ($0.key.rawValue, $0.value) })
         self.activeProviders = activeProviders?.map(\.rawValue)
+        self.accountSignature = accountSignature
+        self.definitiveMiss = selection == nil ? (definitiveMiss ?? !checks.isEmpty) : false
         version = Self.currentVersion
         self.savedAt = savedAt
     }
 
-    func isFresh(at now: Date = Date(), activeProviders current: [LyricsSource] = []) -> Bool {
-        guard version == Self.currentVersion else { return false }
+    func isFresh(at now: Date = Date(), activeProviders current: [LyricsSource] = [],
+                 accountSignature currentAccountSignature: String? = nil) -> Bool {
+        // Legacy pre-v2 entries (version == nil) always refresh; v2 valid found
+        // lyrics stay usable offline, while v2 miss caches are strictly invalidated.
+        guard let version, version >= 2 else { return false }
+        if response == nil, version != Self.currentVersion {
+            return false
+        }
         guard now.timeIntervalSince(savedAt) < (response == nil ? Self.missLifetime : Self.lifetime) else { return false }
+        if response == nil {
+            // Never trust a miss cache without definitive per-source confirmation.
+            guard definitiveMiss == true, !checks.isEmpty else { return false }
+            if let currentAccountSignature, accountSignature != currentAccountSignature {
+                return false
+            }
+            if requested != LyricsSource.automatic.rawValue, checks[requested] == nil {
+                return false
+            }
+        }
         if !current.isEmpty, requested == LyricsSource.automatic.rawValue {
             let known = Set(activeProviders ?? [])
             if current.contains(where: { !known.contains($0.rawValue) }) { return false }
@@ -155,6 +179,10 @@ actor OfflineMetadataStore {
     // MARK: - Lyrics
 
     func saveLyrics(_ lyrics: OfflineLyrics, trackID: Int, scope: String) throws {
+        // Never overwrite valid offline lyrics with an empty miss entry.
+        if lyrics.response == nil, let existing = self.lyrics(trackID: trackID, scope: scope), existing.response != nil {
+            return
+        }
         try write(JSONEncoder().encode(lyrics), to: lyricsURL(trackID: trackID, scope: scope))
     }
 
@@ -164,14 +192,26 @@ actor OfflineMetadataStore {
     }
 
     /// Looks for lyrics once for a song that has none kept, from the source
-    /// the listener chose for it. "None found" is kept too; a failed request
-    /// keeps nothing, so a later pass asks again. A few songs at a time, so a
-    /// large download does not flood the lyrics providers.
+    /// the listener chose for it. Confirmed "none found" is kept only when every
+    /// queried provider settled without error; transient failures/timeouts/auth
+    /// errors keep nothing so a later pass asks again.
     func keepLyrics(track: Track, scope: String) async {
-        guard !Task.isCancelled, lyrics(trackID: track.id, scope: scope) == nil else { return }
+        guard !Task.isCancelled else { return }
+        if let existing = lyrics(trackID: track.id, scope: scope) {
+            let context = await MainActor.run { (LyricsSource.activeProviders, AggregateMode.shared.signedInSignature) }
+            if existing.response != nil || existing.isFresh(activeProviders: context.0, accountSignature: context.1) {
+                return
+            }
+        }
         await acquireLyricsSlot()
         defer { releaseLyricsSlot() }
-        guard !Task.isCancelled, lyrics(trackID: track.id, scope: scope) == nil else { return }
+        guard !Task.isCancelled else { return }
+        if let existing = lyrics(trackID: track.id, scope: scope) {
+            let context = await MainActor.run { (LyricsSource.activeProviders, AggregateMode.shared.signedInSignature) }
+            if existing.response != nil || existing.isFresh(activeProviders: context.0, accountSignature: context.1) {
+                return
+            }
+        }
         let requested = LyricsSource.saved(for: track.id)
         await MainActor.run { PlatformCatalogStore.shared.restore(track) }
         let checks = LyricsSourceChecks()
@@ -185,9 +225,14 @@ actor OfflineMetadataStore {
             return
         }
         guard !Task.isCancelled else { return }
-        let activeProviders = await MainActor.run { LyricsSource.activeProviders }
-        try? saveLyrics(OfflineLyrics(requested: requested, selection: selection, checks: await checks.values,
-                                      activeProviders: activeProviders),
+        let checkedValues = await checks.values
+        if selection == nil && checkedValues.isEmpty { return }
+        let (activeProviders, accountSignature) = await MainActor.run {
+            (LyricsSource.activeProviders, AggregateMode.shared.signedInSignature)
+        }
+        try? saveLyrics(OfflineLyrics(requested: requested, selection: selection, checks: checkedValues,
+                                      activeProviders: activeProviders, accountSignature: accountSignature,
+                                      definitiveMiss: selection == nil),
                         trackID: track.id, scope: scope)
     }
 

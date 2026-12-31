@@ -6,7 +6,7 @@ import os
 actor SyncRepository {
     enum Domain: String, CaseIterable {
         // Plugins come before the accounts that need them.
-        case playback, preferences, plugins, accounts
+        case playback, preferences, plugins, accounts, social
     }
 
     /// A user-selected folder needs a persistent security scope on macOS.
@@ -162,7 +162,7 @@ actor SyncRepository {
                 // Devices are independent here. A malformed file only hides that
                 // device's edits; one still downloading may hold newer ones, so
                 // nothing is decided before it arrives.
-                guard domain == .accounts || domain == .plugins else { throw error }
+                guard domain == .accounts || domain == .plugins || domain == .social else { throw error }
                 if case SyncError.downloading = error { throw error }
                 log.error("Could not read \(domain.rawValue, privacy: .public) for device \(device.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 return []

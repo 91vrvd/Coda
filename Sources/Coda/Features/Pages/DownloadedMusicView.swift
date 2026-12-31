@@ -14,7 +14,22 @@ struct DownloadedMusicView: View {
     @State private var filter = ""
     @State private var showSearch = false
     @State private var sort: MusicLibrarySort = .original
+    @State private var temporaryAlphabetSort = false
     @State private var isSelecting = false
+
+    private var effectiveSort: MusicLibrarySort {
+        temporaryAlphabetSort ? .song : sort
+    }
+
+    private var sortBinding: Binding<MusicLibrarySort> {
+        Binding(
+            get: { effectiveSort },
+            set: { newValue in
+                temporaryAlphabetSort = false
+                sort = newValue
+            }
+        )
+    }
     @State private var selectedIDs: Set<Int> = []
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
@@ -36,9 +51,9 @@ struct DownloadedMusicView: View {
     private var pendingCount: Int { downloads.pendingJobs.count }
 
     var body: some View {
-        let displayed = trackLayout.usesPanel ? sort.tracks(tracks, matching: filter) : tracks
+        let displayed = trackLayout.usesPanel ? effectiveSort.tracks(tracks, matching: filter) : tracks
         let visible = !downloads.isReady && downloads.errorMessage == nil ? [] : displayed
-        SongCollectionSplitPage {
+        SongCollectionSplitPage(alphabetIndex: effectiveSort.alphabetIndexData(for: visible, filter: filter), onRequestAlphabetSort: { temporaryAlphabetSort = true }) {
             Group {
                 if !downloads.isReady && downloads.errorMessage == nil {
                     MusicLibraryHeaderSkeleton(showsSaveButton: false)
@@ -47,7 +62,7 @@ struct DownloadedMusicView: View {
                 } else {
                     MusicLibraryHeader(title: collection?.name ?? String(localized: "已下载"),
                                        icon: "arrow.down.circle.fill", tracks: tracks,
-                                       filter: $filter, sort: $sort, selectDownloads: batchManagement ? {
+                                       filter: $filter, sort: sortBinding, selectDownloads: batchManagement ? {
                                            selectedIDs = []
                                            isSelecting = true
                                        } : nil, downloadTaskCount: pendingCount, openDownloadTasks: {
@@ -507,7 +522,7 @@ private struct TrackDownloadActionsObserved: View {
         self.showsIcons = showsIcons
         self.onOpenDestination = onOpenDestination
         self.onBeforePresent = onBeforePresent
-        _state = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track.id))
+        _state = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track))
     }
 
     var body: some View {
@@ -682,12 +697,18 @@ struct DownloadCollectionButton: View {
 
     private var collectionJobs: [DownloadJob] { downloads.jobs.filter { $0.owners.contains(owner) } }
     private var uniqueTrackIDs: Set<Int> { Set(tracks.map(\.id)) }
+    private var coveredDownloadedTrackIDs: Set<Int> {
+        Set(tracks.filter { downloads.isDownloaded(track: $0) }.map(\.id))
+    }
     private var downloadedIDs: Set<Int> {
-        downloads.downloadedTrackIDs.intersection(uniqueTrackIDs)
+        Set(tracks.flatMap { track -> [Int] in
+            if downloads.downloadedTrackIDs.contains(track.id) { return [track.id] }
+            return downloads.matchingOfflineTracks(for: track, downloadedOnly: true).map(\.id)
+        })
     }
     private var isComplete: Bool {
         let ids = uniqueTrackIDs
-        return !ids.isEmpty && ids.count == downloads.downloadedTrackIDs.intersection(ids).count
+        return !ids.isEmpty && ids.count == coveredDownloadedTrackIDs.count
     }
     private var removalTitle: String {
         owner.hasPrefix("album:") ? String(localized: "要移除此专辑的所有下载吗？") : String(localized: "要移除此歌单的所有下载吗？")
@@ -741,7 +762,7 @@ struct DownloadCollectionButton: View {
                 let ids = uniqueTrackIDs
                 let jobs = Dictionary(collectionJobs.filter { ids.contains($0.track.id) }.map { ($0.track.id, $0) },
                                       uniquingKeysWith: { first, _ in first })
-                let saved = downloads.downloadedTrackIDs.intersection(ids)
+                let saved = coveredDownloadedTrackIDs
                 let savedWithoutJob = saved.subtracting(jobs.keys).count
                 Group {
                     if jobs.isEmpty {
@@ -903,7 +924,7 @@ struct TrackSelectionDownloadSheet: View {
                                     Text(track.artistNames).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
                                 Spacer()
-                                if downloads.downloadedTrackIDs.contains(track.id) {
+                                if downloads.isDownloaded(track: track) {
                                     Text("已下载").font(.caption2).foregroundStyle(.secondary)
                                 }
                             }

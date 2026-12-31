@@ -33,9 +33,24 @@ private struct RecentsList: View {
     @State private var filter = ""
     @State private var showSearch = false
     @AppStorage("sort.recentSongs") private var sort: MusicLibrarySort = .original
+    @State private var temporaryAlphabetSort = false
     @State private var confirmsClear = false
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
+
+    private var effectiveSort: MusicLibrarySort {
+        temporaryAlphabetSort ? .song : sort
+    }
+
+    private var sortBinding: Binding<MusicLibrarySort> {
+        Binding(
+            get: { effectiveSort },
+            set: { newValue in
+                temporaryAlphabetSort = false
+                sort = newValue
+            }
+        )
+    }
 
     init(provider: MusicProvider?, userID: String, providers: [MusicProvider], selection: Binding<MusicProvider?>,
          resource: PanelResource<[RecentSongPlayRecord]>) {
@@ -59,7 +74,7 @@ private struct RecentsList: View {
     private var error: String? { usesCloudHistory ? resource.error : nil }
 
     private var displayedRecords: [RecentSongPlayRecord] {
-        let ids = Dictionary(sort.tracks(records.map(\.song), matching: filter).enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        let ids = Dictionary(effectiveSort.tracks(records.map(\.song), matching: filter).enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
         return records.filter { ids[$0.song.id] != nil }.sorted { ids[$0.song.id]! < ids[$1.song.id]! }
     }
 
@@ -73,7 +88,7 @@ private struct RecentsList: View {
     var body: some View {
         let allSongs = records.map(\.song)
         let displayed = displayedRecords
-        SongCollectionSplitPage {
+        SongCollectionSplitPage(alphabetIndex: effectiveSort.alphabetIndexData(for: displayed.map(\.song), filter: filter, rowIDs: displayed.map(\.id)), onRequestAlphabetSort: { temporaryAlphabetSort = true }) {
             // A platform still loading keeps its header, so another can be chosen.
             if provider == nil && isLoading && records.isEmpty {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
@@ -81,7 +96,7 @@ private struct RecentsList: View {
                 MusicLibraryHeader(title: String(localized: "最近播放"), icon: "clock.fill",
                                    tracks: allSongs,
                                    subtitle: provider?.name ?? String(localized: "本地"),
-                                   filter: $filter, sort: $sort,
+                                   filter: $filter, sort: sortBinding,
                                    historySource: $selection, historyProviders: providers,
                                    clear: !usesCloudHistory && !records.isEmpty ? { confirmsClear = true } : nil,
                                    showSearch: $showSearch) {
@@ -214,8 +229,23 @@ private struct CloudList: View {
     @State private var filter = ""
     @State private var showSearch = false
     @AppStorage("sort.cloudDrive") private var sort: MusicLibrarySort = .original
+    @State private var temporaryAlphabetSort = false
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
+
+    private var effectiveSort: MusicLibrarySort {
+        temporaryAlphabetSort ? .song : sort
+    }
+
+    private var sortBinding: Binding<MusicLibrarySort> {
+        Binding(
+            get: { effectiveSort },
+            set: { newValue in
+                temporaryAlphabetSort = false
+                sort = newValue
+            }
+        )
+    }
 
     init(provider: MusicProvider?, providers: [MusicProvider], selection: Binding<MusicProvider?>, drives: [CloudDrive]) {
         self.provider = provider
@@ -258,14 +288,14 @@ private struct CloudList: View {
     var body: some View {
         let _ = revision
         let tracks = tracks
-        let displayed = sort.tracks(tracks, matching: filter)
-        SongCollectionSplitPage {
+        let displayed = effectiveSort.tracks(tracks, matching: filter)
+        SongCollectionSplitPage(alphabetIndex: effectiveSort.alphabetIndexData(for: displayed, filter: filter), onRequestAlphabetSort: { temporaryAlphabetSort = true }) {
             // A drive still loading keeps its header, so another can be chosen.
             if provider == nil && isLoading && isEmpty {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
             } else {
                 MusicLibraryHeader(title: String(localized: "音乐云盘"), icon: "icloud.fill",
-                                   tracks: tracks, subtitle: subtitle, filter: $filter, sort: $sort,
+                                   tracks: tracks, subtitle: subtitle, filter: $filter, sort: sortBinding,
                                    uploadTargets: uploadTargets, upload: { pickUploads(to: $0) },
                                    isUploading: isUploading,
                                    historySource: $selection, historyProviders: providers,

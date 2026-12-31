@@ -1012,7 +1012,11 @@ final class FoliaCastServer: ObservableObject {
         }
         installLifecycleAndNetworkMonitors()
         syncRemoteGatePublishedState()
-        activateCarAutoInterconnectObserver()
+        // Defer observer activation past `FoliaCastServer.shared` init to prevent
+        // synchronous `PlayerService.shared` <-> `FoliaCastServer.shared` deadlock (#79).
+        DispatchQueue.main.async { [weak self] in
+            self?.activateCarAutoInterconnectObserver()
+        }
         engine.onRemoteGateUpdated = { [weak self] in
             Task { @MainActor [weak self] in
                 self?.syncRemoteGatePublishedState()

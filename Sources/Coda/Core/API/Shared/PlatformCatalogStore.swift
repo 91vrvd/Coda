@@ -460,11 +460,11 @@ final class PlatformCatalogStore {
         return merged.visible
     }
 
-    /// NetEase draws 「我喜欢」 as its first song's cover with a heart; the
-    /// other platforms get the same artwork, composed by `ImageCache`.
+    /// Returns the clean unobstructed artwork URL for a liked playlist without
+    /// overlaying a center heart badge that obscures the cover photo.
     func likedCover(for id: Int) -> String? {
         guard let cover = catalog.likedCovers?[id], let url = URL(string: cover) else { return nil }
-        return url.markedAsLikedPlaylistCover.absoluteString
+        return url.removingLikedPlaylistCoverMarker.absoluteString
     }
 
     func rememberLikedCover(id: Int, firstTrack: Track?) {

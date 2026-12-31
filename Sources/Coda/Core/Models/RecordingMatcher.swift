@@ -74,13 +74,39 @@ enum RecordingMatcher {
 
     // MARK: Text
 
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+    private nonisolated(unsafe) static let normalizedCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 4096
+        return cache
+    }()
+
     /// Case, width, accents, Traditional/Simplified script and punctuation do
     /// not distinguish two titles or names.
     static func normalized(_ text: String) -> String {
+        if text.isEmpty { return "" }
+        if text.utf8.allSatisfy({ $0 < 0x80 }) {
+            var bytes: [UInt8] = []
+            bytes.reserveCapacity(text.utf8.count)
+            for byte in text.utf8 {
+                if byte >= 0x41 && byte <= 0x5A {
+                    bytes.append(byte + 32)
+                } else if (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) {
+                    bytes.append(byte)
+                }
+            }
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        let cacheKey = text as NSString
+        if let cached = normalizedCache.object(forKey: cacheKey) {
+            return cached as String
+        }
         let simplified = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
-        return simplified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
-                                  locale: Locale(identifier: "en_US_POSIX"))
+        let result = simplified.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                                        locale: posixLocale)
             .filter { $0.isLetter || $0.isNumber }
+        normalizedCache.setObject(result as NSString, forKey: cacheKey)
+        return result
     }
 
     /// The artists named in one credit string ("A / B", "A、B", "A & B").

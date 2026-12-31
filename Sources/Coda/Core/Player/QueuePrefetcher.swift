@@ -311,7 +311,8 @@ final class QueuePrefetcher {
             ?? "audio"
         let session = try await cache.beginWrite(trackID: track.id, requestedQuality: quality, servedQuality: source.servedQuality,
                                                  source: source.cacheSource, servedBitrate: source.servedBitrate,
-                                                 origin: source.origin, fileExtension: fileExtension, maximumSizeMB: limitMB)
+                                                 origin: source.origin, recording: AudioCacheRecording(track: track),
+                                                 fileExtension: fileExtension, maximumSizeMB: limitMB)
         do {
             try fileManager.removeItem(at: session.partialFileURL)
             try fileManager.moveItem(at: temporary, to: session.partialFileURL)

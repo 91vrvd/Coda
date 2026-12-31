@@ -138,7 +138,7 @@ struct PlatformCloudSyncCapability: Equatable, Identifiable, Sendable {
                 pullsRankingsAndStats: base.pullsRankingsAndStats,
                 usesNativeNeteaseFallback: base.usesNativeNeteaseFallback,
                 limitationNote: supportsReport
-                    ? "当前汽水音乐插件支持 reports@1.reportPlayback，可进行真实时长上报"
+                    ? "当前汽水音乐插件支持真实时长与口味双向同步（含最近播放、播放时长回传及红心喜好拉取）"
                     : base.limitationNote
             )
         }

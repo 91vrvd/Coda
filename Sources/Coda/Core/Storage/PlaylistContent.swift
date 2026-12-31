@@ -6,17 +6,35 @@ final class PlaylistContent: ObservableObject {
     let playlistID: Int
     @Published var detail: PlaylistDetail?
     @Published var tracks: [Track] = [] {
-        didSet { orderedTracks = sortOrder.sorted(tracks) }
+        didSet {
+            orderedTracks = sortOrder.sorted(tracks)
+            recomputeDerivedTrackState()
+        }
     }
     @Published var sortOrder: PlaylistTrackSort = .addedNewestFirst {
-        didSet { orderedTracks = sortOrder.sorted(tracks) }
+        didSet {
+            orderedTracks = sortOrder.sorted(tracks)
+            recomputeDerivedTrackState()
+            if !suppressSortPersistence, oldValue != sortOrder, let sortDefaults {
+                sortDefaults.set(sortOrder.rawValue, forKey: Self.sortStorageKey(for: playlistID))
+            }
+        }
     }
+    private var suppressSortPersistence = false
     private(set) var orderedTracks: [Track] = []
+    private(set) var cachedFilteredTracks: [Track] = []
+    private(set) var cachedAlphabetIndex: AlphabetIndexData?
     @Published var privileges: [Int: TrackPrivilege] = [:]
     @Published var isLoading = true
     @Published var isLoadingMore = false
     @Published var errorMessage: String?
-    @Published var filter = ""
+    @Published var filter = "" {
+        didSet {
+            if filter != oldValue {
+                recomputeDerivedTrackState()
+            }
+        }
+    }
     private(set) var loadedScope: String?
     private var reducedRecommendationIDs: Set<Int> = []
     private var recommendationReplacements: [Int: Track] = [:]
@@ -26,17 +44,36 @@ final class PlaylistContent: ObservableObject {
     private let tracksLoader: ([Int]) async throws -> SongDetailPage
     private let snapshots: PlaylistSnapshotStore?
     private let accountScope: @MainActor () -> String?
+    private let sortDefaults: UserDefaults?
+
+    static func sortStorageKey(for playlistID: Int) -> String {
+        "sort.playlist.\(playlistID)"
+    }
 
     init(playlistID: Int,
          snapshots: PlaylistSnapshotStore? = .shared,
          accountScope: @escaping @MainActor () -> String? = { AccountStore.shared.offlineScope },
          detailLoader: @escaping (Int) async throws -> PlaylistDetailPage = { try await MusicLibrary.playlistDetail(id: $0) },
-         tracksLoader: @escaping ([Int]) async throws -> SongDetailPage = { try await MusicLibrary.songDetails(ids: $0) }) {
+         tracksLoader: @escaping ([Int]) async throws -> SongDetailPage = { try await MusicLibrary.songDetails(ids: $0) },
+         sortDefaults: UserDefaults? = CodaIdentity.isRunningUnderUnitTests ? nil : .standard) {
         self.playlistID = playlistID
         self.detailLoader = detailLoader
         self.tracksLoader = tracksLoader
         self.snapshots = snapshots
         self.accountScope = accountScope
+        self.sortDefaults = sortDefaults
+        if let savedRaw = sortDefaults?.string(forKey: Self.sortStorageKey(for: playlistID)),
+           let savedOrder = PlaylistTrackSort(rawValue: savedRaw) {
+            self.sortOrder = savedOrder
+        }
+    }
+
+    /// Switches sort order for the current page session (e.g. A-Z index jump)
+    /// without overwriting the playlist's saved default sort preference.
+    func applyTemporarySortOrder(_ order: PlaylistTrackSort) {
+        suppressSortPersistence = true
+        defer { suppressSortPersistence = false }
+        sortOrder = order
     }
 
     var canDownloadAll: Bool {
@@ -45,13 +82,25 @@ final class PlaylistContent: ObservableObject {
     }
 
     var filteredTracks: [Track] {
+        cachedFilteredTracks
+    }
+
+    var alphabetIndex: AlphabetIndexData? {
+        cachedAlphabetIndex
+    }
+
+    private func recomputeDerivedTrackState() {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return orderedTracks }
-        return orderedTracks.filter {
-            $0.name.localizedStandardContains(query)
-                || $0.artistNames.localizedStandardContains(query)
-                || $0.album.name.localizedStandardContains(query)
+        if query.isEmpty {
+            cachedFilteredTracks = orderedTracks
+        } else {
+            cachedFilteredTracks = orderedTracks.filter {
+                $0.name.localizedStandardContains(query)
+                    || $0.artistNames.localizedStandardContains(query)
+                    || $0.album.name.localizedStandardContains(query)
+            }
         }
+        cachedAlphabetIndex = sortOrder.alphabetIndexData(for: cachedFilteredTracks, filter: filter)
     }
 
     func load(allowNetwork: Bool = true, summary: PlaylistSummary? = nil, background: Bool = false) async {

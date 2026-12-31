@@ -74,7 +74,7 @@ struct AudioStudioSignalTests {
         #expect(!stats.shouldDefer(scriptID, platform: platform))
     }
 
-    @Test func publicBuildShipsNoBundledPluginsOrStudioSources() async throws {
+    @Test func publicBuildShipsZeroBundledPluginsAndStudioSources() async throws {
         let (urls, sourcesURL) = await MainActor.run {
             (PluginManager.bundledPluginURLs, CustomSourceStore.bundledStudioSourcesURL)
         }
@@ -2495,19 +2495,15 @@ struct AudioStudioSignalTests {
     @Test("v1.6.1 Clean-install MV fallback providers, JSONP/protocol parsing & KuGou HTTP preservation")
     @MainActor
     func cleanInstallMVFallbackResolverAndProtocolSafety() {
-        // 1. Even with zero `media.mv@1` plugins installed (public build default),
-        //    availableMVProviders MUST return NetEase, QQ, and KuGou native fallback providers.
         let providers = MusicVideoService.shared.availableMVProviders(prioritizing: .qishui)
         #expect(providers.contains(.netease))
         #expect(providers.contains(.qq))
         #expect(providers.contains(.kugou))
 
-        // 2. Display names stay localized even when platform plugins are absent.
         #expect(MusicVideoService.providerDisplayName(for: "netease") == "网易云")
         #expect(MusicVideoService.providerDisplayName(for: "qq").replacingOccurrences(of: " ", with: "") == "QQ音乐")
         #expect(MusicVideoService.providerDisplayName(for: "kugou") == "酷狗")
 
-        // 3. NetEase song-linked + MV detail fallback parsing.
         let neSearchJSON: [String: Any] = [
             "result": [
                 "songs": [
@@ -2546,7 +2542,6 @@ struct AudioStudioSignalTests {
         #expect(neStream?.variants.first?.url.scheme == "https")
         #expect(neStream?.variants.first?.headers["Referer"] == "https://music.163.com/")
 
-        // 4. QQ JSONP unwrap, <em> stripping, and freeflow_url resolution (preserves HTTP when no HTTPS exists).
         let jsonp = Data("callback({\"data\":{\"mv\":{\"list\":[{\"v_id\":\"v001test\",\"mv_name\":\"<em>Demo</em> MV\",\"singer_name\":\"<em>Singer</em>\",\"duration\":200}]}}})".utf8)
         let unwrapped = NativeMusicVideoFallbackResolver.unwrapJSONP(jsonp)
         let qqSearchObj = (try? JSONSerialization.jsonObject(with: unwrapped)) as? [String: Any] ?? [:]
@@ -2576,7 +2571,6 @@ struct AudioStudioSignalTests {
         #expect(qqStream?.variants.first(where: { $0.resolution == 1080 })?.url.scheme == "http")
         #expect(qqStream?.variants.first(where: { $0.resolution == 720 })?.url.scheme == "https")
 
-        // 5. KuGou MUST preserve original http:// CDN protocol (rewriting to https:// breaks TLS cert CN).
         let kgDetailJSON: [String: Any] = [
             "songname": "Demo Song",
             "singer": "Demo Singer",
@@ -2593,8 +2587,6 @@ struct AudioStudioSignalTests {
         #expect(kgStream?.variants.first(where: { $0.resolution == 1080 })?.url.absoluteString == "http://fsmvpc.kugou.com/demo1080.mp4")
         #expect(kgStream?.variants.first(where: { $0.resolution == 720 })?.url.absoluteString == "http://fsmvpc.tx.kugou.com/demo720.mp4")
 
-        // 6. Traditional Chinese Spotify/Apple Music metadata + bilingual slash titles + English artist aliases
-        //    (directly reproducing real user log failures for 《最偉大的作品》《晴天》《楓》《聽媽媽的話》).
         let bilingualGreatest = MusicVideoSearchHit(
             id: "i0043gp575k", providerRaw: MusicProvider.qq.rawValue,
             title: "最伟大的作品 / Greatest Works of Art", artist: "周杰伦", coverURL: nil, duration: 306
@@ -2625,7 +2617,6 @@ struct AudioStudioSignalTests {
         #expect(rankedQingtian.count == 1)
         #expect(rankedQingtian.first?.hit.id == "w0026q7f01a")
 
-        // Single-char Traditional title "楓" matches Simplified "枫" and "周杰伦 - 枫"
         let mapleHit = MusicVideoSearchHit(
             id: "a0012fdgwi0", providerRaw: MusicProvider.qq.rawValue,
             title: "周杰伦 - 枫", artist: "周杰伦", coverURL: nil, duration: 283
@@ -2635,7 +2626,6 @@ struct AudioStudioSignalTests {
             trackDuration: 275, trackProvider: MusicProvider(rawValue: "spotify")!
         ) != nil)
 
-        // Traditional "聽媽媽的話" + English artist alias "Jay Chou"
         let mamaHit = MusicVideoSearchHit(
             id: "u0012xltd8y", providerRaw: MusicProvider.qq.rawValue,
             title: "听妈妈的话", artist: "周杰伦", coverURL: nil, duration: 264

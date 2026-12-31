@@ -358,6 +358,7 @@ final class LocalSyncBackupManager: ObservableObject {
         SettingsManager.shared.reloadFromDefaults(defaults)
         CustomBackgroundStore.shared.reloadFromDisk(restoredImageData: bgData)
         AudioStudioManager.shared.reloadFromDisk()
+        SocialFollowStore.shared.reloadFromDisk()
 
         // 4. Restore plugin indexes & packages (best-effort so accounts/settings never fail).
         var restoredPlugins = 0

@@ -640,6 +640,8 @@ struct MusicLibraryHeader: View {
 
     @State private var searchFocused = false
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var downloads = DownloadManager.shared
 
     var body: some View {
         PlaylistHeader(
@@ -700,11 +702,26 @@ struct MusicLibraryHeader: View {
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
+                if settings.alphabetIndexBarEnabled {
+                    Section("点击右侧 A-Z 索引可快速定位（默认顺序下自动按歌曲名排序）") {}
+                }
             } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
             if let selectDownloads {
                 Button(action: selectDownloads) { Label("选择", systemImage: "checkmark.circle") }
                     .disabled(tracks.isEmpty)
                     .accessibilityIdentifier("select-downloads")
+            }
+            if settings.cacheToLocalEnabled, !tracks.isEmpty {
+                let cachedCount = downloads.cachedUnsavedCount(in: tracks)
+                Button {
+                    Task { await downloads.saveCachedTracksToDownloads(tracks) }
+                } label: {
+                    Label(
+                        cachedCount > 0 ? String(localized: "缓存转本地（\(cachedCount)）") : String(localized: "缓存转本地"),
+                        systemImage: "arrow.down.to.line.compact"
+                    )
+                }
+                .disabled(cachedCount == 0)
             }
             if let upload, !uploadTargets.isEmpty {
                 uploadActions(upload)
@@ -791,16 +808,24 @@ enum MusicLibrarySort: String, CaseIterable {
         }
     }
 
-    func tracks(_ tracks: [Track], matching filter: String) -> [Track] {
-        let order: PlaylistTrackSort
+    var playlistSort: PlaylistTrackSort {
         switch self {
-        case .original: order = .addedNewestFirst
-        case .reversed: order = .addedOldestFirst
-        case .song: order = .songName
-        case .album: order = .albumName
-        case .artist: order = .artistName
+        case .original: return .addedNewestFirst
+        case .reversed: return .addedOldestFirst
+        case .song: return .songName
+        case .album: return .albumName
+        case .artist: return .artistName
         }
-        return order.sorted(Self.filter(tracks, matching: filter))
+    }
+
+    var supportsAlphabetIndex: Bool { playlistSort.supportsAlphabetIndex }
+
+    func tracks(_ tracks: [Track], matching filter: String) -> [Track] {
+        playlistSort.sorted(Self.filter(tracks, matching: filter))
+    }
+
+    func alphabetIndexData(for sortedTracks: [Track], filter: String = "", rowIDs: [String]? = nil) -> AlphabetIndexData? {
+        playlistSort.alphabetIndexData(for: sortedTracks, filter: filter, rowIDs: rowIDs)
     }
 }
 

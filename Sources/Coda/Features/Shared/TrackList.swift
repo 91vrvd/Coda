@@ -164,7 +164,7 @@ struct TrackRow: View {
         self.onRemoved = onRemoved
         self.onRecommendationReduced = onRecommendationReduced
         self.onPlay = onPlay
-        _downloadState = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track.id))
+        _downloadState = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track))
     }
 
     private var versions: [AggregateSearch.Hit<Track>] { trackVersions[track.id] ?? [] }
@@ -1182,15 +1182,12 @@ struct TrackListView: View {
         }
     }
 
-    private struct IndexedRowID: Hashable {
-        let custom: String?
-        let trackID: Int
-    }
-
     private struct LazyIndexedRows: RandomAccessCollection {
         struct Element: Identifiable {
             let index: Int
-            let id: IndexedRowID
+            /// String identity matching `AlphabetIndexData.scrollTarget(for:)` and `TrackLocateTarget.rowID`
+            /// so `ScrollViewProxy.scrollTo(String)` resolves unmaterialized off-screen rows inside `LazyVStack`.
+            let id: String
         }
         let tracks: [Track]
         let rowIDs: [String]?
@@ -1198,17 +1195,17 @@ struct TrackListView: View {
         var startIndex: Int { range.lowerBound }
         var endIndex: Int { range.upperBound }
         subscript(position: Int) -> Element {
-            if let custom = rowIDs?[position] {
-                return Element(index: position, id: IndexedRowID(custom: custom, trackID: 0))
-            }
-            return Element(index: position, id: IndexedRowID(custom: nil, trackID: tracks[position].id))
+            let rowID = (rowIDs != nil && rowIDs!.indices.contains(position))
+                ? rowIDs![position]
+                : String(tracks[position].id)
+            return Element(index: position, id: rowID)
         }
     }
 
     private func rows(in range: Range<Int>) -> some View {
         ForEach(LazyIndexedRows(tracks: tracks, rowIDs: rowIDs, range: range)) { element in
             row(at: element.index)
-                .id(element.id.custom ?? String(element.id.trackID))
+                .id(element.id)
         }
     }
 

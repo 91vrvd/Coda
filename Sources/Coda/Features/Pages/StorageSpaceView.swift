@@ -58,35 +58,15 @@ struct StorageSpaceSections: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("storageManageDownloads")
 
-                Picker(selection: $settings.downloadQuality) {
-                    ForEach(DownloadQuality.allCases) { choice in
-                        Text(choice.displayName).tag(choice)
-                    }
-                } label: {
-                    Label("下载音质", systemImage: "waveform")
-                }
-                .accessibilityIdentifier("storageDownloadQuality")
-
-                if settings.enhancedFeaturesEnabled {
-                    Toggle(isOn: $settings.unifiedMP3Download) {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                            Label("统一 MP3 格式下载", systemImage: "music.note")
-                            Text("下载时优先请求 320k / 128k MP3 格式，体积更小、车机与各设备兼容性更好；关闭后按所选无损/母带原格式下载")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
+                if !settings.enhancedFeaturesEnabled {
+                    Picker(selection: $settings.downloadQuality) {
+                        ForEach(DownloadQuality.allCases) { choice in
+                            Text(choice.displayName).tag(choice)
                         }
+                    } label: {
+                        Label("下载音质", systemImage: "waveform")
                     }
-                    .tint(Theme.accent)
-
-                    Toggle(isOn: $settings.embedAudioMetadataOnDownload) {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                            Label("下载自动写入标签与高清封面", systemImage: "tag.fill")
-                            Text("保存 MP3 / FLAC / M4A 时自动写入歌名、歌手、专辑、曲目号与高清专辑封面，导入其他播放器也能完美显示")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .tint(Theme.accent)
+                    .accessibilityIdentifier("storageDownloadQuality")
                 }
 
                 ForEach(StorageItem.visible, id: \.self) { item in

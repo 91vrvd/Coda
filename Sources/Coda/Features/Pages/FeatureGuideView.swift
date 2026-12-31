@@ -66,16 +66,16 @@ enum FeatureGuideCatalog {
             category: .mvAndPlayback,
             icon: "film.stack",
             badge: "v1.5.0",
-            settingsPath: "设置 › 多平台 MV",
+            settingsPath: "设置 › 外观与显示 › MV 播放",
             steps: [
-                "先在设置首页打开「多平台 MV」。这个开关默认关闭。",
+                "先在「设置 › 外观与显示 › MV 播放」打开「多平台 MV」。这个开关默认关闭。",
                 "打开播放页后，底部功能栏会出现无框等比的「MV」按钮；轻点即可为当前歌曲匹配并打开 MV。",
                 "横屏 / iPad / Mac：点开 MV 直接全幅铺满主界面（无红边、无黑框、无歌词干扰），顶栏可一键切换「铺满 / 原比例」、换源、清晰度、AirPlay 投屏与退出；底部悬浮液态玻璃播控条 2.5 秒自动隐藏，轻点屏幕或移动鼠标唤出。",
                 "竖屏（iPhone）：默认 MV 全幅垫底 + 实时滚动歌词；点击底部 [❞] 按钮去掉歌词后，大专辑封面自动隐去，变身「竖屏纯享全幅 MV」，顶栏支持「铺满 / 原比例」与「横屏全屏」，轻点视频可隐藏/唤出播控条。",
                 "长按底部「MV」按钮（Mac 右键）：弹出隐藏快捷菜单，可一键开关 MV、全屏独立播放、在「跟随歌曲高音质音源」与「直接使用 MV 原声音轨」之间切换、微调 MV 画面时间（±0.5s / ±2.0s）及切换多平台 MV 版本。",
             ],
             tips: [
-                "切歌时默认关闭 MV。想让 MV 连播，可在「通用、底栏与显示」（Mac 上为「外观与通用」）打开「切歌时自动跟随播放下一首 MV」。",
+                "切歌时默认关闭 MV。想让 MV 连播，可在「设置 › 外观与显示 › MV 播放」打开「切歌自动跟随播放下一首 MV」。",
                 "不点 MV 时全程零网络请求、零视频预缓冲，绝不拖慢正常切歌速度。",
             ],
             keywords: ["mv", "视频", "横屏", "竖屏", "铺满", "原比例", "投屏", "airplay", "长按", "原声", "微调", "换源", "全屏", "纯享", "去歌词"]
@@ -106,7 +106,7 @@ enum FeatureGuideCatalog {
             category: .playlistsAndRoaming,
             icon: "dot.radiowaves.left.and.right",
             badge: "v1.5.0",
-            settingsPath: "推荐页「跨平台聚合漫游」卡片右侧设置按钮 / 设置 › 本地歌单与漫游 › 跨平台聚合漫游",
+            settingsPath: "推荐页「跨平台聚合漫游」卡片右侧设置按钮 / 设置 › 账号与音乐库 › 跨平台漫游",
             steps: [
                 "在推荐页点击「跨平台聚合漫游」卡片直接开播，点右侧齿轮可自定义频道组合。",
                 "支持同时勾选已登录平台的多条频道（网易云心动/私人漫游/日推/红心相似、汽水默认/熟悉/新鲜发现/场景、QQ 私人漫游/日推/个性/相似等）。",
@@ -124,7 +124,7 @@ enum FeatureGuideCatalog {
             category: .hiddenGestures,
             icon: "flame.fill",
             badge: nil,
-            settingsPath: "设置 › 本地歌单与漫游 › 音乐高潮速听连播",
+            settingsPath: "设置 › 播放与音质 › 高潮速听连播",
             steps: [
                 "短按播放页或车载界面的「火苗 🔥」按钮：一键直接跳到当前歌曲高潮副歌。",
                 "长按播放页「火苗 🔥」按钮：弹出隐藏高潮菜单，可直接开关「高潮速听连播」、快速切换高潮试听时长（30 秒 / 45 秒 / 60 秒 / 90 秒）及调整高亮样式。",
@@ -143,7 +143,7 @@ enum FeatureGuideCatalog {
             category: .mvAndPlayback,
             icon: "play.circle.fill",
             badge: "v1.5.0",
-            settingsPath: "设置 › 通用、底栏与显示（Mac 上为「外观与通用」） › 打开应用自动继续播放",
+            settingsPath: "设置 › 播放与音质 › 自动播放",
             steps: [
                 "默认关闭，避免在办公室、地铁或通话中误放声音。",
                 "开启后，每次重新打开 Coda 会自动恢复上次歌单与播放进度并直接开播。",
@@ -160,7 +160,7 @@ enum FeatureGuideCatalog {
             category: .mvAndPlayback,
             icon: "point.topleft.down.to.point.bottomright.curvepath",
             badge: nil,
-            settingsPath: "设置 › 歌曲过渡",
+            settingsPath: "设置 › 播放与音质 › 歌曲过渡",
             steps: [
                 "默认关闭：切歌轻快省电、不额外预解码下一首。",
                 "听 Live 现场或概念专辑时，打开「无间隙播放」可让歌曲无缝衔接。",
@@ -178,7 +178,7 @@ enum FeatureGuideCatalog {
             category: .mvAndPlayback,
             icon: "square.grid.2x2",
             badge: nil,
-            settingsPath: "设置 › 播放页功能栏",
+            settingsPath: "设置 › 外观与显示 › 播放页功能栏",
             steps: [
                 "进入「播放页功能栏」，自由增删高潮火苗、Folia 舞台、车载模式、评论、队列、歌词、MV、专业音效、K 歌房、睡眠定时、相似歌曲、歌词分享、倍速、A-B 循环、一键下载、收藏歌单等快捷按钮。",
                 "支持拖拽调整按钮前后顺序，也可以一键「恢复默认排序」。",
@@ -195,7 +195,7 @@ enum FeatureGuideCatalog {
             category: .lyricsAndVisuals,
             icon: "dock.rectangle",
             badge: "v1.5.0",
-            settingsPath: "设置 › 通用、底栏与显示 › 底部栏与手势（仅 iPhone）",
+            settingsPath: "设置 › 外观与显示 › 底栏与导航（仅 iPhone）",
             steps: [
                 "在「底部导航栏样式」中选择「系统原生底栏」「Apple Music 滚动收缩底栏」或「Safari 极简胶囊底栏」。",
                 "在 iOS 26 及以上版本选择「Apple Music 滚动收缩底栏」后，可打开「收缩时保持对称三段式（左/中/右）」。",
@@ -214,7 +214,7 @@ enum FeatureGuideCatalog {
             category: .lyricsAndVisuals,
             icon: "sparkles.tv",
             badge: nil,
-            settingsPath: "播放页点 [✨📺] 图标 / 设置 › 歌词与舞台 › Folia 沉浸式动态歌词舞台",
+            settingsPath: "播放页点 [✨📺] 图标 / 设置 › 歌词与舞台 › 舞台与背景",
             steps: [
                 "点击播放页功能栏的「Folia 动态歌词」图标即可进入特效舞台。",
                 "顶栏点击「下一个主题（»）」按钮可一键顺序切换 19 套主题，无需每次进菜单翻选；点主题名胶囊仍可展开完整列表。",
@@ -232,7 +232,7 @@ enum FeatureGuideCatalog {
             category: .lyricsAndVisuals,
             icon: "drop.halffull",
             badge: nil,
-            settingsPath: "设置 › 通用、底栏与显示（Mac 上为「外观与通用」） › 动态封面",
+            settingsPath: "设置 › 外观与显示 › 封面与动效",
             steps: [
                 "在 iPhone 或 iPad 上，同一页的「切歌封面过渡」可选默认、水波纹或水波纹 2.0。水波纹 2.0 可调节强度、密度、时长与边缘柔化。",
                 "打开「动态封面」后会播放官方动态视频。没有官方视频时，可打开「无官方视频时轻呼吸动效兜底」。",
@@ -249,7 +249,7 @@ enum FeatureGuideCatalog {
             category: .hiddenGestures,
             icon: "hand.tap.fill",
             badge: nil,
-            settingsPath: "设置 › 通用、底栏与显示 › 播放页与设备行为",
+            settingsPath: "设置 › 外观与显示 › 播放页与列表",
             steps: [
                 "在 iPhone 或 iPad 上，关闭「锁定歌词页底部播控栏」后，可在「歌词播放页自动全屏时间」里选择等待时间或「永不自动全屏」。",
                 "想一直保留底部进度条和按钮，可打开「锁定歌词页底部播控栏（上滑不隐藏）」。",
@@ -272,10 +272,10 @@ enum FeatureGuideCatalog {
             steps: [
                 "在任意长歌单、专辑或融合喜欢列表里滑动翻歌后，点击右下角悬浮的「瞄准定位 🎯」按钮，列表会瞬间滚动居中到当前正在播放的那一首。",
                 "进入任意专辑或歌单详情页，点击顶部「收藏 / 已收藏」按钮即可直接收藏整张专辑或整个歌单。",
-                "在「通用、底栏与显示」（Mac 上为「外观与通用」）打开「点喜欢同步收藏到所有已登录平台」后，点红心时会尝试把歌曲同步收藏到其他已登录的平台。",
+                "在「设置 › 账号与音乐库 › 喜欢与融合收藏」打开「点喜欢同步收藏到所有已登录平台」后，点红心时会尝试把歌曲同步收藏到其他已登录的平台。",
             ],
             tips: [
-                "全平台红心融合歌单（默认包含全部已登录平台的我喜欢）会在歌单列表自动同步跟随，也可在「设置 › 本地歌单与漫游」里自定义融入哪些歌单。",
+                "全平台红心融合歌单（默认包含全部已登录平台的我喜欢）会在歌单列表自动同步跟随，也可在「设置 › 账号与音乐库 › 喜欢与融合收藏」里自定义融入哪些歌单。",
             ],
             keywords: ["定位", "瞄准", "当前播放", "专辑收藏", "歌单收藏", "红心", "同步喜欢", "融合歌单", "全平台收藏"]
         ),
@@ -286,7 +286,7 @@ enum FeatureGuideCatalog {
             category: .playlistsAndRoaming,
             icon: "folder.fill.badge.plus",
             badge: nil,
-            settingsPath: "设置 › 本地歌单与漫游",
+            settingsPath: "设置 › 账号与音乐库 › 本地音乐与自建歌单",
             steps: [
                 "在「本地音乐与本地歌单」里，按需开启「显示本地音乐」或「显示离线自建云端歌单」，对应入口就会出现在音乐库。",
                 "开启本地音乐后可添加手机或电脑上的音乐文件夹 / 音频文件，自动解析标题、歌手、封面与时长并直接离线播放。",
@@ -303,7 +303,7 @@ enum FeatureGuideCatalog {
             category: .audioAndKaraoke,
             icon: "mic.fill",
             badge: "v1.5.0",
-            settingsPath: "设置 › 音效、分轨与 K 歌 › 本地 AI 分轨模型（可选）",
+            settingsPath: "设置 › 音效与 K 歌 › AI 分轨与模型",
             steps: [
                 "需要消原唱或 K 歌时，先打开「启用 AI 本地/云端分轨伴奏」。",
                 "可下载内置 CoreML 模型，也可选「导入本地模型文件」或「导入已解压模型文件夹」。还可以配置云端分轨，或直接使用「在线伴奏搜索」。",
@@ -322,7 +322,7 @@ enum FeatureGuideCatalog {
             category: .audioAndKaraoke,
             icon: "slider.horizontal.3",
             badge: nil,
-            settingsPath: "播放页功能栏 [调音图标] / 设置 › 音效、分轨与 K 歌 › 音效均衡器与专业调节",
+            settingsPath: "播放页功能栏 [调音图标] / 设置 › 音效与 K 歌 › 均衡器与调音",
             steps: [
                 "点开专业调音台可切换流行、摇滚、人声、超重低音、演唱会等多种 EQ 预设，或手动微调 10 段频点。",
                 "支持真实对称保真升降调（±12 半音不变速），K 歌或练唱降 2 个 Key 依然自然不发闷。",
@@ -340,7 +340,7 @@ enum FeatureGuideCatalog {
             category: .audioAndKaraoke,
             icon: "shazam.logo.fill",
             badge: nil,
-            settingsPath: "搜索页顶部听歌识曲按钮 / 快捷插件面板",
+            settingsPath: "搜索页顶部听歌识曲按钮 / 双指长按快捷插件面板",
             steps: [
                 "点击搜索页「听歌识曲」按钮，允许麦克风权限即可开始听音识别。",
                 "后台同时并发调用网易云本地 WASM 声纹算法与 Apple Shazam，哪路先命中立刻展示结果并支持一键在 Coda 内跨平台搜索播放。",
@@ -357,7 +357,7 @@ enum FeatureGuideCatalog {
             category: .carAndHardware,
             icon: "car.fill",
             badge: nil,
-            settingsPath: "设置 › 蓝牙、车载与锁屏（Mac 上为「蓝牙、耳机与车载」）",
+            settingsPath: "设置 › 设备与车载",
             steps: [
                 "在蓝牙设置里，把已识别的设备标记为「车载」或「耳机」。",
                 "在「车载驾驶模式触发策略」选择「仅已标记的车载蓝牙自动弹出」，连接耳机时就不会弹出车载界面。也可以改为手动进入。",
@@ -375,9 +375,9 @@ enum FeatureGuideCatalog {
             category: .carAndHardware,
             icon: "lock.iphone",
             badge: "v1.5.0",
-            settingsPath: "设置 › 蓝牙、车载与锁屏",
+            settingsPath: "设置 › 设备与车载 › 锁屏与灵动岛",
             steps: [
-                "打开「锁屏全屏封面与动态封面」后，可在「设置 › 通用、底栏与显示」开启「Vision 人脸/主体智能构图」，减少人脸被裁切的情况。",
+                "在「设置 › 设备与车载」打开「锁屏全屏封面与动态封面」后，可紧接着开启「人脸 / 主体智能构图」，减少人脸被裁切的情况。",
                 "开启「锁屏与灵动岛文字歌词」即可在锁屏与灵动岛实时滚动显示当前歌词。",
                 "v1.5.0 已通过深链 URL Scheme 强化锁屏/灵动岛点击返回 Coda 播放页；支持动态封面的专辑现也在锁屏实时同步刷新高清封面帧。",
             ],
@@ -393,7 +393,7 @@ enum FeatureGuideCatalog {
             category: .powerAndSources,
             icon: "waveform.badge.plus",
             badge: "v1.5.0",
-            settingsPath: "设置 › 自定义音源",
+            settingsPath: "设置 › 音源与插件",
             steps: [
                 "公开版不预装音源。进入「自定义音源」后可从本地或网络导入，也可添加 GitHub 音源仓库定时自动更新。",
                 "点击「检测延迟并按速度优先排序」，自动对全部启用音源并发测速，最快最稳的排在最前面。",
@@ -412,7 +412,7 @@ enum FeatureGuideCatalog {
             category: .powerAndSources,
             icon: "square.and.arrow.up.on.square",
             badge: "v1.5.0",
-            settingsPath: "设置 › 存储空间",
+            settingsPath: "设置 › 存储与系统",
             steps: [
                 "进入「存储空间」，在「音频缓存」与「离线下载」中找到「导出」按钮。",
                 "可单首或批量把音频文件导出到 iOS「文件」App、隔空投送或 Mac 指定目录。",
@@ -430,10 +430,10 @@ enum FeatureGuideCatalog {
             category: .powerAndSources,
             icon: "leaf.fill",
             badge: nil,
-            settingsPath: "设置 › 省电与运行模式",
+            settingsPath: "设置 › 存储与系统",
             steps: [
                 "ProMotion 机型默认享受 120Hz 逐字歌词、水波纹、跑马灯与液态玻璃动效；当系统开启低电量或检测到机身升温时自动智能降档保护续航。",
-                "想更省电，可打开「轻量省电模式」。还可以在「设置 › 功能开关」里按需关闭多平台 MV、无间隙播放、AutoMix、Folia 动态歌词和 AI 本地分轨。",
+                "想更省电，可在「设置 › 存储与系统」打开「轻量省电模式」或一键关闭全部新增扩展，也可在对应分类关闭多平台 MV、歌曲过渡、Folia 动态歌词和 AI 本地分轨。",
             ],
             tips: [
                 "本「使用说明与功能百科」仅为几十 KB 静态文字，不打开时不占内存、不耗一格电。",
@@ -447,9 +447,9 @@ enum FeatureGuideCatalog {
             category: .hiddenGestures,
             icon: "sparkles.rectangle.stack.fill",
             badge: "隐藏彩蛋",
-            settingsPath: "设置 › 省电与运行模式 / 设置 › 关于 › 版本",
+            settingsPath: "设置 › 存储与系统 › 运行模式与扩展 / 设置 › 存储与系统 › 关于 Coda",
             steps: [
-                "进入「设置 › 省电与运行模式」，点击「切换为纯净原版模式」并确认，就会隐藏增强版的界面与设置。",
+                "进入「设置 › 存储与系统 › 运行模式与扩展」，点击「切换为纯净原版模式」并确认，就会隐藏增强版的界面与设置。",
                 "想恢复增强功能，进入「设置 › 关于」，连续快速点击 3 次「版本」，即可重新解锁「增强版功能（开发者模式）」。",
             ],
             tips: [
@@ -459,15 +459,15 @@ enum FeatureGuideCatalog {
         ),
         FeatureGuideItem(
             id: "quick-hub-and-siri",
-            title: "快捷插件面板（左上角拼图图标）与 Siri 快捷指令",
-            summary: "设置左上角一键直达极简开关总控面板；支持 Siri 语音切歌、跳高潮与开启漫游。",
+            title: "快捷插件面板（双指长按）与 Siri 快捷指令",
+            summary: "任意界面双指长按或点设置左上角拼图图标，快速直达常用控制；支持 Siri 语音控播。",
             category: .hiddenGestures,
-            icon: "puzzlepiece.extension.fill",
-            badge: "v1.5.0",
-            settingsPath: "设置页左上角的拼图图标 / Mac 上也可点「设置 › 快捷插件面板」",
+            icon: "wand.and.stars",
+            badge: "v1.7.4",
+            settingsPath: "任意界面双指长按 / 设置页左上角拼图按钮",
             steps: [
-                "点击设置页左上角「拼图图标 🧩」，直接弹出快捷插件与极简交互总控面板（v1.5.0 已彻底修复 iOS 16–27 弹窗冲突无反应的问题）。",
-                "可在一个面板里快速开关高潮速听、车载模式、锁屏歌词、省电模式等常用能力。",
+                "任意界面双指长按，或点设置页左上角拼图图标，即可呼出「快捷插件面板」，快速开关常用功能并直达音效、投屏、识曲、背景、小组件与定时等工具。",
+                "所有正式设置均已统一去重归入「设置」8 大分类（点击「全部展开」即可一页看全），并保留独立「插件管理」页面管理音乐源插件。",
                 "在系统「快捷指令」App 搜索 Coda，可绑定 Siri 语音、操作按钮或 NFC 贴纸实现「播放聚合漫游」「直达高潮」「听歌识曲」等自动化操作。",
             ],
             tips: [
@@ -482,7 +482,7 @@ enum FeatureGuideCatalog {
             category: .powerAndSources,
             icon: "heart.circle.fill",
             badge: nil,
-            settingsPath: "设置 › 赞助与定制 / 设置 › 关于",
+            settingsPath: "设置 › 存储与系统",
             steps: [
                 "在「设置 › 关于」可直接打开作者 GitHub 主页（github.com/91vrvd）、查看版本发布或一键前往 Issues 提交 Bug / 功能建议。",
                 "在「设置 › 赞助与定制」可通过爱发电支持作者持续维护（支持多档方案及自定义金额，单次 ¥100 及以上可联系作者一对一专属定制功能）。",

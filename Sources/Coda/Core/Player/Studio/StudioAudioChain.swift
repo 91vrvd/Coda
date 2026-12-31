@@ -242,7 +242,7 @@ extension AVAudioUnitTimePitch {
     ///   for both upward and downward transposition.
     func configureStudioPitchQuality() {
         overlap = 12.0
-        AudioUnitSetParameter(audioUnit, kNewTimePitchParam_EnablePeakLocking, kAudioUnitScope_Global, 0, 1.0, 0)
+        AudioUnitSetParameter(audioUnit, kNewTimePitchParam_EnableSpectralCoherence, kAudioUnitScope_Global, 0, 1.0, 0)
         AudioUnitSetParameter(audioUnit, 7, kAudioUnitScope_Global, 0, 1.0, 0)
     }
 }

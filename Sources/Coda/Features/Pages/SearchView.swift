@@ -8,6 +8,7 @@ final class SearchViewModel: ObservableObject {
         case artists = "歌手"
         case albums = "专辑"
         case playlists = "歌单"
+        case users = "用户"
 
         var id: String { rawValue }
     }
@@ -15,6 +16,7 @@ final class SearchViewModel: ObservableObject {
     static func supports(_ tab: Tab, provider: MusicProvider) -> Bool {
         switch tab {
         case .all: return true
+        case .users: return SettingsManager.shared.enhancedFeaturesEnabled
         case .songs: return provider.supports(.searchSongs)
         case .artists: return provider.supports(.searchArtists)
         case .albums: return provider.supports(.searchAlbums)
@@ -136,6 +138,9 @@ final class SearchViewModel: ObservableObject {
                 updateCardPage(.playlists, count: result.3.playlists?.count ?? 0, total: result.3.playlistCount, limit: 10)
                 songs = result.0.songs ?? []; artists = result.1.artists ?? []
                 albums = result.2.albums ?? []; playlists = result.3.playlists ?? []
+            case .users:
+                loadedTabs.insert(.users)
+                return
             default:
                 let type: SearchKind
                 switch tab {
@@ -340,12 +345,14 @@ struct SearchView: View {
     @State private var showSongRecognition = false
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
+    private let scrollToTopToken: Int
     #if os(iOS)
     @Environment(\.iPadChrome) private var iPadChrome
     #endif
 
-    init(query: String, focusRequested: Binding<Bool> = .constant(false)) {
+    init(query: String, focusRequested: Binding<Bool> = .constant(false), scrollToTopToken: Int = 0) {
         _focusRequested = focusRequested
+        self.scrollToTopToken = scrollToTopToken
         _session = StateObject(wrappedValue: SearchSession(query: query))
         _searchText = State(initialValue: query)
     }
@@ -428,7 +435,7 @@ struct SearchView: View {
             HStack(spacing: Theme.Spacing.small) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
-                TextField("搜索歌曲、歌手、专辑、歌单", text: $searchText)
+                TextField("搜索歌曲、歌手、专辑、歌单、用户或主页链接", text: $searchText)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
                     #if os(iOS)
@@ -523,52 +530,70 @@ struct SearchView: View {
     }
 
     private var mixedResults: some View {
-        ScenePreservingScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-                #if os(iOS)
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
-                if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
-                    inlineSearchField
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .pageHeaderTopPadding(8)
-                        .aboveHorizontalScroller()
+        ScrollViewReader { scrollProxy in
+            ScenePreservingScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                    Color.clear
+                        .frame(height: 0)
+                        .id("searchViewTopAnchor")
+                    #if os(iOS)
+                    AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
+                    if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
+                        inlineSearchField
+                            .padding(.horizontal, phoneLayout.contentInset)
+                            .pageHeaderTopPadding(8)
+                            .aboveHorizontalScroller()
+                    }
+                    #else
+                    if phoneLayout.isEnabled {
+                        inlineSearchField
+                            .padding(.horizontal, phoneLayout.contentInset)
+                            .pageHeaderTopPadding(8)
+                            .aboveHorizontalScroller()
+                    }
+                    #endif
+                    if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, historyEnabled, !history.entries.isEmpty {
+                        searchHistorySection
+                    }
+                    if suggestionsEnabled, MusicProviderContext.shared.current.supports(.searchSuggestions) {
+                        keywordChips
+                            .accessibilityElement(children: .contain)
+                            .accessibilityIdentifier("searchKeywordChips")
+                            .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
+                            .accessibilityHidden(searchKeywords.isEmpty)
+                    }
+                    if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                        let aggregating = !mode.searchProviders.isEmpty
+                        let model = session.model(aggregating: aggregating)
+                        if aggregating { scopePicker } else { SearchTabPicker(model: model) }
+                        SearchResultsView(model: model, query: searchText,
+                                          merged: aggregating && session.scope == .all ? session : nil,
+                                          providers: mode.searchProviders,
+                                          source: resultsSource(aggregating: aggregating))
+                            .id(aggregating ? session.scope.title : "")
+                            .contentCrossfade(on: session.scope)
+                    } else {
+                        // 探索 has no separate 精选 page in any layout: browse here.
+                        ExploreShelves()
+                    }
+                    PlayerClearanceSpacer()
                 }
-                #else
-                if phoneLayout.isEnabled {
-                    inlineSearchField
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .pageHeaderTopPadding(8)
-                        .aboveHorizontalScroller()
-                }
-                #endif
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, historyEnabled, !history.entries.isEmpty {
-                    searchHistorySection
-                }
-                if suggestionsEnabled, MusicProviderContext.shared.current.supports(.searchSuggestions) {
-                    keywordChips
-                        .accessibilityElement(children: .contain)
-                        .accessibilityIdentifier("searchKeywordChips")
-                        .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
-                        .accessibilityHidden(searchKeywords.isEmpty)
-                }
-                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
-                    let aggregating = !mode.searchProviders.isEmpty
-                    let model = session.model(aggregating: aggregating)
-                    if aggregating { scopePicker } else { SearchTabPicker(model: model) }
-                    SearchResultsView(model: model, query: searchText,
-                                      merged: aggregating && session.scope == .all ? session : nil,
-                                      providers: mode.searchProviders,
-                                      source: resultsSource(aggregating: aggregating))
-                        .id(aggregating ? session.scope.title : "")
-                        .contentCrossfade(on: session.scope)
-                } else {
-                    // 探索 has no separate 精选 page in any layout: browse here.
-                    ExploreShelves()
-                }
-                PlayerClearanceSpacer()
+                .appTabRootTitleLift()
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .appTabRootTitleLift()
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: scrollToTopToken) { _ in
+                dismissSearchKeyboard()
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        scrollProxy.scrollTo("searchViewTopAnchor", anchor: .top)
+                    }
+                    dismissSearchKeyboard()
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    scrollProxy.scrollTo("searchViewTopAnchor", anchor: .top)
+                    dismissSearchKeyboard()
+                }
+            }
         }
         #if os(iOS)
         .scrollDismissesKeyboard(.interactively)
@@ -796,7 +821,8 @@ private struct SearchResultsView: View {
 
     /// Nothing is known yet: typing and the request itself both show the skeleton.
     private var isPending: Bool {
-        currentEmpty && model.errorMessage == nil && (model.isLoading || !model.loadedTabs.contains(model.tab))
+        if model.tab == .users { return false }
+        return currentEmpty && model.errorMessage == nil && (model.isLoading || !model.loadedTabs.contains(model.tab))
     }
 
     var body: some View {
@@ -868,6 +894,7 @@ private struct SearchResultsView: View {
         case .artists: return model.artists.isEmpty
         case .albums: return model.albums.isEmpty
         case .playlists: return model.playlists.isEmpty
+        case .users: return false
         }
     }
 
@@ -930,6 +957,14 @@ private struct SearchResultsView: View {
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
             }
+            if SettingsManager.shared.enhancedFeaturesEnabled {
+                VStack(alignment: .leading, spacing: HomeLayout.songHeaderSpacing) {
+                    SectionHeader(title: "用户") { model.tab = .users }
+                        .frame(minHeight: HomeLayout.songHeaderHeight)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    SocialUserSearchSection(query: query, compactPreview: true)
+                }
+            }
             if currentEmpty, !model.isLoading {
                 EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
                     .frame(minHeight: 300)
@@ -952,6 +987,8 @@ private struct SearchResultsView: View {
                 playlistCards(model.playlists)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+        case .users:
+            SocialUserSearchSection(query: query, compactPreview: false)
         }
     }
 

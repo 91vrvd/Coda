@@ -27,20 +27,24 @@ struct FeatureControlsPage: View {
         return Self.countEnabledOptIn()
     }
 
-    private func resetAllOptInExtensions() {
-        let defaults = UserDefaults.standard
+    @MainActor
+    static func resetAllOptInExtensions(defaults: UserDefaults = .standard) {
         HostFeature.resetOptInExtensions(in: defaults)
         defaults.set(false, forKey: PlaybackEnhancements.quickQuality)
         defaults.set(false, forKey: PlaybackEnhancements.sizeLabels)
         defaults.set(false, forKey: PlaybackEnhancements.automaticQueries)
         defaults.set(false, forKey: PlaybackEnhancements.recovery)
         defaults.set(false, forKey: PlaybackEnhancements.downloadLyrics)
-        budget.policy.enabled = false
-        budget.policy.automatic = false
-        studio.simpleEqualizer = false
-        settings.showMainWindowAmbientBackground = false
-        defaultsRevision &+= 1
+        StorageBudgetController.shared.policy.enabled = false
+        StorageBudgetController.shared.policy.automatic = false
+        AudioStudioManager.shared.simpleEqualizer = false
+        SettingsManager.shared.showMainWindowAmbientBackground = false
         ToastCenter.shared.show("已关闭全部新增扩展，恢复清爽默认")
+    }
+
+    private func resetAllOptInExtensions() {
+        Self.resetAllOptInExtensions()
+        defaultsRevision &+= 1
     }
 
     var body: some View {
@@ -48,20 +52,29 @@ struct FeatureControlsPage: View {
         let showReset = search.matches("新增扩展 恢复清爽默认 重置 关闭全部")
         let links = Self.links.filter { search.matches($0.terms) }
         SettingsPageForm {
-            Section { SettingsSearchField(placeholder: "搜索开关，如音质、字号", query: $query) }
-            FeatureSwitchSections(search: search)
+            if settings.enhancedFeaturesEnabled {
+                Section {
+                    Text("所有功能开关已按唯一归属整理到「设置」8 大分类中；在设置顶部点「全部展开」或左栏「全部」即可一页查看和修改。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                resetSection
+            } else {
+                Section { SettingsSearchField(placeholder: "搜索开关，如音质、字号", query: $query) }
+                FeatureSwitchSections(search: search)
 
-            if !links.isEmpty {
-                Section("更多设置") {
-                    ForEach(links, id: \.page) { link in
-                        SettingsPageLink(page: link.page, title: link.title, systemImage: link.symbol)
+                if !links.isEmpty {
+                    Section("更多设置") {
+                        ForEach(links, id: \.page) { link in
+                            SettingsPageLink(page: link.page, title: link.title, systemImage: link.symbol)
+                        }
                     }
                 }
-            }
-            if showReset {
-                resetSection
-            } else if links.isEmpty && !FeatureControl.hasMatch(search) {
-                Section { SettingsNoResults() }
+                if showReset {
+                    resetSection
+                } else if links.isEmpty && !FeatureControl.hasMatch(search) {
+                    Section { SettingsNoResults() }
+                }
             }
         }
         .settingsPageTitle("功能开关")
@@ -118,6 +131,7 @@ struct FeatureControlsPage: View {
 /// bindings and dependency callbacks serve both search surfaces.
 struct FeatureSwitchSections: View {
     let search: SettingsSearch
+    var excluding: Set<FeatureControl> = []
     @State private var expanded = Set<String>()
     @EnvironmentObject private var settings: SettingsManager
     @ObservedObject private var studio = AudioStudioManager.shared
@@ -125,6 +139,7 @@ struct FeatureSwitchSections: View {
     @AppStorage(HostFeature.cueImport.key) private var cueImport = false
     @AppStorage(HostFeature.podcastLibrary.key) private var podcasts = true
     @AppStorage(HostFeature.returnToTrack.key) private var recenters = false
+    @AppStorage(HostFeature.playOnSettle.key) private var playOnSettle = false
     @AppStorage(DownloadControlKeys.collectionDownload) private var collectionDownload = true
     @AppStorage(DownloadControlKeys.batchManagement) private var batchManagement = true
 
@@ -136,14 +151,14 @@ struct FeatureSwitchSections: View {
     @AppStorage(PlaybackEnhancements.downloadLyrics) private var downloadLyrics = false
 
     var body: some View {
-        let modes = FeatureControl.modes.filter { search.matches($0.rawValue) }
+        let modes = FeatureControl.modes.filter { !excluding.contains($0) && search.matches($0.rawValue) }
         if !modes.isEmpty {
             Section("运行模式") {
                 ForEach(modes, id: \.self) { item in control(item) }
             }
         }
         ForEach(FeatureControl.groups, id: \.title) { group in
-            let matches = group.items.filter { search.matches($0.rawValue) }
+            let matches = group.items.filter { !excluding.contains($0) && search.matches($0.rawValue) }
             if !matches.isEmpty {
                 Section {
                     if search.isEmpty { disclosure(group) }
@@ -238,8 +253,30 @@ struct FeatureSwitchSections: View {
                 }
             }
         case .recenter:
-            HostSwitch(.returnToTrack, "封面流停留 5 秒回到当前歌", "滑动 Browse 后松手 5 秒自动归位。")
-            HostSwitch(.playOnSettle, "封面墙滑动停稳自动切歌", "关闭后滑动浏览封面墙时不会打断当前播放。")
+            Toggle(isOn: Binding(
+                get: { recenters },
+                set: { SettingsFeatureActions.setCoverFlowReturnToTrack($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("封面流停留 5 秒回到当前歌")
+                    Text("滑动浏览后松手 5 秒自动归位；与「停稳自动切歌」互斥。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+            Toggle(isOn: Binding(
+                get: { playOnSettle },
+                set: { SettingsFeatureActions.setCoverFlowPlayOnSettle($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("封面墙滑动停稳自动切歌")
+                    Text("关闭后滑动浏览封面墙时不会打断当前播放；与「停留 5 秒归位」互斥。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
         #if os(iOS)
         case .resume:
             HostSwitch(.resumeOnReturn, "从后台回来也自动续播", "需开启增强版和「打开应用自动继续播放」。")
@@ -251,17 +288,14 @@ struct FeatureSwitchSections: View {
             HostSwitch(.playlistFiles, "M3U / M3U8 本地歌单导入导出", "同时开启增强版、本地音乐库和本地歌单。")
                 .onChange(of: playlistFiles) { isOn in
                     if isOn {
-                        if !settings.enhancedFeaturesEnabled { settings.enhancedFeaturesEnabled = true }
-                        if !settings.localAudioLibraryEnabled { settings.localAudioLibraryEnabled = true }
-                        if !settings.localPlaylistsEnabled { settings.localPlaylistsEnabled = true }
+                        SettingsFeatureActions.setM3UPlaylistFiles(true, settings: settings)
                     }
                 }
         case .cue:
             HostSwitch(.cueImport, "CUE 单文件无损分轨导入", "同时开启增强版和本地音乐库，保留原文件。")
                 .onChange(of: cueImport) { isOn in
                     if isOn {
-                        if !settings.enhancedFeaturesEnabled { settings.enhancedFeaturesEnabled = true }
-                        if !settings.localAudioLibraryEnabled { settings.localAudioLibraryEnabled = true }
+                        SettingsFeatureActions.setCueImport(true, settings: settings)
                     }
                 }
         case .podcast:

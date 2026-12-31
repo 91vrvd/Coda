@@ -112,22 +112,33 @@ private struct PanelRefreshModifier: ViewModifier {
         "\(key):\(account.offlineScope ?? "pending"):\(phase):\(networkObserver.network.connected):\(revision)"
     }
 
+    static func runBoundedRefresh(timeoutSeconds: TimeInterval = 8.0, _ operation: @escaping @MainActor () async -> Void) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                await operation()
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(1.0, timeoutSeconds) * 1_000_000_000))
+            }
+            await group.next()
+            group.cancelAll()
+        }
+    }
+
     func body(content: Content) -> some View {
         content
-            .refreshable { await action(true) }
+            .refreshable {
+                await Self.runBoundedRefresh(timeoutSeconds: 8.0) {
+                    await action(true)
+                }
+            }
             .onReceive(NotificationCenter.default.publisher(for: .panelDataChanged)) { _ in revision += 1 }
             .task(id: context) {
                 guard phase == .active else { return }
-                repeat {
-                    #if DEBUG
-                    guard await SkeletonLayoutUITestGate.waitIfRequested(key: key) else { return }
-                    #endif
-                    await run()
-                    guard !Task.isCancelled else { return }
-                    guard !networkObserver.network.isKnown || networkObserver.network.connected else { return }
-                    do { try await Task.sleep(nanoseconds: 60_000_000_000) }
-                    catch { return }
-                } while !Task.isCancelled
+                #if DEBUG
+                guard await SkeletonLayoutUITestGate.waitIfRequested(key: key) else { return }
+                #endif
+                await run()
             }
     }
 }

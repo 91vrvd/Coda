@@ -172,6 +172,8 @@ struct AggregateRoamingConfigSheet: View {
     @ObservedObject private var roaming = AggregateRoamingService.shared
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var cloudSync = PlatformCloudSyncManager.shared
+    @ObservedObject private var qishuiTaste = QishuiPlayedMediaStore.shared
 
     @State private var expandedGroups: Set<String> = []
 
@@ -241,6 +243,33 @@ struct AggregateRoamingConfigSheet: View {
                         }
                     }
                     .tint(Theme.accent)
+
+                    Button {
+                        Task {
+                            let summary = await cloudSync.syncAllBidirectional(forcePull: true)
+                            ToastCenter.shared.show(summary)
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.triangle.2.circlepath.circle")
+                                .foregroundStyle(Theme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(cloudSync.isBidirectionalSyncing ? "正在双向同步…" : "双向同步汽水及各平台听歌时长与喜好")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                Text(cloudSync.lastSyncSummary ?? "已记录汽水口味向量 \(qishuiTaste.items.count) 首 · 点击立即拉取红心与时长")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                            if cloudSync.isBidirectionalSyncing {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(cloudSync.isBidirectionalSyncing)
                 }
 
                 Section {

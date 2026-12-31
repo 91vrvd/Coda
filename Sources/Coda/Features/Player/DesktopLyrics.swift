@@ -11,6 +11,7 @@ final class DesktopLyricsController {
     static let shared = DesktopLyricsController()
 
     private var window: NSWindow?
+    private var windowIgnoresMouse = false
     private var observers: [NSObjectProtocol] = []
 
     private init() {}
@@ -18,23 +19,9 @@ final class DesktopLyricsController {
     var isVisible: Bool { window?.isVisible ?? false }
 
     func show() {
+        let locked = SettingsManager.shared.desktopLyricsClickThrough
         if window == nil {
-            let window = KeylessWindow(
-                contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
-            )
-            window.backgroundColor = .clear
-            window.isOpaque = false
-            window.hasShadow = false
-            window.level = .floating
-            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
-            window.sharingType = .none // keep lyrics out of screenshots/recordings
-            window.isReleasedWhenClosed = false
-
-            let host = NSHostingView(rootView: DesktopLyricsSurface())
-            host.layer?.backgroundColor = .clear
-            window.contentView = host
-            self.window = window
-
+            createWindow(locked: locked)
             let center = NotificationCenter.default
             observers.append(center.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification,
@@ -48,9 +35,60 @@ final class DesktopLyricsController {
             ) { [weak self] _ in
                 Task { @MainActor in self?.updateFrame() }
             })
+        } else {
+            applyLockState(locked)
         }
         updateFrame()
         window?.orderFrontRegardless()
+    }
+
+    func applyClickThroughPreference() {
+        guard window != nil else { return }
+        applyLockState(SettingsManager.shared.desktopLyricsClickThrough)
+    }
+
+    private func createWindow(locked: Bool) {
+        let window = KeylessWindow(
+            contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
+        )
+        window.backgroundColor = .clear
+        window.isOpaque = false
+        window.hasShadow = false
+        window.level = .floating
+        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
+        window.sharingType = .none // keep lyrics out of screenshots/recordings
+        window.isReleasedWhenClosed = false
+        // Never explicitly assign `ignoresMouseEvents = false` on a transparent full-screen
+        // NSWindow, or AppKit stops passing clicks through transparent regions.
+        if locked {
+            window.ignoresMouseEvents = true
+        }
+
+        let host = NSHostingView(rootView: DesktopLyricsSurface())
+        host.layer?.backgroundColor = .clear
+        window.contentView = host
+        self.window = window
+        self.windowIgnoresMouse = locked
+    }
+
+    private func tearDownWindow() {
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window = nil
+        windowIgnoresMouse = false
+    }
+
+    private func applyLockState(_ locked: Bool) {
+        guard let existing = window, locked != windowIgnoresMouse else { return }
+        if locked {
+            existing.ignoresMouseEvents = true
+            windowIgnoresMouse = true
+        } else {
+            tearDownWindow()
+            createWindow(locked: false)
+            updateFrame()
+            window?.orderFrontRegardless()
+        }
     }
 
     func hide() {
@@ -59,9 +97,7 @@ final class DesktopLyricsController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
         observers.removeAll()
-        window?.orderOut(nil)
-        window?.contentView = nil
-        window = nil
+        tearDownWindow()
     }
 
     func sync(with enabled: Bool) {

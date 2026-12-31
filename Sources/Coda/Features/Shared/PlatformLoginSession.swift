@@ -180,7 +180,14 @@ final class PlatformLoginSession: ObservableObject {
     }
 
     private func save(_ confirmed: PlatformQRLogin.Confirmed, provider: MusicProvider, login: PlatformQRLogin, addsAccount: Bool) async {
-        RunLog.info(.account, "\(provider.name) 登录成功，\(addsAccount ? "添加账号" : "保存并启用")")
+        let reqID = String(UUID().uuidString.prefix(8))
+        let pluginReady = provider.isAvailable
+        let supportsLibrary = provider.supports(.userPlaylists)
+        let supportsLyrics = provider.supports(.lyrics)
+        RunLog.info(
+            .account,
+            "\(provider.name) 授权已返回（req=\(reqID)，模式=\(addsAccount ? "添加账号" : "设为主账号")，插件可用=\(pluginReady)，歌单能力=\(supportsLibrary)，歌词能力=\(supportsLyrics)）"
+        )
         isSaving = true
         defer { isSaving = false }
         do {
@@ -188,16 +195,27 @@ final class PlatformLoginSession: ObservableObject {
                 let item = try await QRLoginForeground.retrying {
                     try await MusicAccountManager.shared.addAccount(provider: provider, credentials: confirmed.credentials, nickname: confirmed.nickname)
                 }
+                let enabled = AggregateMode.shared.isUsing(item)
+                let baseProvider = AccountStore.shared.provider.rawValue
+                let libraryErr = AggregateMode.shared.libraries[provider]?.error
+                RunLog.info(
+                    .account,
+                    "\(provider.name) 账号保存完成（req=\(reqID)，已启用=\(enabled)，当前主平台=\(baseProvider)，资料库校验=\(libraryErr == nil ? "正常或待同步" : "异常")）"
+                )
                 ToastCenter.shared.show(MusicAccountManager.shared.addedMessage(for: item))
             } else {
                 try await QRLoginForeground.retrying {
                     try await MusicAccountManager.shared.saveAndActivate(provider: provider, credentials: confirmed.credentials, nickname: confirmed.nickname)
                 }
+                RunLog.info(
+                    .account,
+                    "\(provider.name) 账号保存并设为主账号完成（req=\(reqID)，已登录=\(AccountStore.shared.isLoggedIn)）"
+                )
             }
             isFinished = true
         } catch is CancellationError {
         } catch {
-            RunLog.error(.account, "\(provider.name) 登录凭证保存失败：\(RunLog.describe(error))")
+            RunLog.error(.account, "\(provider.name) 登录保存阶段失败（req=\(reqID)，错误类型=\(String(describing: type(of: error)))）：\(RunLog.describe(error))")
             Self.report(error.localizedDescription, on: login)
         }
     }

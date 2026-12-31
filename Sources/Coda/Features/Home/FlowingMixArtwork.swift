@@ -200,9 +200,9 @@ private final class MixCloudsView: PlatformView {
     private var heldTotal: CFTimeInterval = 0
     /// A scroll view around the artwork is moving.
     private var scrolling = false
-    #if os(macOS)
-    /// The card has scrolled completely outside its enclosing clip views.
+    /// The card has scrolled completely outside its enclosing clip views / window.
     private var offscreen = false
+    #if os(macOS)
     private var macScrollObservers: [NSObjectProtocol] = []
     private var macScrollSettle: DispatchWorkItem?
     #else
@@ -303,7 +303,18 @@ private final class MixCloudsView: PlatformView {
     }
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); windowChanged() }
     #else
-    override func layoutSubviews() { super.layoutSubviews(); placeClouds() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeClouds()
+        if let window {
+            let rectInWindow = convert(bounds, to: window)
+            let nowOffscreen = bounds.isEmpty || !window.bounds.intersects(rectInWindow)
+            if nowOffscreen != offscreen {
+                offscreen = nowOffscreen
+                updateFlow()
+            }
+        }
+    }
     override func didMoveToWindow() { super.didMoveToWindow(); windowChanged() }
     #endif
 
@@ -427,6 +438,10 @@ private final class MixCloudsView: PlatformView {
         let settle = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.scrolling = false
+            if let window = self.window {
+                let rectInWindow = self.convert(self.bounds, to: window)
+                self.offscreen = self.bounds.isEmpty || !window.bounds.intersects(rectInWindow)
+            }
             self.updateFlow()
         }
         scrollSettle = settle
@@ -457,7 +472,7 @@ private final class MixCloudsView: PlatformView {
         #if os(macOS)
         let still = scrolling || offscreen || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
         #else
-        let still = scrolling || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
+        let still = scrolling || offscreen || !isTabVisible || !MainWindowVisibility.shared.isVisible || PlayerService.shared.showNowPlaying
         #endif
         // A card that appears mid-scroll starts anyway: holding needs its
         // animations' presentation, or the clouds would jump when it resumes.
@@ -504,11 +519,11 @@ private final class MixCloudsView: PlatformView {
 
     /// Stops the clouds where they are now; `startFlow` resumes from there.
     private func hold() {
-        guard flowing, flowCommitted else { return }
+        guard flowing else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for layer in clouds {
-            if let shown = layer.presentation() {
+            if flowCommitted, let shown = layer.presentation() {
                 layer.position = shown.position
                 layer.transform = shown.transform
             }

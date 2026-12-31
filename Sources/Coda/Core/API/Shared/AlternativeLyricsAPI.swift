@@ -64,10 +64,24 @@ struct LyricsSource: RawRepresentable, Hashable, Codable, Identifiable, Sendable
         return list
     }
 
+    /// Active providers ordered by user preference, excluding sources turned off
+    /// for automatic selection when custom lyrics order is enabled.
+    @MainActor
+    static var autoProviders: [Self] {
+        let settings = SettingsManager.shared
+        guard settings.customLyricsSourceOrderEnabled else { return activeProviders }
+        return settings.resolvedLyricsSources(active: activeProviders)
+            .filter { settings.isLyricsSourceEnabled($0) }
+    }
+
     /// Menu items for the lyrics source picker: automatic, active providers, and any extra source currently selected.
     @MainActor
     static func menuSources(including extra: [Self] = []) -> [Self] {
-        var list = [.automatic] + activeProviders
+        let settings = SettingsManager.shared
+        let ordered = settings.customLyricsSourceOrderEnabled
+            ? settings.resolvedLyricsSources(active: activeProviders)
+            : activeProviders
+        var list = [.automatic] + ordered
         for source in extra where source != .automatic && !list.contains(source) {
             list.append(source)
         }
@@ -104,26 +118,62 @@ extension LyricsSource {
     /// song is only worth saying when the user picked that source; automatic
     /// loads on every track change stay quiet about it.
     func failureToast(for error: Error, userInitiated: Bool, keptLyrics: Bool) -> String? {
-        guard (error as? AlternativeLyricsAPI.Failure) == .noMatch else {
-            return String(localized: "\(title)：\(error.localizedDescription)")
+        if let failure = error as? AlternativeLyricsAPI.Failure {
+            switch failure {
+            case .noMatch:
+                guard userInitiated else { return nil }
+                if self == .automatic { return String(localized: "未找到这首歌的同步歌词") }
+                return keptLyrics
+                    ? String(localized: "\(title)没有这首歌的歌词，已保留当前歌词")
+                    : String(localized: "\(title)没有这首歌的歌词，可尝试其他来源")
+            case .unauthorized:
+                guard userInitiated else { return nil }
+                return String(localized: "\(title)登录已过期或未授权，请重新登录后重试")
+            case .transientFailure, .invalidResponse:
+                guard userInitiated else { return nil }
+                return String(localized: "\(title)：\(failure.localizedDescription)")
+            }
         }
         guard userInitiated else { return nil }
-        if self == .automatic { return String(localized: "未找到这首歌的同步歌词") }
-        return keptLyrics
-            ? String(localized: "\(title)没有这首歌的歌词，已保留当前歌词")
-            : String(localized: "\(title)没有这首歌的歌词，可尝试其他来源")
+        return String(localized: "\(title)：\(error.localizedDescription)")
     }
 }
 
 enum AlternativeLyricsAPI {
-    enum Failure: LocalizedError {
-        case noMatch, invalidResponse
+    enum Failure: LocalizedError, Equatable {
+        case noMatch
+        case invalidResponse
+        case transientFailure
+        case unauthorized
+
         var errorDescription: String? {
             switch self {
             case .noMatch: return "此来源没有找到匹配的同步歌词，请尝试其他来源。"
             case .invalidResponse: return "歌词来源暂时不可用，请稍后重试或切换来源。"
+            case .transientFailure: return "歌词请求超时或网络异常，请稍后重试。"
+            case .unauthorized: return "当前歌词来源登录已过期或未授权，请重新登录后重试。"
             }
         }
+    }
+
+    static func classifyProviderError(_ error: Error) -> Failure {
+        if let failure = error as? Failure {
+            return failure
+        }
+        if let pluginError = error as? PluginError {
+            switch pluginError.code {
+            case "auth-required":
+                return .unauthorized
+            case "not-found":
+                return .noMatch
+            default:
+                return .transientFailure
+            }
+        }
+        if case MusicProviderError.unsupported = error {
+            return .transientFailure
+        }
+        return .transientFailure
     }
 
     /// Reports whether a provider has lyrics for the track once its search
@@ -140,9 +190,12 @@ enum AlternativeLyricsAPI {
                 for (checked, hasLyrics) in cached.checks { await onChecked?(checked, hasLyrics) }
                 return cached.selection
             }
-            let activeProviders = await MainActor.run { LyricsSource.activeProviders }
+            let (autoProviders, honorCustomOrder) = await MainActor.run {
+                (LyricsSource.autoProviders, SettingsManager.shared.customLyricsSourceOrderEnabled)
+            }
             let checks = LyricsSourceChecks()
-            let selection = try await automatic(track: track, providers: activeProviders,
+            let selection = try await automatic(track: track, providers: autoProviders,
+                                                honorPreferredOrder: honorCustomOrder,
                                                 onUpdate: onUpdate, onChecked: { checked, hasLyrics in
                 await checks.record(checked, hasLyrics)
                 await onChecked?(checked, hasLyrics)
@@ -160,6 +213,11 @@ enum AlternativeLyricsAPI {
             try Task.checkCancellation()
             await onChecked?(source, false)
             throw Failure.noMatch
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try Task.checkCancellation()
+            throw classifyProviderError(error)
         }
         try Task.checkCancellation()
         let selection = LyricsMatching.best(results, for: track)
@@ -170,47 +228,91 @@ enum AlternativeLyricsAPI {
 
     /// Each provider runs independently with a deadline. Arrival order does not
     /// affect ranking, and a missing or broken provider cannot discard good hits.
+    /// Only throws `.noMatch` when every queried provider definitively answered
+    /// with no matching lyrics (zero timeouts, network failures, or auth errors).
     static func automatic(track: Track, timeout: TimeInterval = 12,
                           providers: [LyricsSource] = LyricsSource.providers,
+                          honorPreferredOrder: Bool = false,
                           onUpdate: (@Sendable (LyricsSelection) async -> Void)? = nil,
                           onChecked: SourceCheck? = nil,
                           loader: @escaping @Sendable (LyricsSource) async throws -> [LyricsCandidate]) async throws -> LyricsSelection {
-        struct ProviderResult { let source: LyricsSource; let candidates: [LyricsCandidate]? }
-        let results = await withTaskGroup(of: ProviderResult.self) { group in
+        guard !providers.isEmpty else { throw Failure.transientFailure }
+        enum ProviderOutcome: Sendable {
+            case settled([LyricsCandidate])
+            case unauthorized
+            case transient
+        }
+        struct ProviderResult: Sendable {
+            let source: LyricsSource
+            let outcome: ProviderOutcome
+        }
+        let summary = await withTaskGroup(of: ProviderResult.self) { group in
             for source in providers {
                 group.addTask {
-                    // nil: the provider failed or ran out of time.
-                    await withTaskGroup(of: [LyricsCandidate]?.self) { race in
+                    await withTaskGroup(of: ProviderOutcome.self) { race in
                         race.addTask {
-                            do { return try await loader(source) } catch Failure.noMatch { return [] } catch { return nil }
+                            do {
+                                return .settled(try await loader(source))
+                            } catch is CancellationError {
+                                return .transient
+                            } catch Failure.noMatch {
+                                return .settled([])
+                            } catch {
+                                switch classifyProviderError(error) {
+                                case .noMatch: return .settled([])
+                                case .unauthorized: return .unauthorized
+                                case .transientFailure, .invalidResponse: return .transient
+                                }
+                            }
                         }
                         race.addTask {
                             try? await Task.sleep(nanoseconds: UInt64(max(0, timeout) * 1_000_000_000))
-                            return nil
+                            return .transient
                         }
-                        let first = await race.next() ?? nil
+                        let first = await race.next() ?? .transient
                         race.cancelAll()
-                        return ProviderResult(source: source, candidates: first)
+                        return ProviderResult(source: source, outcome: first)
                     }
                 }
             }
             var all: [LyricsCandidate] = []
             var previousSource: LyricsSource?
+            var hadTransientFailure = false
+            var hadUnauthorized = false
+            var settledCount = 0
             for await result in group {
-                guard let candidates = result.candidates else { continue }
-                all.append(contentsOf: candidates)
-                guard !Task.isCancelled else { continue }
-                await onChecked?(result.source, LyricsMatching.best(candidates, for: track) != nil)
-                if let best = LyricsMatching.best(all, for: track), best.source != previousSource {
-                    previousSource = best.source
-                    await onUpdate?(best)
+                switch result.outcome {
+                case .transient:
+                    hadTransientFailure = true
+                case .unauthorized:
+                    hadUnauthorized = true
+                case .settled(let candidates):
+                    settledCount += 1
+                    all.append(contentsOf: candidates)
+                    guard !Task.isCancelled else { continue }
+                    await onChecked?(result.source, LyricsMatching.best(candidates, for: track, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder) != nil)
+                    if let best = LyricsMatching.best(all, for: track, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder), best.source != previousSource {
+                        previousSource = best.source
+                        await onUpdate?(best)
+                    }
                 }
             }
-            return all
+            return (all: all, hadTransientFailure: hadTransientFailure, hadUnauthorized: hadUnauthorized, settledCount: settledCount)
         }
         try Task.checkCancellation()
-        guard let selection = LyricsMatching.best(results, for: track) else { throw Failure.noMatch }
-        return selection
+        if let selection = LyricsMatching.best(summary.all, for: track, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder) {
+            return selection
+        }
+        if summary.hadTransientFailure {
+            throw Failure.transientFailure
+        }
+        if summary.hadUnauthorized {
+            throw Failure.unauthorized
+        }
+        guard summary.settledCount > 0 else {
+            throw Failure.transientFailure
+        }
+        throw Failure.noMatch
     }
 
     static func candidates(track: Track, source: LyricsSource) async throws -> [LyricsCandidate] {
@@ -233,7 +335,7 @@ enum AlternativeLyricsAPI {
                 ownSong: track.provider == provider ? PlatformCatalogStore.shared.song(of: track) : nil
             )
         }
-        guard capabilities.canLyrics else { throw Failure.noMatch }
+        guard capabilities.canLyrics else { throw Failure.transientFailure }
         return try await pluginCandidates(
             track: track,
             provider: provider,
@@ -258,6 +360,8 @@ enum AlternativeLyricsAPI {
         search: @escaping @Sendable (String, Int) async throws -> [ProviderSong],
         fetchLyrics: @escaping @Sendable (ProviderSong) async throws -> LyricResponse?
     ) async throws -> [LyricsCandidate] {
+        var hadTransientError = false
+        var hadUnauthorized = false
         if let ownSong {
             do {
                 if let response = try await fetchLyrics(ownSong),
@@ -267,18 +371,40 @@ enum AlternativeLyricsAPI {
                                             artists: track.artists.map(\.name), album: track.album.name,
                                             duration: track.duration, response: response, matchedByID: true)]
                 }
+            } catch is CancellationError {
+                throw CancellationError()
             } catch {
                 try Task.checkCancellation()
-                guard canSearch else { throw error }
+                switch classifyProviderError(error) {
+                case .noMatch: break
+                case .unauthorized: hadUnauthorized = true
+                case .transientFailure, .invalidResponse: hadTransientError = true
+                }
+                guard canSearch else {
+                    if hadUnauthorized && !hadTransientError { throw Failure.unauthorized }
+                    if hadTransientError { throw Failure.transientFailure }
+                    return []
+                }
             }
         }
 
-        guard canSearch else { return [] }
+        guard canSearch else {
+            if hadUnauthorized && !hadTransientError { throw Failure.unauthorized }
+            if hadTransientError { throw Failure.transientFailure }
+            return []
+        }
         let cleaned = RecordingTitle.searchKeyword(for: track)
         let keyword = cleaned.isEmpty
             ? ([track.name] + track.artists.prefix(1).map(\.name)).joined(separator: " ")
             : cleaned
-        let songs = try await search(keyword, 15)
+        let songs: [ProviderSong]
+        do {
+            songs = try await search(keyword, 15)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw classifyProviderError(error)
+        }
         let matches = await rankedHits(songs, track: track) { song in
             (
                 song.name,
@@ -290,7 +416,20 @@ enum AlternativeLyricsAPI {
         var results: [LyricsCandidate] = []
         for song in matches.prefix(3) {
             try Task.checkCancellation()
-            guard let response = try? await fetchLyrics(song),
+            let response: LyricResponse?
+            do {
+                response = try await fetchLyrics(song)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                switch classifyProviderError(error) {
+                case .noMatch: break
+                case .unauthorized: hadUnauthorized = true
+                case .transientFailure, .invalidResponse: hadTransientError = true
+                }
+                continue
+            }
+            guard let response,
                   response.nolyric != true,
                   let candidate = makeCandidate(
                       source: source,
@@ -303,6 +442,10 @@ enum AlternativeLyricsAPI {
                       track: track
                   ) else { continue }
             results.append(candidate)
+        }
+        if results.isEmpty {
+            if hadTransientError { throw Failure.transientFailure }
+            if hadUnauthorized { throw Failure.unauthorized }
         }
         return results
     }

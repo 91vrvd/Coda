@@ -1,4 +1,30 @@
+import Combine
 import SwiftUI
+
+/// Focused settings slice for `LibraryView` so unrelated writes (EQ, Bluetooth,
+/// lyrics, etc.) never trigger a full diff of 100+ playlists on the Library tab.
+@MainActor
+private final class LibraryChromeSettings: ObservableObject {
+    static let shared = LibraryChromeSettings()
+
+    @Published private(set) var enhancedFeaturesEnabled: Bool
+    @Published private(set) var socialDiscoveryEnabled: Bool
+    @Published private(set) var localAudioLibraryEnabled: Bool
+    @Published private(set) var localPlaylistsEnabled: Bool
+
+    private init() {
+        let s = SettingsManager.shared
+        enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
+        socialDiscoveryEnabled = s.socialDiscoveryEnabled
+        localAudioLibraryEnabled = s.localAudioLibraryEnabled
+        localPlaylistsEnabled = s.localPlaylistsEnabled
+
+        s.$enhancedFeaturesEnabled.removeDuplicates().assign(to: &$enhancedFeaturesEnabled)
+        s.$socialDiscoveryEnabled.removeDuplicates().assign(to: &$socialDiscoveryEnabled)
+        s.$localAudioLibraryEnabled.removeDuplicates().assign(to: &$localAudioLibraryEnabled)
+        s.$localPlaylistsEnabled.removeDuplicates().assign(to: &$localPlaylistsEnabled)
+    }
+}
 
 // The same library page is used by phone tabs and compact windows.
 
@@ -7,7 +33,7 @@ struct LibraryView: View {
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var librarySettings = LibraryChromeSettings.shared
     @State private var showSettings = false
     @State private var showLibraryVisibility = false
     @AppStorage(HostFeature.podcastLibrary.key) private var podcastsEnabled = true
@@ -19,7 +45,9 @@ struct LibraryView: View {
         libraryPage
         .textCase(nil)
         .appTabRootNavigationTitle(String(localized: "音乐库"))
-        .panelRefresh(key: "ios-library:\(account.sessionRevision):\(account.libraryRevision):\(SidebarResources.playbackRevision)") { force in
+        // Do NOT include `account.libraryRevision` in the key: finishing a refresh increments
+        // `libraryRevision`, which previously cancelled & re-triggered the refresh task itself.
+        .panelRefresh(key: "ios-library:\(account.sessionRevision):\(SidebarResources.playbackRevision)") { force in
             async let saved: Void = AggregateCollections.shared.refresh(force: force)
             await refresh(force: force)
             await saved
@@ -41,25 +69,13 @@ struct LibraryView: View {
             }
         }
         .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                SettingsView()
-                    .navigationTitle("设置")
-                    .navigationDestination(for: Destination.self) { destination in
-                        // Settings only links to its own pages; the rest goes through openDestination below.
-                        if case .settings(let page) = destination { SettingsPageView(page: page) }
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") {
-                                showSettings = false
-                            }
-                        }
-                    }
-            }
-            .modifier(SettingsDestinationRouting { destination in
-                showSettings = false
-                openDestination(destination)
-            })
+            SettingsSheetHost(
+                onDismiss: { showSettings = false },
+                onExternalDestination: { destination in
+                    showSettings = false
+                    openDestination(destination)
+                }
+            )
             .onReceive(NotificationCenter.default.publisher(for: .codaDismissSettingsForBackgroundAdjust)) { _ in
                 showSettings = false
             }
@@ -91,10 +107,14 @@ struct LibraryView: View {
                 accountHeader
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
-                LocalAudioLibrarySection()
-                    .padding(.horizontal, phoneLayout.contentInset)
-                LocalPlaylistsLibrarySection()
-                    .padding(.horizontal, phoneLayout.contentInset)
+                if librarySettings.localAudioLibraryEnabled {
+                    LocalAudioLibrarySection()
+                        .padding(.horizontal, phoneLayout.contentInset)
+                }
+                if librarySettings.localPlaylistsEnabled {
+                    LocalPlaylistsLibrarySection()
+                        .padding(.horizontal, phoneLayout.contentInset)
+                }
                 LocalFavoritesLibrarySection()
                     .padding(.horizontal, phoneLayout.contentInset)
                 if !aggregate.providers.isEmpty { AggregateLibrarySections() }
@@ -144,6 +164,11 @@ struct LibraryView: View {
         extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") {
             openPhoneShortcut(.listeningReport, requiresLogin: false)
         })
+        if librarySettings.enhancedFeaturesEnabled && librarySettings.socialDiscoveryEnabled {
+            extras.append(LibraryShortcut(title: String(localized: "动态与关注"), icon: "sparkles.rectangle.stack") {
+                openPhoneShortcut(.socialFeed, requiresLogin: false)
+            })
+        }
         extras.append(LibraryShortcut(title: String(localized: "管理歌单与分区显示"), icon: "eye") {
             showLibraryVisibility = true
         })
@@ -158,6 +183,29 @@ struct LibraryView: View {
 /// iOS 26 TabView then reconfigured itself on every pass, swapping in a new,
 /// still empty mini player accessory, so opening the player found no zoom
 /// source and grew it out of the middle of the screen.
+struct SettingsSheetHost: View {
+    let onDismiss: () -> Void
+    let onExternalDestination: (Destination) -> Void
+
+    var body: some View {
+        NavigationStack {
+            SettingsView()
+                .navigationTitle("设置")
+                .navigationDestination(for: Destination.self) { destination in
+                    if case .settings(let page) = destination {
+                        SettingsPageView(page: page)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成", action: onDismiss)
+                    }
+                }
+        }
+        .modifier(SettingsDestinationRouting(handler: onExternalDestination))
+    }
+}
+
 private struct SettingsDestinationRouting: ViewModifier {
     let handler: (Destination) -> Void
     @State private var router = DestinationRouter()

@@ -1,4 +1,5 @@
 import SwiftUI
+import Intents
 import CodaCore
 
 @main
@@ -21,6 +22,8 @@ struct CodaIOSApp: App {
                         SiriPlaybackBridge.shared.openNowPlayingIfActive()
                     } else if host == "listen-together" {
                         ListenTogetherService.shared.handleInviteURL(url)
+                    } else if host == "settings" {
+                        NotificationCenter.default.post(name: Notification.Name("Coda.showSettings"), object: nil)
                     }
                 }
         }
@@ -31,6 +34,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         RunLog.recordLaunch()
+        CodaMemoryPressure.installObservers()
         // Defer hardware/scene observers past `didFinishLaunching` so sandboxed containers
         // (e.g. zContainer / LiveContainer on iOS 16–27) finish hooking UIWindowScene before activation.
         DispatchQueue.main.async {
@@ -46,8 +50,16 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
             }
             #endif
             WidgetSyncBridge.shared.start()
+            ControlCenterMediaSuggestionService.shared.start()
         }
         return true
+    }
+
+    func application(_ application: UIApplication, handlerFor intent: INIntent) -> Any? {
+        if intent is INPlayMediaIntent {
+            return PlayMediaIntentHandler()
+        }
+        return nil
     }
 
     func application(_ application: UIApplication,

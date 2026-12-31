@@ -4,7 +4,22 @@ struct DailySongsView: View {
     @ObservedObject private var resource = SidebarResources.daily
     @State private var filter = ""
     @AppStorage("sort.dailySongs") private var sort: MusicLibrarySort = .original
+    @State private var temporaryAlphabetSort = false
     private var trackLayout = MusicLibraryTrackLayout()
+
+    private var effectiveSort: MusicLibrarySort {
+        temporaryAlphabetSort ? .song : sort
+    }
+
+    private var sortBinding: Binding<MusicLibrarySort> {
+        Binding(
+            get: { effectiveSort },
+            set: { newValue in
+                temporaryAlphabetSort = false
+                sort = newValue
+            }
+        )
+    }
     @State private var replacements: [Int: Track] = [:]
     private var tracks: [Track] { resource.value.map { replacements[$0.id] ?? $0 } }
     private var pageTitle: String { account.provider.dailySongsTitle }
@@ -21,8 +36,8 @@ struct DailySongsView: View {
     @EnvironmentObject private var account: AccountStore
 
     var body: some View {
-        let displayed = isLoading || errorMessage != nil ? [] : sort.tracks(tracks, matching: filter)
-        SongCollectionSplitPage {
+        let displayed = isLoading || errorMessage != nil ? [] : effectiveSort.tracks(tracks, matching: filter)
+        SongCollectionSplitPage(alphabetIndex: effectiveSort.alphabetIndexData(for: displayed, filter: filter), onRequestAlphabetSort: { temporaryAlphabetSort = true }) {
             if isLoading {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
             } else {
@@ -126,13 +141,16 @@ struct DailySongsView: View {
     @ViewBuilder
     private var dailyMoreMenuItems: some View {
         Menu {
-            Picker("排序方式", selection: $sort) {
+            Picker("排序方式", selection: sortBinding) {
                 ForEach(MusicLibrarySort.allCases, id: \.self) { order in
                     Text(LocalizedStringKey(order.rawValue)).tag(order)
                 }
             }
             .pickerStyle(.inline)
             .labelsHidden()
+            if SettingsManager.shared.alphabetIndexBarEnabled {
+                Section("点击右侧 A-Z 索引可快速定位（默认顺序下自动按歌曲名排序）") {}
+            }
         } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
         DownloadCollectionButton(tracks: tracks, owner: "daily:\(SidebarResources.dailyPeriod())",
                                  name: pageTitle,

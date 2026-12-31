@@ -74,9 +74,11 @@ actor ImageCache {
     /// Surface local pixels before waiting for a larger version. The returned
     /// image still prefers the requested resolution, including after reconnect.
     func image(for url: URL, onCachedImage: CachedImageHandler? = nil) async -> PlatformImage? {
+        if url.isLikedPlaylistCover {
+            return await image(for: url.removingLikedPlaylistCoverMarker, onCachedImage: onCachedImage)
+        }
         if let cached = cachedImage(for: url) { return cached }
         guard !Task.isCancelled else { return nil }
-        if url.isLikedPlaylistCover { return await likedPlaylistCover(for: url, onCachedImage: onCachedImage) }
         let key = url.absoluteString
         let sourceURL = url.imageSourceURL
         let requestGeneration = generation
@@ -415,6 +417,10 @@ actor ImageCache {
 
     /// Existing views may finish loading their image, but requests started
     /// before the clear cannot refill either disk or memory caches afterwards.
+    func clearMemory() {
+        memory.removeAllObjects()
+    }
+
     func clear() throws {
         generation += 1
         diskBytes = 0
@@ -432,8 +438,9 @@ actor ImageCache {
     /// thread-safe). Returns nil unless the image is resident in memory; use
     /// `image(for:)` for disk/network loads.
     nonisolated func cachedImage(for url: URL) -> PlatformImage? {
+        let lookup = url.isLikedPlaylistCover ? url.removingLikedPlaylistCoverMarker : url
         // Hashing is only necessary for disk filenames, not hot row lookups.
-        guard let entry = memory.object(forKey: url.absoluteString as NSString), isFresh(entry.fetchedAt) else { return nil }
+        guard let entry = memory.object(forKey: lookup.absoluteString as NSString), isFresh(entry.fetchedAt) else { return nil }
         return entry.image
     }
 
@@ -464,6 +471,34 @@ struct CachedImageState {
         self.image = image
     }
 }
+
+#if os(iOS)
+import UIKit
+
+public enum CodaMemoryPressure {
+    @MainActor private static var installed = false
+
+    @MainActor public static func installObservers() {
+        guard !installed else { return }
+        installed = true
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { await ImageCache.shared.clearMemory() }
+            RunLog.info(.performance, "收到系统内存告警，已清理内存图片缓存")
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { await ImageCache.shared.clearMemory() }
+        }
+    }
+}
+#endif
 
 /// AsyncImage replacement backed by `ImageCache`, with a crossfade reveal.
 struct CachedAsyncImage<Placeholder: View>: View {

@@ -182,7 +182,7 @@ final class SourceRepositorySubscriptions: ObservableObject {
         if let data = defaults.data(forKey: key),
            let saved = try? JSONDecoder().decode([Repository].self, from: data) {
             repositories = saved
-        } else { repositories = [] }
+        } else { repositories = [Repository(id: "pdone/lx-music-source")] }
         autoUpdateEnabled = defaults.object(forKey: autoUpdateEnabledKey) as? Bool ?? false
         let storedHours = defaults.integer(forKey: autoUpdateIntervalKey)
         autoUpdateInterval = AutoUpdateInterval(rawValue: storedHours) ?? .daily

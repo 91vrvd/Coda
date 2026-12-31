@@ -36,12 +36,11 @@ struct RecordingTitle: Hashable, Sendable {
         }
         if depth > 0 { outside += current }
         // "Title - Live", "Title – 电影《X》插曲": a spaced dash starts a suffix.
-        if let dash = outside.range(of: #"\s+[-–—－]\s+"#, options: .regularExpression) {
+        if let dash = Self.firstRange(of: Self.dashSuffixRegex, in: outside) {
             segments.append(String(outside[dash.upperBound...]))
             outside = String(outside[..<dash.lowerBound])
         }
-        if let feat = outside.range(of: #"\s+(feat\.?|ft\.?|featuring)\s+"#,
-                                    options: [.regularExpression, .caseInsensitive]) {
+        if let feat = Self.firstRange(of: Self.featSuffixRegex, in: outside) {
             segments.append(String(outside[feat.lowerBound...]))
             outside = String(outside[..<feat.lowerBound])
         }
@@ -63,6 +62,16 @@ struct RecordingTitle: Hashable, Sendable {
 
     private static let openers: Set<Character> = ["(", "（", "[", "【", "〔"]
     private static let closers: Set<Character> = [")", "）", "]", "】", "〕"]
+
+    private static let dashSuffixRegex = try! NSRegularExpression(pattern: #"\s+[-–—－]\s+"#)
+    private static let featSuffixRegex = try! NSRegularExpression(pattern: #"\s+(feat\.?|ft\.?|featuring)\s+"#, options: [.caseInsensitive])
+    private static let bracketStripRegex = try! NSRegularExpression(pattern: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#)
+
+    private static func firstRange(of regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: range) else { return nil }
+        return Range(match.range, in: text)
+    }
 
     /// Tags that name a different recording or arrangement, and so different
     /// lyric timing or none at all. Remaster and similar labels are absent on
@@ -92,10 +101,15 @@ struct RecordingTitle: Hashable, Sendable {
         ("lang:ko", #"韩语版|韓語版|韩文版|korean\s*ver"#),
     ]
 
+    private static let compiledTagPatterns: [(tag: String, regex: NSRegularExpression)] = tagPatterns.map {
+        (tag: $0.tag, regex: try! NSRegularExpression(pattern: $0.pattern))
+    }
+
     static func versionTags(in segment: String) -> Set<String> {
         let text = segment.lowercased()
-        return Set(tagPatterns.compactMap { item in
-            text.range(of: item.pattern, options: .regularExpression) == nil ? nil : item.tag
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        return Set(compiledTagPatterns.compactMap { item in
+            item.regex.firstMatch(in: text, range: range) == nil ? nil : item.tag
         })
     }
 
@@ -103,9 +117,10 @@ struct RecordingTitle: Hashable, Sendable {
     /// "Summer 久石让" but nothing for "Summer 久石譲"): the title without
     /// brackets and the artists in Chinese script.
     static func searchKeyword(for track: Track) -> String {
-        var title = track.name.replacingOccurrences(of: #"[(（\[【〔][^)）\]】〕]*[)）\]】〕]"#, with: " ",
-                                                    options: .regularExpression)
-        if let dash = title.range(of: #"\s+[-–—－]\s+"#, options: .regularExpression) {
+        let raw = track.name
+        let fullRange = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+        var title = bracketStripRegex.stringByReplacingMatches(in: raw, range: fullRange, withTemplate: " ")
+        if let dash = firstRange(of: dashSuffixRegex, in: title) {
             title = String(title[..<dash.lowerBound])
         }
         title = title.trimmingCharacters(in: .whitespaces)

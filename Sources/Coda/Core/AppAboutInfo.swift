@@ -34,7 +34,7 @@ struct AppAboutInfo {
     static let customAccountHandle = "91vrvd"
     static let customRepositorySlug = "91vrvd/Coda"
     static let fixedGitHubWatermark = "GitHub:\(customAccountHandle)"
-    static let customEditionBadge = "91vrvd Studio 开源版"
+    static let customEditionBadge = "91vrvd 定制版"
     var developerWithCustomAccount: String { "\(developer) · \(Self.customAccountHandle)" }
     var customWebsiteURL: URL? { URL(string: "https://github.com/\(Self.customAccountHandle)") }
     var customRepositoryURL: URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)") }
@@ -91,7 +91,7 @@ struct AppAboutInfo {
         ]
     }
 
-    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(Self.customRepositorySlug)/blob/main/\(path)") }
+    func fileURL(_ path: String) -> URL? { URL(string: "https://github.com/\(repository)/blob/main/\(path)") }
 
     static func pagesURL(for repository: String) -> URL? {
         let parts = repository.split(separator: "/")

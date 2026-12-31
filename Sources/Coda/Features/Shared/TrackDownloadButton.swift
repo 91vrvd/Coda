@@ -17,7 +17,7 @@ struct TrackDownloadButton: View {
         self.track = track
         self.isVisible = isVisible
         self.showsCompleted = showsCompleted
-        _state = ObservedObject(wrappedValue: state ?? DownloadManager.shared.trackState(for: track.id))
+        _state = ObservedObject(wrappedValue: state ?? DownloadManager.shared.trackState(for: track))
     }
 
     private var showsControl: Bool {

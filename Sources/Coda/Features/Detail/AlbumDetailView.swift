@@ -145,7 +145,7 @@ struct AlbumDetailView: View {
     private var onlineContent: some View {
         Group {
             if let album {
-                SongCollectionSplitPage {
+                SongCollectionSplitPage(alphabetIndex: AlphabetIndexData.fromTracks(displayedTracks, filter: filter)) {
                     albumHeader(album)
                 } content: {
                     if !tracks.isEmpty {

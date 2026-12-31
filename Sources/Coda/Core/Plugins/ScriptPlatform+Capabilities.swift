@@ -53,17 +53,14 @@ extension ScriptPlatform: PlatformSongCatalog {
         try store.catalogPlaylist(id)
     }
 
-    /// The catalog's songs; those known by their ID alone or missing/expired
-    /// cover art are read from the plugin (`songs@1.getSongs`). One it cannot read stays as it is.
+    /// The catalog's songs; those known by their ID alone or carrying an expired
+    /// ByteDance cover URL are read from the plugin (`songs@1.getSongs`). One it cannot read stays as it is.
     func songDetails(ids: [Int]) async throws -> SongDetailPage {
         var songs = try ids.map { try store.song($0) }
         let needsRefresh = songs.indices.filter { index in
             let song = songs[index]
             if song.name.isEmpty { return true }
-            guard let cover = song.coverURL, !cover.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return true
-            }
-            return cover.isExpiredByteDanceImageURL
+            return song.coverURL?.isExpiredByteDanceImageURL == true
         }
         if has("songs@1", "getSongs") {
             for start in stride(from: 0, to: needsRefresh.count, by: 500) {
@@ -73,7 +70,9 @@ extension ScriptPlatform: PlatformSongCatalog {
                     let found = Dictionary(PluginModels.songs(value, provider: provider).map { ($0.platformHandle, $0) }) { first, _ in first }
                     for index in chunk {
                         if let song = found[songs[index].platformHandle] {
-                            if songs[index].name.isEmpty || !song.name.isEmpty {
+                            if songs[index].name.isEmpty {
+                                songs[index] = song
+                            } else if let cover = song.coverURL, !cover.isExpiredByteDanceImageURL, !song.name.isEmpty {
                                 songs[index] = song
                             }
                         }
@@ -541,6 +540,11 @@ final class ScriptPlayReporter: PlatformPlayReporter {
         // Only send real heard seconds (skip accidental <5s clicks).
         guard heardSeconds >= PlatformCloudSyncManager.minimumScrobbleSeconds else { return }
 
+        // Always persist real Qishui duration/taste vector locally so Home feeds & Roaming stay warm.
+        if provider == .qishui {
+            QishuiPlayedMediaStore.shared.record(track, position: effectiveProgress)
+        }
+
         let prev = pendingTask
         pendingTask = Task { @MainActor in
             await prev?.value
@@ -591,6 +595,24 @@ final class ScriptPlayReporter: PlatformPlayReporter {
                     heardSeconds: heardSeconds,
                     completed: completed
                 )
+            } else if provider == .qishui, let logging = platform as any MusicPlatform as? any PlatformRecentPlayLogging,
+                      let entry = logging.recentPlay(of: track) {
+                do {
+                    try await entry.send()
+                    PlatformCloudSyncManager.shared.recordUploadSuccess(provider: .qishui)
+                } catch {
+                    let msg = error.localizedDescription
+                    PlatformCloudSyncManager.shared.recordUploadFailure(provider: .qishui, message: msg)
+                    if let uid = accountUID, !uid.isEmpty {
+                        PlatformCloudSyncManager.shared.enqueueRecentPlay(
+                            provider: .qishui,
+                            accountUserID: uid,
+                            trackID: track.id,
+                            trackName: track.name,
+                            lastError: msg
+                        )
+                    }
+                }
             }
         }
     }

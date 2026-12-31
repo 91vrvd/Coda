@@ -9,7 +9,7 @@ import Foundation
 
 @MainActor
 final class SyncService: ObservableObject {
-    static let shared = SyncService(defaults: .standard, accounts: .accounts { .shared }, plugins: .plugins { .shared })
+    static let shared = SyncService(defaults: .standard, accounts: .accounts { .shared }, plugins: .plugins { .shared }, social: .socialFollows { .shared })
 
     @Published private(set) var enabled: Bool
     @Published private(set) var sessions: [SyncRecord<PlaybackCheckpoint>] = []
@@ -38,6 +38,7 @@ final class SyncService: ObservableObject {
     private let preferencesSync: PreferencesSync
     private let accountSync: CollectionSync<SyncedAccount>
     private let pluginSync: CollectionSync<SyncedPlugin>
+    private let socialSync: CollectionSync<SyncedSocialFollow>
     private var lastPublishedPlayback: PlaybackSession?
     private var hasPublishedPlayback = false
     private var subscriptions: Set<AnyCancellable> = []
@@ -74,6 +75,7 @@ final class SyncService: ObservableObject {
         defaults: UserDefaults,
         accounts: SyncSource<SyncedAccount> = .empty,
         plugins: SyncSource<SyncedPlugin> = .empty,
+        social: SyncSource<SyncedSocialFollow> = .empty,
         deviceIdentity: @escaping @Sendable () async throws -> UUID = {
             try await SyncDeviceIdentity.load()
         },
@@ -87,6 +89,7 @@ final class SyncService: ObservableObject {
         self.defaults = defaults
         accountSync = CollectionSync(domain: .accounts, source: accounts, defaults: defaults)
         pluginSync = CollectionSync(domain: .plugins, source: plugins, defaults: defaults)
+        socialSync = CollectionSync(domain: .social, source: social, defaults: defaults)
         includesAccounts = defaults.object(forKey: Keys.includesAccounts) as? Bool ?? true
         includesPlugins = defaults.object(forKey: Keys.includesPlugins) as? Bool ?? true
         lastSyncedAt = defaults.object(forKey: Keys.lastSynced) as? Date
@@ -162,6 +165,9 @@ final class SyncService: ObservableObject {
             plugins.$indexes.map { _ in () }.eraseToAnyPublisher(),
         ]).dropFirst(3).sink { [weak self] in
             self?.scheduleSync(SyncRequest(publicationDomains: [.plugins]))
+        }.store(in: &subscriptions)
+        SocialFollowStore.shared.$follows.dropFirst().sink { [weak self] _ in
+            self?.scheduleSync(SyncRequest(publicationDomains: [.social]))
         }.store(in: &subscriptions)
         guard enabled else { return }
         if await disconnectChangedIdentity() { return }
@@ -317,6 +323,10 @@ final class SyncService: ObservableObject {
 
     /// The user signed out or uninstalled something here; the other devices
     /// follow. Kept until published, also while the folder is unavailable.
+    func recordSocialRemoval(_ id: String) {
+        recordRemoval(id, from: .social)
+    }
+
     func recordRemoval(_ id: String, from domain: SyncRepository.Domain) {
         guard enabled else { return }
         switch domain {
@@ -326,6 +336,8 @@ final class SyncService: ObservableObject {
         case .plugins:
             guard includesPlugins else { return }
             pluginSync.recordRemoval(id)
+        case .social:
+            socialSync.recordRemoval(id)
         case .playback, .preferences: return
         }
         scheduleSync(SyncRequest(publicationDomains: [domain]))
@@ -358,6 +370,7 @@ final class SyncService: ObservableObject {
             self.preferencesSync.forcePublication()
             self.pluginSync.forcePublication()
             self.accountSync.forcePublication()
+            self.socialSync.forcePublication()
             await self.synchronizeNow(refreshing: [])
         }
     }
@@ -507,6 +520,10 @@ final class SyncService: ObservableObject {
                         repository: repository, connectionID: connectionID, clock: clock)
                 case .accounts:
                     try await accountSync.synchronize(
+                        reading: request.refreshDomains.contains(domain),
+                        repository: repository, connectionID: connectionID, clock: clock)
+                case .social:
+                    try await socialSync.synchronize(
                         reading: request.refreshDomains.contains(domain),
                         repository: repository, connectionID: connectionID, clock: clock)
                 }

@@ -204,7 +204,32 @@ enum RemoteAnnouncementPolicy {
            compareVersions(currentVersion, maxV) > 0 {
             return false
         }
+        // Automatically suppress stale release announcements whose badge/title announces
+        // an older version than the installed build (e.g. v1.7.3 notice on v1.7.4).
+        if (announcement.maxVersion?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true),
+           let announcedVer = extractReleaseAnnouncementVersion(badge: announcement.badge, title: trimmedTitle),
+           compareVersions(currentVersion, announcedVer) > 0 {
+            return false
+        }
         return true
+    }
+
+    static func extractReleaseAnnouncementVersion(badge: String?, title: String) -> String? {
+        let b = badge?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let combined = "\(b) \(title)"
+        guard combined.contains("新版本") || combined.contains("发布") || combined.lowercased().contains("release") else {
+            return nil
+        }
+        let pattern = #"[vV]?(\d+\.\d+(?:\.\d+)?)"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        for source in [b, title] where !source.isEmpty {
+            let range = NSRange(source.startIndex..., in: source)
+            if let match = regex.firstMatch(in: source, range: range),
+               let vRange = Range(match.range(at: 1), in: source) {
+                return String(source[vRange])
+            }
+        }
+        return nil
     }
 
     static func parseISO8601(_ raw: String) -> Date? {

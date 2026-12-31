@@ -76,7 +76,7 @@ enum FeatureControl: String, CaseIterable {
         ]
     }()
 
-    static func hasMatch(_ search: SettingsSearch) -> Bool {
-        allCases.contains { search.matches($0.rawValue) }
+    static func hasMatch(_ search: SettingsSearch, excluding: Set<FeatureControl> = []) -> Bool {
+        allCases.contains { !excluding.contains($0) && search.matches($0.rawValue) }
     }
 }

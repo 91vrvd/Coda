@@ -75,7 +75,9 @@ struct InAppVolumeControlBar: View {
                 Text("\(Int((player.volume * 100).rounded()))%")
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(buttonTint.opacity(0.85))
-                    .frame(minWidth: 34, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 38, alignment: .trailing)
             }
         }
     }
@@ -309,7 +311,9 @@ struct IOSSystemVolumeSlider: View {
                 Text("\(Int((volume.fraction * 100).rounded()))%")
                     .font(.caption.monospacedDigit().weight(.medium))
                     .foregroundStyle(.white.opacity(0.85))
-                    .frame(minWidth: 34, alignment: .trailing)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 38, alignment: .trailing)
             }
         }
     }

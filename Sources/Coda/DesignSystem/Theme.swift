@@ -200,9 +200,9 @@ enum AppAnimation {
     enum PageSwitch {
         #if os(macOS)
         static let fades = true
-        static let duration: Double = 0.28
-        static var animation: Animation { .easeInOut(duration: duration) }
-        static var timing: CAMediaTimingFunction { CAMediaTimingFunction(name: .easeInEaseOut) }
+        static let duration: Double = 0.16
+        static var animation: Animation { .easeOut(duration: duration) }
+        static var timing: CAMediaTimingFunction { CAMediaTimingFunction(name: .easeOut) }
         #else
         static let fades = false
         static let duration: Double = PageSlide.duration

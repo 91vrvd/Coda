@@ -259,6 +259,24 @@ struct MainWindow: View {
                         backgroundColorScheme: resolvedScheme)
                         .environmentObject(artworkStore)
                         .background(ArrowCursorOverride())
+                        .onAppear {
+                            DesktopFullScreenPlayerWindowController.shared.openFromMainWindow = {
+                                DesktopFullScreenPlayerWindowController.shared.enter(
+                                    artworkStore: artworkStore,
+                                    colorScheme: resolvedScheme,
+                                    onOpenDestination: openDestination
+                                )
+                            }
+                        }
+                        .onChange(of: resolvedScheme) { nextScheme in
+                            DesktopFullScreenPlayerWindowController.shared.openFromMainWindow = {
+                                DesktopFullScreenPlayerWindowController.shared.enter(
+                                    artworkStore: artworkStore,
+                                    colorScheme: nextScheme,
+                                    onOpenDestination: openDestination
+                                )
+                            }
+                        }
                         .modifier(ToastOverlay(topPadding: 12))
                 }
                 .ignoresSafeArea(.container)
@@ -844,7 +862,12 @@ struct MainWindow: View {
         func settle() {
             slideCount += 1
             let count = slideCount
-            DispatchQueue.main.asyncAfter(deadline: .now() + AppAnimation.PageSwitch.duration + 0.3) {
+            #if os(macOS)
+            let cleanupPadding: Double = 0.08
+            #else
+            let cleanupPadding: Double = 0.3
+            #endif
+            DispatchQueue.main.asyncAfter(deadline: .now() + AppAnimation.PageSwitch.duration + cleanupPadding) {
                 guard count == slideCount else { return }
                 leavingTab = nil
                 leavingTabCoveredByCoverFlow = false
@@ -874,6 +897,8 @@ struct MainWindow: View {
                 pushOnActiveTab(.playlist(id))
             case .daily:
                 pushOnActiveTab(.daily)
+            case .social:
+                pushOnActiveTab(.socialFeed)
             case .likedSongs, .settings, .fm:
                 pushOnActiveTab(destination)
             }
@@ -1278,6 +1303,8 @@ struct SidebarDestinationView: View {
         case .search:
             // 探索 (search plus the 精选 shelves) lives in the detail column on both Mac and iPad.
             SearchView(query: "", focusRequested: searchFocusRequested).id(account.sessionRevision)
+        case .social:
+            SocialFeedView()
         case .likedSongs:
             if account.likedSongsPlaylist != nil || !AggregateMode.shared.providers.isEmpty {
                 LikedSongsView()

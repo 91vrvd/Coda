@@ -124,7 +124,9 @@ final class MergedCollectionStore: ObservableObject {
     private static let persistenceQueue = DispatchQueue(label: "wow.caicai.coda.merged-collection.io", qos: .utility)
 
     private static let maxTracksPerPlaylist = 2_000
-    private static let autoSyncCooldownSeconds: TimeInterval = 20
+    private static let autoSyncCooldownSeconds: TimeInterval = 90
+    private var debouncedRebuildTask: Task<Void, Never>?
+    private var rebuildGeneration = 0
 
     private struct CachedMergedArchive: Codable {
         let savedAt: Date
@@ -401,8 +403,8 @@ final class MergedCollectionStore: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.rebuildMergedTracksFromCache()
-                self.scheduleAutoSync(force: false, delayNanoseconds: 900_000_000)
+                self.scheduleRebuildFromCache()
+                self.scheduleAutoSync(force: false, delayNanoseconds: 1_500_000_000)
             }
             .store(in: &cancellables)
 
@@ -410,8 +412,8 @@ final class MergedCollectionStore: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.rebuildMergedTracksFromCache()
-                self.scheduleAutoSync(force: false, delayNanoseconds: 900_000_000)
+                self.scheduleRebuildFromCache()
+                self.scheduleAutoSync(force: false, delayNanoseconds: 1_500_000_000)
             }
             .store(in: &cancellables)
 
@@ -419,8 +421,8 @@ final class MergedCollectionStore: ObservableObject {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self else { return }
-                self.rebuildMergedTracksFromCache()
-                self.scheduleAutoSync(force: true, delayNanoseconds: 600_000_000)
+                self.scheduleRebuildFromCache()
+                self.scheduleAutoSync(force: true, delayNanoseconds: 800_000_000)
             }
             .store(in: &cancellables)
 
@@ -619,6 +621,17 @@ final class MergedCollectionStore: ObservableObject {
 
     // MARK: - Pure Merging, Deduplication & Ordering
 
+    private func scheduleRebuildFromCache(delayNanoseconds: UInt64 = 300_000_000) {
+        debouncedRebuildTask?.cancel()
+        debouncedRebuildTask = Task { @MainActor [weak self] in
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.rebuildMergedTracksFromCache()
+        }
+    }
+
     private func rebuildMergedTracksFromCache() {
         let sources = effectiveSelectedSources()
         let effective = sources.isEmpty ? activeSources : sources
@@ -629,13 +642,46 @@ final class MergedCollectionStore: ObservableObject {
             guard let list = cachedBucketsByKey[ref.id], !list.isEmpty else { return nil }
             return MergedPlaylistTrackBucket(ref: ref, tracks: list)
         }
-        let merged = Self.mergeTracks(
-            buckets: buckets,
-            dedupSameSong: SettingsManager.shared.mergedCollectionDedupSameSong,
-            sortMode: sortMode
-        )
-        merged.forEach { PlatformCatalogStore.shared.restore($0) }
-        tracks = merged
+        let dedupSameSong = SettingsManager.shared.mergedCollectionDedupSameSong
+        let currentSortMode = sortMode
+        rebuildGeneration &+= 1
+        let generation = rebuildGeneration
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let merged = Self.mergeTracks(
+                buckets: buckets,
+                dedupSameSong: dedupSameSong,
+                sortMode: currentSortMode
+            )
+            await MainActor.run { [weak self] in
+                guard let self, self.rebuildGeneration == generation else { return }
+                let catalog = PlatformCatalogStore.shared
+                let initialLimit = min(200, merged.count)
+                for index in 0..<initialLimit {
+                    let track = merged[index]
+                    if catalog.catalog.songs[track.id] == nil {
+                        catalog.restore(track)
+                    }
+                }
+                self.tracks = merged
+                if initialLimit < merged.count {
+                    Task { @MainActor [weak self] in
+                        var offset = initialLimit
+                        while offset < merged.count {
+                            await Task.yield()
+                            guard let self, self.rebuildGeneration == generation else { return }
+                            let end = min(offset + 200, merged.count)
+                            for index in offset..<end {
+                                let track = merged[index]
+                                if catalog.catalog.songs[track.id] == nil {
+                                    catalog.restore(track)
+                                }
+                            }
+                            offset = end
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// Pure deterministic merge of multi-platform playlist buckets.
@@ -682,11 +728,7 @@ final class MergedCollectionStore: ObservableObject {
         }
 
         if sortMode == .trackTitle {
-            unique.sort { lhs, rhs in
-                let cmp = lhs.name.localizedStandardCompare(rhs.name)
-                if cmp != .orderedSame { return cmp == .orderedAscending }
-                return lhs.artistNames.localizedStandardCompare(rhs.artistNames) == .orderedAscending
-            }
+            unique = PlaylistTrackSort.songName.sorted(unique)
         }
         return unique
     }

@@ -269,6 +269,7 @@ final class MusicAccountManager: ObservableObject {
         try persist(next)
         try platform.restoreSession(item)
         AggregateMode.shared.setEnabled(true, provider: provider)
+        Task { await LyricsSelectionCache.shared.clear() }
         await activate(provider)
     }
 
@@ -283,6 +284,8 @@ final class MusicAccountManager: ObservableObject {
         guard !userID.isEmpty, userID != "0" else { throw MusicProviderError.missingTrack }
         try rememberCurrent()
         let id = "\(provider.rawValue):\(userID)"
+        let hadOtherAccount = accounts.contains { $0.provider == provider && $0.id != id }
+        let wasLiveUser = (liveUserID(of: provider) == userID) || (currentID == id)
         var item = MusicAccount(id: id, provider: provider, userID: userID, nickname: name, credentials: credentials)
         let existing = accounts.first { $0.id == id }
         item.membership = existing?.membership
@@ -290,9 +293,16 @@ final class MusicAccountManager: ObservableObject {
         var next = accounts.filter { $0.id != id }; next.append(item)
         try persist(next)
         let account = AccountStore.shared
-        // A platform's first account is used right away; with no base session it also becomes the base.
-        if !next.contains(where: { $0.provider == provider && $0.id != id }) {
+        // A platform's first account is used right away, and re-signing the live account
+        // pushes fresh credentials to the plugin runtime immediately. Adding a second account
+        // leaves the first account's live session and the primary platform untouched.
+        if !hadOtherAccount {
+            try? provider.platform.restoreSession(item)
             AggregateMode.shared.setEnabled(true, provider: provider)
+            Task { await LyricsSelectionCache.shared.clear() }
+        } else if wasLiveUser {
+            try? provider.platform.restoreSession(item)
+            Task { await LyricsSelectionCache.shared.clear() }
         }
         if !account.hasAuthCookie { await AggregateMode.shared.adoptBase() }
         await AggregateMode.shared.refresh(force: true)
@@ -300,7 +310,13 @@ final class MusicAccountManager: ObservableObject {
     }
 
     func addedMessage(for item: MusicAccount) -> String {
-        AggregateMode.shared.isUsing(item) ? "已启用\(item.nickname)" : "已添加\(item.nickname)，可在账号列表中启用"
+        guard AggregateMode.shared.isUsing(item) else {
+            return "已添加\(item.nickname)，可在账号列表中启用"
+        }
+        if AggregateMode.shared.libraries[item.provider]?.error != nil {
+            return "已启用\(item.nickname)（资料库暂未刷新，可稍后重试）"
+        }
+        return "已启用\(item.nickname)"
     }
 
     private func activate(_ provider: MusicProvider) async {

@@ -56,6 +56,7 @@ final class LXScriptRuntime: @unchecked Sendable {
     private var initContinuation: CheckedContinuation<Capabilities, Error>?
     private var calls: [String: CheckedContinuation<String, Error>] = [:]
     private var tasks: [String: URLSessionTask] = [:]
+    private var timers: [Int: DispatchWorkItem] = [:]
     private var isClosed = false
 
     init(name: String) {
@@ -139,6 +140,8 @@ final class LXScriptRuntime: @unchecked Sendable {
     func close() {
         queue.async { [self] in
             isClosed = true
+            timers.values.forEach { $0.cancel() }
+            timers.removeAll()
             tasks.values.forEach { $0.cancel() }
             tasks.removeAll()
             finishInit(.failure(RuntimeError.notLoaded))
@@ -157,7 +160,18 @@ final class LXScriptRuntime: @unchecked Sendable {
     }
 
     private func finishCall(_ id: String, _ result: Result<String, Error>) {
-        calls.removeValue(forKey: id)?.resume(with: result)
+        guard let continuation = calls.removeValue(forKey: id) else { return }
+        if case .failure = result, calls.isEmpty {
+            if !tasks.isEmpty {
+                tasks.values.forEach { $0.cancel() }
+                tasks.removeAll()
+            }
+            if !timers.isEmpty {
+                timers.values.forEach { $0.cancel() }
+                timers.removeAll()
+            }
+        }
+        continuation.resume(with: result)
     }
 
     private func takeException(_ context: JSContext) -> String? {
@@ -201,8 +215,16 @@ final class LXScriptRuntime: @unchecked Sendable {
         }
         let setTimeout: @convention(block) (String, Int, Double) -> Void = { [weak self] key, id, delay in
             guard let self, key == self.key else { return }
-            self.queue.asyncAfter(deadline: .now() + .milliseconds(Int(min(max(0, delay), 600_000)))) { [weak self] in
-                self?.callJS("timer", id)
+            self.queue.async { [weak self] in
+                guard let self, !self.isClosed else { return }
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, !self.isClosed else { return }
+                    self.timers.removeValue(forKey: id)
+                    self.callJS("timer", id)
+                }
+                self.timers[id]?.cancel()
+                self.timers[id] = work
+                self.queue.asyncAfter(deadline: .now() + .milliseconds(Int(min(max(0, delay), 600_000))), execute: work)
             }
         }
         let md5: @convention(block) (String) -> String = { text in

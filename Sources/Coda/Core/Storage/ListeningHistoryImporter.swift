@@ -227,6 +227,25 @@ final class ListeningHistoryImporter: ObservableObject {
                     level = stats.level
                 }
             }
+
+            // Pull Qishui liked playlist as taste signals so Qishui likes feed into Listening Report & Roaming.
+            if provider == .qishui, topItems.isEmpty {
+                let playlists = (try? await MusicLibrary.userPlaylists(uid: uid)) ?? []
+                if let likedList = playlists.first(where: \.isLikedSongsList),
+                   let detail = try? await MusicLibrary.playlistDetail(id: likedList.id) {
+                    topItems = detail.playlist.tracks.prefix(150).map {
+                        ImportedTopSong(track: $0, playCount: 3, score: 80, periodLabel: "汽水红心喜好")
+                    }
+                }
+            }
+        }
+
+        // Seed persistent Qishui played_media taste store from imported recent plays.
+        if provider == .qishui {
+            for record in recentRecords.prefix(25) {
+                let dur = max(60.0, record.song.duration)
+                QishuiPlayedMediaStore.shared.record(record.song, position: min(dur, 180.0))
+            }
         }
 
         let deviceID = "\(ListeningLog.importedDevicePrefix)\(provider.rawValue)"

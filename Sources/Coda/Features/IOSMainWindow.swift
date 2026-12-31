@@ -1024,6 +1024,7 @@ public struct IOSMainWindow: View {
     /// player as its source (see `iOS26TabInterface`).
     @State private var nativeTab: IOSTab = NavigationPreferences.launch()
     @State private var exploreFocus = false
+    @State private var exploreScrollToTopToken = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showLogin = false
@@ -1125,8 +1126,21 @@ public struct IOSMainWindow: View {
             .task(id: needsSharedArtwork) {
                 artworkStore.setArtworkNeeded(needsSharedArtwork)
             }
+            .onChange(of: rootSettings.iosBottomBarStyle) { _ in
+            SafariBarScrollController.shared.expand()
+        }
+        .onChange(of: rootSettings.safariBarScrollCollapseEnabled) { _ in
+            SafariBarScrollController.shared.expand()
+        }
+        .onChange(of: rootSettings.appleMusicBarSymmetricCollapse) { _ in
+            SafariBarScrollController.shared.expand()
+        }
+        .onChange(of: rootSettings.enhancedFeaturesEnabled) { _ in
+            SafariBarScrollController.shared.expand()
+        }
             .modifier(IOSUpdaterSheetModifier())
             .loginSheet(isPresented: $showLogin)
+            .modifier(RootSettingsSheetModifier(openDestination: openDestination))
             .modifier(PlayerChromeGate { QuickHubSheetModifier(enabled: !$0, player: player) })
             .modifier(SongRecognitionHostModifier())
             .modifier(CarPlayDynamicLyricsPromptModifier(player: player))
@@ -1342,13 +1356,22 @@ public struct IOSMainWindow: View {
                 // being found as the Now Playing zoom source, so the player grew out of, and
                 // shrank back into, the middle of the screen.
                 .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : plan.customBottomBarClearance)
-                .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
+                .background(NativeTabBarVisibility(
+                    hidesBar: hidesNativeBar,
+                    styleToken: "\(hidesNativeBar)-\(shouldMinimizeOnScroll)-\(rootSettings.iosBottomBarStyle.rawValue)-\(rootSettings.appleMusicBarSymmetricCollapse)"
+                ))
 
             if plan.rendersSafariCompactBar {
                 SafariCompactBottomBar(
                     selectedTab: tabSelection,
                     onReselect: popToRoot,
-                    transitionNamespace: nowPlayingTransition
+                    transitionNamespace: nowPlayingTransition,
+                    onSwipeUpOpenSearch: {
+                        exploreFocus = false
+                        searchPath = []
+                        selectedTab = .search
+                        exploreScrollToTopToken &+= 1
+                    }
                 )
                 .padding(.bottom, 6)
             } else if plan.rendersAppleMusicCollapsibleBar {
@@ -1377,7 +1400,7 @@ public struct IOSMainWindow: View {
                     case .home: tabStack(.home) { HomeView() }
                     case .search:
                         tabStack(.search) {
-                            SearchView(query: "", focusRequested: $exploreFocus).id(accountSession.sessionRevision)
+                            SearchView(query: "", focusRequested: $exploreFocus, scrollToTopToken: exploreScrollToTopToken).id(accountSession.sessionRevision)
                         }
                     case .library: tabStack(.library) { LibraryView(showLogin: $showLogin) }
                     }
@@ -1409,7 +1432,7 @@ public struct IOSMainWindow: View {
                 let width = proxy.size.width + proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "", focusRequested: $exploreFocus).id(accountSession.sessionRevision) } }
+                    page(.search, width: width) { tabStack(.search) { SearchView(query: "", focusRequested: $exploreFocus, scrollToTopToken: exploreScrollToTopToken).id(accountSession.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
                 }
             }
@@ -1421,7 +1444,13 @@ public struct IOSMainWindow: View {
                     SafariCompactBottomBar(
                         selectedTab: tabSelection,
                         onReselect: popToRoot,
-                        transitionNamespace: nowPlayingTransition
+                        transitionNamespace: nowPlayingTransition,
+                        onSwipeUpOpenSearch: {
+                            exploreFocus = false
+                            searchPath = []
+                            selectedTab = .search
+                            exploreScrollToTopToken &+= 1
+                        }
                     )
                     .padding(.bottom, 8)
                 } else if activeBottomBarStyle == .appleMusicCollapsible {
@@ -1823,6 +1852,32 @@ private struct PlayerChromeGate<Gated: ViewModifier>: ViewModifier {
     }
 }
 
+private struct RootSettingsSheetModifier: ViewModifier {
+    let openDestination: (Destination) -> Void
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .showSettings)) { _ in
+                if UIDevice.current.userInterfaceIdiom != .pad {
+                    isPresented = true
+                }
+            }
+            .sheet(isPresented: $isPresented) {
+                SettingsSheetHost(
+                    onDismiss: { isPresented = false },
+                    onExternalDestination: { destination in
+                        isPresented = false
+                        openDestination(destination)
+                    }
+                )
+                .onReceive(NotificationCenter.default.publisher(for: .codaDismissSettingsForBackgroundAdjust)) { _ in
+                    isPresented = false
+                }
+            }
+    }
+}
+
 private struct QuickHubSheetModifier: ViewModifier {
     let enabled: Bool
     let player: PlayerService
@@ -1971,16 +2026,22 @@ private struct NowPlayingLoginPresenter: ViewModifier {
 @available(iOS 26.0, *)
 private struct NativeTabBarVisibility: UIViewRepresentable {
     let hidesBar: Bool
+    let styleToken: String
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
     func updateUIView(_ probe: Probe, context: Context) {
+        let changed = probe.hidesBar != hidesBar || probe.styleToken != styleToken
         probe.hidesBar = hidesBar
-        probe.apply()
+        probe.styleToken = styleToken
+        if changed || probe.window != nil {
+            probe.apply()
+        }
     }
 
     final class Probe: UIView {
         var hidesBar = false
+        var styleToken = ""
         private let glassSync = TabAccessoryGlassSync()
 
         override func didMoveToWindow() {
@@ -1990,16 +2051,34 @@ private struct NativeTabBarVisibility: UIViewRepresentable {
 
         func apply() {
             guard window != nil else { return glassSync.stop() }
+            if hidesBar {
+                // Stop 0.4s main-thread tab bar polling whenever custom bottom bars hide the system tab bar.
+                glassSync.stop()
+                updatedTabBarController()
+                DispatchQueue.main.async { [weak self] in _ = self?.updatedTabBarController() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in _ = self?.updatedTabBarController() }
+                return
+            }
             // At launch this view arrives before the tab bar controller does, so the
             // sync keeps looking for it by itself; launched turned, the bar hides once found.
             glassSync.start { [weak self] in self?.updatedTabBarController() }
             updatedTabBarController()
+            DispatchQueue.main.async { [weak self] in _ = self?.updatedTabBarController() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in _ = self?.updatedTabBarController() }
         }
 
         @discardableResult
         private func updatedTabBarController() -> UITabBarController? {
             guard let tabs = window?.rootViewController.flatMap(Self.tabBarController) else { return nil }
-            if tabs.isTabBarHidden != hidesBar { tabs.setTabBarHidden(hidesBar, animated: false) }
+            if tabs.isTabBarHidden != hidesBar {
+                tabs.setTabBarHidden(hidesBar, animated: false)
+            }
+            if tabs.tabBar.isHidden != hidesBar {
+                tabs.tabBar.isHidden = hidesBar
+            }
+            tabs.tabBar.alpha = hidesBar ? 0 : 1
+            tabs.view.setNeedsLayout()
+            tabs.view.layoutIfNeeded()
             return tabs
         }
 

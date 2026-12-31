@@ -4,6 +4,7 @@ import SwiftUI
 /// platform: the main column's stack on Mac and iPad, the sheet's own on iPhone.
 enum SettingsPage: Hashable {
     /// Theme, bottom bar, display & general interaction.
+    case accounts
     case general
     case customBackground
     #if os(iOS)
@@ -21,6 +22,8 @@ enum SettingsPage: Hashable {
     case shortcuts
     #endif
     case autoMix
+    case audioSourcePreferences
+    case lyricsSourcePreferences
     case customSources
     case plugins
     case pluginDetail(String)
@@ -33,6 +36,57 @@ enum SettingsPage: Hashable {
     case featureGuide
     case about
     case licenses
+    case subpage(SettingsSubpage, focusID: String? = nil)
+
+    var paneTitle: String {
+        switch self {
+        case .accounts: return "音乐账号"
+        case .general: return "通用"
+        case .customBackground: return "自定义背景"
+        #if os(iOS)
+        case .widget: return "桌面小组件"
+        #endif
+        case .lyricsAndStage: return "歌词与舞台"
+        case .playerActionBar: return "播放页功能栏"
+        case .mergedAndChorus: return "融合收藏与高潮速听"
+        case .listenTogether: return "一起听"
+        case .audioStudio: return "音效与调音"
+        case .playbackConvenience: return "设备与车载"
+        case .powerDiagnostics: return "省电与运行模式"
+        #if os(macOS)
+        case .shortcuts: return "快捷键"
+        #endif
+        case .autoMix: return "歌曲过渡"
+        case .audioSourcePreferences: return "音源优选顺序"
+        case .lyricsSourcePreferences: return "歌词优选顺序"
+        case .customSources: return "自定义音源管理"
+        case .plugins: return "插件管理"
+        case .pluginDetail: return "插件详情"
+        case .pluginIndexes: return "插件源"
+        case .storage: return "存储空间"
+        case .sync: return "本地同步"
+        case .runLog: return "运行日志"
+        case .sponsor: return "赞助与定制"
+        case .featureControls: return "功能开关"
+        case .featureGuide: return "使用说明与功能百科"
+        case .about: return "关于 Coda"
+        case .licenses: return "开源许可与致谢"
+        case .subpage(let sub, _): return sub.title
+        }
+    }
+}
+
+private struct OpenSettingsPageKey: EnvironmentKey {
+    static let defaultValue: ((SettingsPage) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// When set inside `wideSplitSettingsLayout`, pushes Settings subpages inside the right
+    /// detail pane so the left category rail stays visible on Mac and wide iPad.
+    var openSettingsPage: ((SettingsPage) -> Void)? {
+        get { self[OpenSettingsPageKey.self] }
+        set { self[OpenSettingsPageKey.self] = newValue }
+    }
 }
 
 #if os(macOS)
@@ -41,31 +95,71 @@ private let deviceSettingsTitle: LocalizedStringKey = "蓝牙、耳机与车载"
 private let deviceSettingsTitle: LocalizedStringKey = "蓝牙、车载与锁屏"
 #endif
 
+/// Left-rail selection on Mac / wide iPad: either the unified "全部" view or one category.
+enum SettingsRailSelection: Hashable {
+    case all
+    case category(SettingsCategory)
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .category(let cat): return cat.title
+        }
+    }
+}
+
 /// Both modes share the original account presenters and navigation stack.
+/// Enhanced mode uses:
+/// - iPhone & narrow iPad (compact): 8 independent Apple-style collapsible cards + "全部展开 / 全部收起"
+/// - macOS & wide iPad (regular): left rail ("全部" + 8 categories) + unified right pane
 struct SettingsView: View {
     @State private var query = ""
+    @State private var expandedCategories: Set<SettingsCategory> = [.accountsLibrary]
+    @State private var selectedRail: SettingsRailSelection = .accountsLibraryRail
+    @State private var splitRightPages: [SettingsPage] = []
+    @State private var splitDestinationRouter = DestinationRouter()
+    #if os(iOS)
+    @State private var splitRightPath: [Destination] = []
+    #endif
+    @State private var preSearchExpandedCategories: Set<SettingsCategory> = [.accountsLibrary]
+    @State private var preSearchSelectedRail: SettingsRailSelection = .accountsLibraryRail
+    @State private var wasSearching = false
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     @StateObject private var studioPresentation = StudioSettingsPresentation()
+    @StateObject private var fileImporter = FilePicker()
     @EnvironmentObject private var settings: SettingsManager
-    @ObservedObject private var studio = AudioStudioManager.shared
-    @ObservedObject private var stemModels = StemModelManager.shared
-    @ObservedObject private var mergedStore = MergedCollectionStore.shared
-    @ObservedObject private var localPlaylists = LocalPlaylistStore.shared
+    @Environment(\.openDestination) private var openDestination
     #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     /// Edit mode for the Form, read by the account cards.
     @State private var editMode: EditMode = .inactive
     /// Presents the Quick Hub directly inside the Settings sheet so tapping the top-left
     /// puzzle button works reliably on iOS 16–27 without colliding with parent sheet state (#27).
     @State private var showQuickHubSheet = false
+    private var isWideLayout: Bool { horizontalSizeClass == .regular }
+    #else
+    private var isWideLayout: Bool { true }
     #endif
+
+    private var allCategoriesExpanded: Bool {
+        expandedCategories.count == SettingsCategory.allCases.count
+    }
 
     var body: some View {
         // The login sheet hangs off this plain container, not the Form: a sheet on
         // the Form is rebuilt when iOS snapshots the app on the way to the
         // background, which reset a QR login the user was scanning elsewhere.
         VStack(spacing: 0) {
-            settingsForm
-                .accessibilityIdentifier("settingsForm")
+            if settings.enhancedFeaturesEnabled {
+                if isWideLayout {
+                    wideSplitSettingsLayout
+                } else {
+                    compactAccordionSettingsLayout
+                }
+            } else {
+                settingsForm
+                    .accessibilityIdentifier("settingsForm")
+            }
         }
         .toolbar {
             if settings.enhancedFeaturesEnabled {
@@ -91,6 +185,26 @@ struct SettingsView: View {
                 #endif
             }
         }
+        .onChange(of: query) { newValue in
+            let isNowSearching = !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !wasSearching && isNowSearching {
+                preSearchExpandedCategories = expandedCategories
+                preSearchSelectedRail = selectedRail
+                wasSearching = true
+            } else if wasSearching && !isNowSearching {
+                expandedCategories = preSearchExpandedCategories
+                selectedRail = preSearchSelectedRail
+                wasSearching = false
+            }
+        }
+        .onChange(of: settings.enhancedFeaturesEnabled) { _ in
+            query = ""
+            splitRightPages.removeAll()
+            #if os(iOS)
+            splitRightPath.removeAll()
+            #endif
+        }
+        .filePickerHost(fileImporter)
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
         .modifier(StudioSettingsPresenter(presentation: studioPresentation))
         #if os(iOS)
@@ -101,24 +215,591 @@ struct SettingsView: View {
                 .environmentObject(AccountStore.shared)
         }
         #endif
+        // Leaving settings ends any reordering.
+        .onDisappear { SettingsReordering.shared.target = nil }
     }
 
     private var settingsForm: some View {
         SettingsPageForm {
-            if settings.enhancedFeaturesEnabled {
-                enhancedRootSections
-            } else {
-                Section { featureControlsLink }
-                vanillaRootSections
-            }
+            Section { featureControlsLink }
+            vanillaRootSections
         }
-        .onChange(of: settings.enhancedFeaturesEnabled) { _ in query = "" }
         #if os(iOS)
         .environment(\.editMode, $editMode)
         .scrollDismissesKeyboard(.interactively)
         #endif
-        // Leaving settings ends any reordering.
-        .onDisappear { SettingsReordering.shared.target = nil }
+    }
+
+    // MARK: - iPhone / Narrow iPad (8 Independent Collapsible Cards + "全部展开 / 全部收起")
+
+    private var compactAccordionSettingsLayout: some View {
+        let search = SettingsSearch(query)
+        return ScrollViewReader { proxy in
+            SettingsPageForm {
+                Section {
+                    SettingsSearchField(placeholder: "搜索设置、拼音或首字母", query: $query)
+                } footer: {
+                    if search.isEmpty {
+                        HStack {
+                            Spacer()
+                            Button(allCategoriesExpanded ? "全部收起" : "全部展开") {
+                                withAnimation(.easeInOut(duration: 0.24)) {
+                                    if allCategoriesExpanded {
+                                        expandedCategories.removeAll()
+                                    } else {
+                                        expandedCategories = Set(SettingsCategory.allCases)
+                                    }
+                                    preSearchExpandedCategories = expandedCategories
+                                }
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("settingsExpandCollapseAll")
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+
+                if !search.isEmpty {
+                    liveSearchResultsSections(search: search, isSplit: false, scrollProxy: proxy)
+                } else {
+                    ForEach(SettingsCategory.groups, id: \.title) { group in
+                        ForEach(Array(group.categories.enumerated()), id: \.element.id) { index, category in
+                            let isOpen = expandedCategories.contains(category)
+                            Section {
+                                accordionCategoryHeader(category, isOpen: isOpen)
+                                if isOpen {
+                                    SettingsCategoryRows(
+                                        category: category,
+                                        isSplitLayout: false,
+                                        studioPresentation: studioPresentation
+                                    )
+                                }
+                            } header: {
+                                if index == 0 {
+                                    Text(group.title)
+                                }
+                            }
+                            .id(category.id)
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier("settingsForm")
+            #if os(iOS)
+            .environment(\.editMode, $editMode)
+            .scrollDismissesKeyboard(.interactively)
+            #endif
+        }
+    }
+
+    private func accordionCategoryHeader(_ category: SettingsCategory, isOpen: Bool) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                if isOpen {
+                    expandedCategories.remove(category)
+                } else {
+                    expandedCategories.insert(category)
+                }
+                preSearchExpandedCategories = expandedCategories
+            }
+        } label: {
+            HStack(spacing: 12) {
+                Label {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(category.title)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text(category.subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                } icon: {
+                    Image(systemName: category.icon)
+                }
+                .labelStyle(SettingsIconStyle(category.tint))
+
+                Spacer(minLength: 8)
+
+                Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 28)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? "已展开" : "已收起")
+    }
+
+    // MARK: - macOS / Wide iPad (Left Rail with "全部" + 8 Categories, Shared Right Detail Pane)
+
+    private var wideSplitSettingsLayout: some View {
+        let search = SettingsSearch(query)
+        return GeometryReader { geo in
+            if geo.size.width < 620 {
+                // Narrow window fallback: stacked selector including "全部" so every category stays reachable.
+                VStack(spacing: 0) {
+                    VStack(spacing: 8) {
+                        SettingsSearchField(placeholder: "搜索设置、拼音或首字母", query: $query)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                narrowPillButton(selection: .all, title: "全部", icon: "square.grid.2x2.fill", isSearching: !search.isEmpty)
+                                ForEach(SettingsCategory.allCases) { cat in
+                                    narrowPillButton(selection: .category(cat), title: cat.title, icon: cat.icon, isSearching: !search.isEmpty)
+                                }
+                            }
+                        }
+                    }
+                    .padding(12)
+                    Divider()
+                    wideSplitRightPane(search: search)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    // Left Category Rail
+                    VStack(spacing: 0) {
+                        SettingsSearchField(placeholder: "搜索设置 / 拼音 / 首字母", query: $query)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .padding(12)
+
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 14) {
+                                railButton(
+                                    selection: .all,
+                                    title: "全部",
+                                    icon: "square.grid.2x2.fill",
+                                    tint: Theme.accent,
+                                    isSelected: search.isEmpty && selectedRail == .all
+                                ) {
+                                    Text("一页浏览全部 8 类设置")
+                                }
+
+                                ForEach(SettingsCategory.groups, id: \.title) { group in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(group.title)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.bottom, 2)
+                                        ForEach(group.categories) { cat in
+                                            railButton(
+                                                selection: .category(cat),
+                                                title: cat.title,
+                                                icon: cat.icon,
+                                                tint: cat.tint,
+                                                isSelected: search.isEmpty && selectedRail == .category(cat)
+                                            ) {
+                                                SettingsCategorySummaryText(category: cat)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 16)
+                        }
+                    }
+                    .frame(width: 248)
+                    .background(Color.primary.opacity(0.02))
+
+                    Divider()
+
+                    // Right Detail Pane (keeps left rail visible while pushing secondary pages)
+                    wideSplitRightPane(search: search)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("settingsForm")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func wideSplitRightPane(search: SettingsSearch) -> some View {
+        let rootContent = Group {
+            if !search.isEmpty {
+                SettingsPageForm {
+                    liveSearchResultsSections(search: search, isSplit: true, scrollProxy: nil)
+                }
+            } else {
+                detailPane(for: selectedRail)
+            }
+        }
+
+        #if os(iOS)
+        NavigationStack(path: $splitRightPath) {
+            rootContent
+                .navigationDestination(for: Destination.self) { destination in
+                    if case .settings(let page) = destination {
+                        SettingsPageView(page: page)
+                    }
+                }
+        }
+        .environment(\.openSettingsPage, { page in
+            splitRightPath.append(.settings(page))
+        })
+        .environment(\.openDestination, splitDestinationRouter.action { destination in
+            if case .settings = destination {
+                splitRightPath.append(destination)
+            } else {
+                openDestination(destination)
+            }
+        })
+        #else
+        ZStack {
+            // Keep root mounted so returning restores category, scroll position, and search state.
+            rootContent
+                .opacity(splitRightPages.isEmpty ? 1 : 0)
+                .allowsHitTesting(splitRightPages.isEmpty)
+                .accessibilityHidden(!splitRightPages.isEmpty)
+
+            if let topPage = splitRightPages.last {
+                VStack(spacing: 0) {
+                    macSplitSubpageBar(for: topPage)
+                    Divider()
+                    SettingsPageView(page: topPage)
+                        .id(topPage)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .background(.background)
+            }
+        }
+        .environment(\.openSettingsPage, { page in
+            withAnimation(.easeInOut(duration: 0.16)) {
+                splitRightPages.append(page)
+            }
+        })
+        .environment(\.openDestination, splitDestinationRouter.action { destination in
+            if case .settings(let page) = destination {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    splitRightPages.append(page)
+                }
+            } else {
+                openDestination(destination)
+            }
+        })
+        #endif
+    }
+
+    #if os(macOS)
+    private func macSplitSubpageBar(for page: SettingsPage) -> some View {
+        let backLabel: String = {
+            if splitRightPages.count > 1 {
+                return splitRightPages[splitRightPages.count - 2].paneTitle
+            }
+            if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return "搜索结果"
+            }
+            return selectedRail.title
+        }()
+
+        return HStack(spacing: 10) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    _ = splitRightPages.popLast()
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(backLabel)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Theme.accent.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("[", modifiers: .command)
+            .accessibilityLabel("返回 \(backLabel)")
+
+            Text(page.paneTitle)
+                .font(.headline)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color.primary.opacity(0.02))
+    }
+    #endif
+
+    private func narrowPillButton(selection: SettingsRailSelection, title: String, icon: String, isSearching: Bool) -> some View {
+        let active = !isSearching && selectedRail == selection
+        return Button {
+            selectedRail = selection
+            preSearchSelectedRail = selection
+            splitRightPages.removeAll()
+            #if os(iOS)
+            splitRightPath.removeAll()
+            #endif
+            query = ""
+        } label: {
+            Label(title, systemImage: icon)
+                .font(.caption.weight(active ? .semibold : .regular))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(active ? Theme.accent.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
+                .foregroundStyle(active ? Theme.accent : .primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func railButton<Subtitle: View>(
+        selection: SettingsRailSelection,
+        title: String,
+        icon: String,
+        tint: Color,
+        isSelected: Bool,
+        @ViewBuilder subtitle: () -> Subtitle
+    ) -> some View {
+        Button {
+            selectedRail = selection
+            preSearchSelectedRail = selection
+            splitRightPages.removeAll()
+            #if os(iOS)
+            splitRightPath.removeAll()
+            #endif
+            query = ""
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(isSelected ? .white : tint)
+                    .frame(width: 24, height: 24)
+                    .background(
+                        isSelected ? tint : tint.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    )
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                    subtitle()
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 2)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                isSelected ? Theme.accent.opacity(0.12) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Unified Deduplicated Live Search Results (Chinese + Full Pinyin + Initials + Fuzzy)
+
+    @ViewBuilder
+    private func liveSearchResultsSections(search: SettingsSearch, isSplit: Bool, scrollProxy: ScrollViewProxy?) -> some View {
+        let matchedItems = SettingsSearchItem.catalog(settings: settings).filter { item in
+            search.matches(item.title) || search.matches(item.keywords) || search.matches(item.subtitle)
+        }
+        let matchedCategories = SettingsCategory.allCases.filter {
+            search.matches($0.title) || search.matches($0.subtitle) || search.matches($0.searchTerms)
+        }
+
+        if !matchedItems.isEmpty {
+            Section("匹配设置项") {
+                ForEach(matchedItems) { item in
+                    searchResultRow(item, isSplit: isSplit, scrollProxy: scrollProxy)
+                }
+            }
+        }
+
+        if !matchedCategories.isEmpty {
+            Section("匹配分类") {
+                ForEach(matchedCategories) { cat in
+                    Button {
+                        jumpToCategory(cat, isSplit: isSplit, scrollProxy: scrollProxy)
+                    } label: {
+                        HStack {
+                            Label(cat.title, systemImage: cat.icon)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            SettingsCategorySummaryText(category: cat)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+
+        if matchedItems.isEmpty && matchedCategories.isEmpty {
+            Section { SettingsNoResults() }
+        }
+    }
+
+    @ViewBuilder
+    private func searchResultRow(_ item: SettingsSearchItem, isSplit: Bool, scrollProxy: ScrollViewProxy?) -> some View {
+        switch item.kind {
+        case .toggle(let keyPath):
+            Toggle(isOn: Binding(
+                get: { settings[keyPath: keyPath] },
+                set: { settings[keyPath: keyPath] = $0 }
+            )) {
+                searchItemLabel(item)
+            }
+            .tint(Theme.accent)
+        case .customToggle(let getter, let setter):
+            Toggle(isOn: Binding(get: getter, set: setter)) {
+                searchItemLabel(item)
+            }
+            .tint(Theme.accent)
+        case .appStorageToggle(let key, let defaultValue):
+            Toggle(isOn: Binding(
+                get: { UserDefaults.standard.object(forKey: key) as? Bool ?? defaultValue },
+                set: { UserDefaults.standard.set($0, forKey: key) }
+            )) {
+                searchItemLabel(item)
+            }
+            .tint(Theme.accent)
+        case .downloadQualityPicker:
+            Picker(selection: $settings.downloadQuality) {
+                ForEach(DownloadQuality.allCases) { q in Text(q.displayName).tag(q) }
+            } label: {
+                searchItemLabel(item)
+            }
+        case .songTransitionPicker:
+            let binding = Binding<SongTransitionMode>(
+                get: { SongTransitionMode.current(from: settings) },
+                set: { $0.apply(to: settings) }
+            )
+            Picker(selection: binding) {
+                ForEach(SongTransitionMode.allCases) { mode in Text(mode.title).tag(mode) }
+            } label: {
+                searchItemLabel(item)
+            }
+        case .autoPlayPicker:
+            #if os(iOS)
+            VStack(alignment: .leading, spacing: 2) {
+                AutoPlayModePickerRow(settings: settings)
+                Text(item.subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            #else
+            Toggle(isOn: $settings.autoPlayOnLaunchEnabled) {
+                searchItemLabel(item)
+            }
+            .tint(Theme.accent)
+            #endif
+        case .sheet(let sheet):
+            Button {
+                studioPresentation.activeSheet = sheet
+            } label: {
+                HStack {
+                    searchItemLabel(item)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        case .page(let page):
+            SettingsPageLink(page: page, title: LocalizedStringKey(item.title), systemImage: item.icon) {
+                Text(item.subtitle)
+            }
+        case .customAction(let handler):
+            Button(action: handler) {
+                HStack {
+                    searchItemLabel(item)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func searchItemLabel(_ item: SettingsSearchItem) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(item.title, systemImage: item.icon)
+                .foregroundStyle(.primary)
+            Text(item.subtitle)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func jumpToCategory(_ cat: SettingsCategory, isSplit: Bool, scrollProxy: ScrollViewProxy?) {
+        query = ""
+        if isSplit {
+            selectedRail = .category(cat)
+            preSearchSelectedRail = .category(cat)
+        } else {
+            expandedCategories.insert(cat)
+            preSearchExpandedCategories = expandedCategories
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                withAnimation(.easeOut(duration: 0.22)) {
+                    scrollProxy?.scrollTo(cat.id, anchor: .top)
+                }
+            }
+        }
+    }
+
+    // MARK: - Shared Right Detail Pane (Mac / Wide iPad)
+
+    @ViewBuilder
+    private func detailPane(for selection: SettingsRailSelection) -> some View {
+        SettingsPageForm {
+            switch selection {
+            case .all:
+                ForEach(SettingsCategory.allCases) { cat in
+                    if cat == .accountsLibrary {
+                        MusicAccountsSection(presentation: accountsPresentation)
+                    }
+                    Section(cat.title) {
+                        SettingsCategoryRows(
+                            category: cat,
+                            isSplitLayout: true,
+                            studioPresentation: studioPresentation
+                        )
+                    }
+                }
+            case .category(let cat):
+                if cat == .accountsLibrary {
+                    MusicAccountsSection(presentation: accountsPresentation)
+                }
+                Section(cat.title) {
+                    SettingsCategoryRows(
+                        category: cat,
+                        isSplitLayout: true,
+                        studioPresentation: studioPresentation
+                    )
+                }
+            }
+        }
+        #if os(macOS)
+        .navigationTitle(selection.title)
+        #endif
     }
 
     // MARK: - Pure Vanilla Mode Root (Stock Clean Coda)
@@ -156,197 +837,70 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: - Enhanced settings
-
     private var featureControlsLink: some View {
         SettingsPageLink(page: .featureControls, title: "功能开关", systemImage: "switch.2") {
             FeatureControlsSummaryBadge()
         }
         .accessibilityIdentifier("settingsFeatureControls")
     }
+}
 
-    @ViewBuilder
-    private var enhancedRootSections: some View {
-        let search = SettingsSearch(query)
-        let showAccounts = search.showsAccounts
-        let showControls = search.showsControlPage
-        let groups = SettingsTopic.groups(matching: search)
+private extension SettingsRailSelection {
+    static let accountsLibraryRail: SettingsRailSelection = .category(.accountsLibrary)
+}
 
-        Section { SettingsSearchField(placeholder: "搜索设置或开关", query: $query) }
+/// Scoped leaf views for left-rail / search category summaries so `SettingsView`
+/// itself never observes unrelated audio/account stores.
+private struct SettingsCategorySummaryText: View {
+    let category: SettingsCategory
+    @EnvironmentObject private var settings: SettingsManager
 
-        if !search.isEmpty {
-            FeatureSwitchSections(search: search)
-        }
-
-        if showControls || showAccounts || settings.settingsAccountSectionExpanded {
-            Section {
-                if showControls { featureControlsLink }
-                if showAccounts || settings.settingsAccountSectionExpanded { accountDisclosure }
-            }
-            .labelStyle(SettingsIconStyle(Theme.accent))
-        }
-        // Don't tear down a live login or reorder session when the search changes.
-        if settings.settingsAccountSectionExpanded {
-            MusicAccountsSection(presentation: accountsPresentation)
-        }
-
-        ForEach(groups, id: \.title) { group in
-            Section {
-                ForEach(group.items, id: \.self) { item in
-                    topicRow(item)
-                }
-            } header: {
-                Text(group.title)
-            }
-            .labelStyle(SettingsIconStyle(group.tint))
-        }
-
-        if !showControls && !showAccounts && groups.isEmpty && !FeatureControl.hasMatch(search) {
-            Section { SettingsNoResults() }
-        }
-    }
-
-    private var accountDisclosure: some View {
-        Button {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                settings.settingsAccountSectionExpanded.toggle()
-            }
-        } label: {
-            HStack(spacing: 8) {
-                Label("音乐账号", systemImage: "person.2.fill")
-                Spacer(minLength: 4)
-                AccountSummary()
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(settings.settingsAccountSectionExpanded ? 90 : 0))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(settings.settingsAccountSectionExpanded ? "已展开" : "已收起")
-    }
-
-    @ViewBuilder
-    private func topicRow(_ item: SettingsTopic) -> some View {
-        switch item {
-        case .general:
-            #if os(macOS)
-            SettingsPageLink(page: .general, title: "外观与通用", systemImage: "paintbrush.fill") {
-                Text(settings.appearance.displayName)
-            }
+    var body: some View {
+        switch category {
+        case .playbackQuality:
+            Text(settings.wifiPlaybackQuality.title)
+        case .audioStudio:
+            AudioStudioSummaryText(lowPowerMode: settings.lowPowerMode)
+        case .lyricsStage:
+            Text(settings.foliaKineticLyricsEnabled ? "Folia" : "经典歌词")
+        case .devicesCar:
+            #if os(iOS)
+            Text(settings.bluetoothDeviceLyricsEnabled ? "蓝牙歌词开" : "仅歌名")
             #else
-            SettingsPageLink(page: .general, title: "通用、底栏与显示", systemImage: "paintbrush.fill") {
-                Text(settings.appearance.displayName)
-            }
+            Text(settings.bluetoothDrivingTriggerMode.shortTitle)
             #endif
-        case .lyrics:
-            SettingsPageLink(page: .lyricsAndStage, title: "歌词与舞台", systemImage: "quote.bubble.fill") {
-                Text(settings.foliaKineticLyricsEnabled ? "Folia" : "经典歌词")
-            }
-        case .actionBar:
-            SettingsPageLink(page: .playerActionBar, title: "播放页功能栏", systemImage: "square.grid.2x2.fill") {
-                Text("已选 \(settings.playerActionBarItems.count) 项")
-            }
-        case .customBackground:
-            SettingsPageLink(page: .customBackground, title: "自定义背景", systemImage: "photo.on.rectangle.angled") {
-                Text(CustomBackgroundStore.shared.isActive ? "已开启" : "已关闭")
-            }
-        #if os(iOS)
-        case .widget:
-            SettingsPageLink(page: .widget, title: "桌面小组件", systemImage: "square.grid.2x2.fill") {
-                Text(WidgetSyncBridge.shared.backgroundMode.title)
-            }
-        #endif
-        case .mv:
-            Toggle(isOn: $settings.mvFeatureEnabled) {
-                Label("多平台 MV", systemImage: "play.rectangle.fill")
-            }
-            .tint(Theme.accent)
-            .accessibilityHint("关闭后隐藏 MV 入口并释放播放器")
-        #if os(macOS)
-        case .shortcuts:
-            SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
-        case .quickHub:
-            Button {
-                StudioQuickHubController.shared.open()
-            } label: {
-                Label("快捷插件面板", systemImage: "square.grid.3x3.fill")
-            }
-            .pageFormNavigationRow()
-        #endif
-        case .transition:
-            AutoMixSettingsLink()
-        case .studio:
-            SettingsPageLink(page: .audioStudio, title: "音效、分轨与 K 歌", systemImage: "slider.vertical.3") {
-                Text(settings.lowPowerMode ? "省电暂停" : (studio.fxEnabled ? "已开启" : (stemModels.aiStemsEnabled ? "AI 分轨就绪" : "原声")))
-            }
-        case .library:
-            SettingsPageLink(page: .mergedAndChorus, title: "本地歌单与漫游", systemImage: "music.note.list") {
-                Text(playlistAndChorusSummary)
-            }
-        case .listenTogether:
-            Button {
-                ListenTogetherService.shared.isSheetPresented = true
-            } label: {
-                HStack {
-                    Label("一起听", systemImage: "person.2.wave.2.fill")
-                    Spacer()
-                    Text(ListenTogetherService.shared.isActive ? "房间中" : "局域网/远程")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .pageFormNavigationRow()
-        case .devices:
-            SettingsPageLink(page: .playbackConvenience, title: deviceSettingsTitle, systemImage: "headphones") {
-                Text(settings.lowPowerMode ? "省电模式" : settings.bluetoothDrivingTriggerMode.shortTitle)
-            }
-        case .sources:
-            SettingsPageLink(page: .customSources, title: "自定义音源", systemImage: "waveform") {
-                if settings.preferOriginPlatformSource { Text("原平台优先") }
-            }
-        case .plugins:
-            PluginsSettingsLink()
-        case .storage:
-            SettingsPageLink(page: .storage, title: "存储空间", systemImage: "internaldrive.fill") {
-                Text("下载与缓存")
-            }
-            .accessibilityIdentifier("存储空间")
-        case .sync:
-            SyncSettingsLink()
-        case .power:
-            SettingsPageLink(page: .powerDiagnostics, title: "省电与运行模式", systemImage: "leaf.fill") {
-                Text(settings.lowPowerMode ? "轻量省电" : "增强版")
-            }
-        case .log:
-            SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
-        case .guide:
-            SettingsPageLink(page: .featureGuide, title: "使用说明与功能百科", systemImage: "book.fill")
-        case .sponsor:
-            SettingsPageLink(page: .sponsor, title: "赞助与定制", systemImage: "heart.fill") {
-                Text("爱发电")
-            }
-        case .about:
-            SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
+        case .appearanceLayout:
+            Text(settings.appearance.displayName)
+        case .accountsLibrary:
+            AccountsCompactSummaryText()
+        case .sourcesPlugins:
+            Text(settings.preferOriginPlatformSource ? "原平台优先" : "自定义源")
+        case .storageSystem:
+            Text(settings.lowPowerMode ? "轻量省电" : "增强版")
         }
-    }
-
-    private var playlistAndChorusSummary: String {
-        if settings.chorusPreviewModeEnabled {
-            return "高潮连播 \(settings.chorusPreviewDurationSeconds)s"
-        }
-        if settings.localPlaylistsEnabled, !localPlaylists.playlists.isEmpty {
-            return "本地 \(localPlaylists.playlists.count) 个"
-        }
-        if settings.mergedCollectionEnabled && !mergedStore.tracks.isEmpty {
-            return "融合 \(mergedStore.tracks.count) 首"
-        }
-        return ""
     }
 }
 
-private struct AccountSummary: View {
+private struct AudioStudioSummaryText: View {
+    let lowPowerMode: Bool
+    @ObservedObject private var studio = AudioStudioManager.shared
+    @ObservedObject private var stemModels = StemModelManager.shared
+
+    var body: some View {
+        Text(lowPowerMode ? "省电暂停" : (studio.fxEnabled ? "音效已开" : (stemModels.aiStemsEnabled ? "分轨就绪" : "原声")))
+    }
+}
+
+private struct AccountsCompactSummaryText: View {
+    @ObservedObject private var accounts = MusicAccountManager.shared
+    @ObservedObject private var aggregate = AggregateMode.shared
+
+    var body: some View {
+        Text("\(accounts.accounts.count) 账号 · \(aggregate.browsingProviders.count) 平台")
+    }
+}
+
+struct AccountSummary: View {
     @ObservedObject private var accounts = MusicAccountManager.shared
     @ObservedObject private var aggregate = AggregateMode.shared
 
@@ -358,12 +912,35 @@ private struct AccountSummary: View {
     }
 }
 
+/// Dedicated page for managing, signing in, switching, and reordering music platform accounts.
+/// Keeps `MusicAccountsPresenter` outside the `Form` so QR logins survive background snapshots.
+private struct MusicAccountsSettingsPage: View {
+    @StateObject private var presentation = MusicAccountsPresentation()
+    #if os(iOS)
+    @State private var editMode: EditMode = .inactive
+    #endif
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SettingsPageForm {
+                MusicAccountsSection(presentation: presentation)
+            }
+            #if os(iOS)
+            .environment(\.editMode, $editMode)
+            #endif
+        }
+        .modifier(MusicAccountsPresenter(presentation: presentation))
+        .settingsPageTitle("音乐账号")
+    }
+}
+
 /// The page behind `Destination.settings(_:)`.
 struct SettingsPageView: View {
     let page: SettingsPage
 
     var body: some View {
         switch page {
+        case .accounts: MusicAccountsSettingsPage()
         case .general: GeneralSettingsPage()
         case .customBackground: CustomBackgroundSettingsPage()
         #if os(iOS)
@@ -380,6 +957,8 @@ struct SettingsPageView: View {
         case .shortcuts: ShortcutSettingsView()
         #endif
         case .autoMix: AutoMixSettingsPage()
+        case .audioSourcePreferences: AudioSourcePreferencesPage()
+        case .lyricsSourcePreferences: LyricsSourcePreferencesPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
         case .pluginDetail(let id): PluginDetailView(pluginID: id, flow: PluginInstallFlow.shared)
@@ -392,6 +971,7 @@ struct SettingsPageView: View {
         case .featureGuide: FeatureGuidePage()
         case .about: AboutSettingsPage()
         case .licenses: OpenSourceLicensesView()
+        case .subpage(let sub, let focusID): SettingsSubpageView(subpage: sub, focusID: focusID)
         }
     }
 }
@@ -404,6 +984,7 @@ struct SettingsPageLink<Status: View>: View {
     let title: LocalizedStringKey
     let systemImage: String
     @ViewBuilder var status: Status
+    @Environment(\.openSettingsPage) private var openSettingsPage
     #if os(macOS)
     @Environment(\.openDestination) private var openDestination
     #endif
@@ -411,7 +992,11 @@ struct SettingsPageLink<Status: View>: View {
     var body: some View {
         #if os(macOS)
         Button {
-            openDestination(.settings(page))
+            if let openSettingsPage {
+                openSettingsPage(page)
+            } else {
+                openDestination(.settings(page))
+            }
         } label: {
             HStack {
                 Label(title, systemImage: systemImage)
@@ -462,7 +1047,7 @@ private struct AutoMixSettingsLink: View {
 }
 
 /// Flags a sync problem, or plugins waiting for approval, that only the page itself can resolve.
-private struct SyncSettingsLink: View {
+struct SyncSettingsLink: View {
     @ObservedObject private var sync = SyncService.shared
     @ObservedObject private var plugins = PluginManager.shared
 
@@ -536,50 +1121,20 @@ private func settingsToggleRow(
 }
 
 #if os(iOS)
-private enum AutoPlayModeOption: Int, CaseIterable, Identifiable {
-    case off = 0
-    case firstLaunch = 1
-    case everyOpen = 2
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .off: return "关闭"
-        case .firstLaunch: return "首次进入自动播放"
-        case .everyOpen: return "每次打开自动播放"
-        }
-    }
-
-    var summary: String {
-        switch self {
-        case .off: return "打开应用后等待手动播放。"
-        case .firstLaunch: return "仅杀掉重开那一次自动继续播放，切后台回来不触发。"
-        case .everyOpen: return "杀掉重开或从后台回到前台时都会自动继续播放（通话或麦克风占用时跳过）。"
-        }
-    }
-}
-
-private struct AutoPlayModePickerRow: View {
+struct AutoPlayModePickerRow: View {
     @ObservedObject var settings: SettingsManager
     @AppStorage(HostFeature.resumeOnReturn.key) private var resumeOnReturn = false
 
     private var selection: Binding<AutoPlayModeOption> {
         Binding {
-            if !settings.autoPlayOnLaunchEnabled { return .off }
-            return resumeOnReturn ? .everyOpen : .firstLaunch
+            AutoPlayModeOption.current(
+                autoPlayOnLaunch: settings.autoPlayOnLaunchEnabled,
+                resumeOnReturn: resumeOnReturn
+            )
         } set: { mode in
-            switch mode {
-            case .off:
-                settings.autoPlayOnLaunchEnabled = false
-                resumeOnReturn = false
-            case .firstLaunch:
-                settings.autoPlayOnLaunchEnabled = true
-                resumeOnReturn = false
-            case .everyOpen:
-                settings.autoPlayOnLaunchEnabled = true
-                resumeOnReturn = true
-            }
+            let flags = mode.resolvedFlags()
+            settings.autoPlayOnLaunchEnabled = flags.autoPlayOnLaunch
+            resumeOnReturn = flags.resumeOnReturn
         }
     }
 
@@ -653,6 +1208,13 @@ private struct GeneralSettingsPage: View {
                                     : "下滑时底栏收成一行，上滑或轻点可展开。",
                                 isOn: $settings.safariBarScrollCollapseEnabled
                             )
+                            if settings.iosBottomBarStyle == .safariCompact {
+                                settingsToggleRow(
+                                    "底栏显示独立「搜索」按钮",
+                                    detail: "默认关闭以保持极简对称胶囊（仍可上滑胶囊进入探索与搜索）。开启后在音乐库旁显示搜索圆钮。",
+                                    isOn: $settings.safariBarShowSearchButton
+                                )
+                            }
                             if settings.iosBottomBarStyle == .appleMusicCollapsible {
                                 if #available(iOS 26.0, *) {
                                     settingsToggleRow(
@@ -1116,7 +1678,7 @@ private struct MergedCollectionAndChorusSettingsPage: View {
             Section {
                 settingsToggleRow(
                     "启用跨平台聚合漫游电台",
-                    detail: "合并已启用平台的私人 FM、日推和猜你喜欢，去重后随机播放。",
+                    detail: "合并已启用平台的私人 FM、日推、汽水偏好与猜你喜欢，去重后随机播放。",
                     isOn: $settings.aggregateRoamingEnabled
                 )
                 if settings.aggregateRoamingEnabled {
@@ -1124,7 +1686,7 @@ private struct MergedCollectionAndChorusSettingsPage: View {
                         showRoamingConfig = true
                     } label: {
                         HStack {
-                            Label("配置漫游平台与模式", systemImage: "dot.radiowaves.left.and.right")
+                            Label("配置漫游平台与模式（含汽水口味）", systemImage: "dot.radiowaves.left.and.right")
                                 .foregroundStyle(.primary)
                             Spacer()
                             Text(roaming.activeSourcesSummary)
@@ -1139,6 +1701,23 @@ private struct MergedCollectionAndChorusSettingsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
+                Button {
+                    Task {
+                        let summary = await PlatformCloudSyncManager.shared.syncAllBidirectional(forcePull: true)
+                        ToastCenter.shared.show(summary)
+                    }
+                } label: {
+                    HStack {
+                        Label("双向同步汽水及各平台听歌时长与喜好", systemImage: "arrow.triangle.2.circlepath.circle")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("已记 \(QishuiPlayedMediaStore.shared.items.count) 首")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             } header: {
                 Text("跨平台聚合漫游")
             }
@@ -1199,39 +1778,47 @@ private struct CustomSourcesSettingsPage: View {
     @ObservedObject private var trackSourcePrefs = TrackSourcePreferenceStore.shared
     @StateObject private var presentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
+    @State private var showClearMemoryConfirm = false
 
     var body: some View {
         // Alerts hang off the container, not the Form, so they survive List updates.
         VStack(spacing: 0) {
             SettingsPageForm {
-                if settings.enhancedFeaturesEnabled {
-                    Section("音源解析策略") {
-                        settingsToggleRow(
-                            "最高音质优先（多源比对择优 + 单曲记忆）",
-                            detail: "请求高音质时等待自定义源返回结果，并记住你手动选过的高音质音源。",
-                            isOn: $settings.preferHighestQualityOverSpeed
-                        )
-                        settingsToggleRow(
-                            "优先使用歌曲所属原平台音源",
-                            detail: "先试原平台。音质达标时不消耗自定义源额度，否则再尝试其他音源。",
-                            isOn: $settings.preferOriginPlatformSource
-                        )
-                        if trackSourcePrefs.count > 0 {
-                            Button(role: .destructive) {
-                                trackSourcePrefs.clearAll()
-                                ToastCenter.shared.show("已清除所有单曲音源记忆")
-                            } label: {
-                                Label("清除单曲音源记忆（\(trackSourcePrefs.count) 首）", systemImage: "arrow.counterclockwise")
-                            }
-                        }
-                    }
-                }
                 CustomSourcesSection(presentation: presentation)
                 SourceRepositorySection()
+                Section {
+                    Button(role: .destructive) {
+                        showClearMemoryConfirm = true
+                    } label: {
+                        HStack {
+                            Label("清除单曲音源记忆", systemImage: "arrow.counterclockwise")
+                            Spacer()
+                            Text("\(trackSourcePrefs.count) 首")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        }
+                    }
+                    .disabled(trackSourcePrefs.count == 0)
+                    .accessibilityIdentifier("clearTrackSourceMemoryButton")
+                } header: {
+                    Text("单曲音源记忆")
+                } footer: {
+                    Text("清除后将忘记每首歌记住的首选音源，下次播放按当前音源优先级重新解析，不影响已下载歌曲与自定义音源。")
+                }
             }
-                .filePickerHost(fileImporter)
+            .filePickerHost(fileImporter)
         }
         .modifier(CustomSourcesPresenter(presentation: presentation))
+        .confirmationDialog("清除全部单曲音源记忆？", isPresented: $showClearMemoryConfirm, titleVisibility: .visible) {
+            Button("确认清除（\(trackSourcePrefs.count) 首）", role: .destructive) {
+                trackSourcePrefs.clearAll()
+                ToastCenter.shared.show("已清除全部单曲音源记忆")
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("将清除已记住的 \(trackSourcePrefs.count) 首单曲首选音源记录，下次播放时按当前音源优先级重新解析。不会删除已下载歌曲或自定义音源配置。")
+        }
         .settingsPageTitle("自定义源管理")
     }
 }
@@ -1293,7 +1880,7 @@ private struct FeatureControlsSummaryBadge: View {
 }
 
 #if os(iOS)
-private struct BottomBarLyricColorPickerRow: View {
+struct BottomBarLyricColorPickerRow: View {
     @ObservedObject var settings: SettingsManager
     @Environment(\.colorScheme) private var colorScheme
 

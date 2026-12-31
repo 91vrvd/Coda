@@ -1,4 +1,38 @@
+import Combine
 import SwiftUI
+
+@MainActor
+private final class SidebarChromeSettings: ObservableObject {
+    static let shared = SidebarChromeSettings()
+    @Published private(set) var enhancedFeaturesEnabled: Bool
+    @Published private(set) var socialDiscoveryEnabled: Bool
+    @Published private(set) var collapsedLibraryProviders: Set<String>
+    @Published private(set) var hiddenLibraryPlaylistIDs: Set<String>
+
+    private init() {
+        let s = SettingsManager.shared
+        enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
+        socialDiscoveryEnabled = s.socialDiscoveryEnabled
+        collapsedLibraryProviders = s.collapsedLibraryProviders
+        hiddenLibraryPlaylistIDs = s.hiddenLibraryPlaylistIDs
+        s.$enhancedFeaturesEnabled.removeDuplicates().assign(to: &$enhancedFeaturesEnabled)
+        s.$socialDiscoveryEnabled.removeDuplicates().assign(to: &$socialDiscoveryEnabled)
+        s.$collapsedLibraryProviders.removeDuplicates().assign(to: &$collapsedLibraryProviders)
+        s.$hiddenLibraryPlaylistIDs.removeDuplicates().assign(to: &$hiddenLibraryPlaylistIDs)
+    }
+
+    func isLibraryProviderCollapsed(_ provider: MusicProvider) -> Bool {
+        collapsedLibraryProviders.contains(provider.rawValue)
+    }
+
+    func isLibraryPlaylistHidden(provider: MusicProvider, id: Int) -> Bool {
+        hiddenLibraryPlaylistIDs.contains("\(provider.rawValue):\(id)")
+    }
+
+    func toggleLibraryProviderCollapsed(_ provider: MusicProvider) {
+        SettingsManager.shared.toggleLibraryProviderCollapsed(provider)
+    }
+}
 
 enum SidebarLayout {
     static let outerInset: CGFloat = 8
@@ -15,7 +49,7 @@ struct SidebarView: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var accountManager = MusicAccountManager.shared
     @ObservedObject private var aggregateMode = AggregateMode.shared
-    @ObservedObject private var settings = SettingsManager.shared
+    @ObservedObject private var settings = SidebarChromeSettings.shared
     @ObservedObject private var playlistOrder = PlaylistOrderStore.shared
     @ScaledMetric(relativeTo: .headline) private var identityTextSize: CGFloat = 14
     @ScaledMetric(relativeTo: .title2) private var sectionTextSize: CGFloat = 20
@@ -35,6 +69,9 @@ struct SidebarView: View {
                 row(.home, title: "推荐", icon: "house.fill")
                 // One 探索 entry, as in the tab bar: search with the 精选 shelves under it.
                 row(.search, title: "探索", icon: "safari.fill")
+                if settings.enhancedFeaturesEnabled && settings.socialDiscoveryEnabled {
+                    row(.social, title: "动态", icon: "sparkles.rectangle.stack.fill")
+                }
                 row(.account, title: "音乐库", icon: NavigationSymbol.library)
             } header: {
                 sectionTitle("音乐")
@@ -661,6 +698,9 @@ struct AccountDetailsView: View {
             extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") { openDestination(.playRanking) })
         }
         extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") { openDestination(.listeningReport) })
+        if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.socialDiscoveryEnabled {
+            extras.append(LibraryShortcut(title: String(localized: "动态与关注"), icon: "sparkles.rectangle.stack") { openDestination(.socialFeed) })
+        }
         extras.append(LibraryShortcut(title: String(localized: "管理歌单与分区显示"), icon: "eye") { showLibraryVisibility = true })
         return extras
     }
@@ -695,6 +735,9 @@ struct AccountDetailsView: View {
                 }
                 Button { openDestination(.downloaded) } label: { Label("下载", systemImage: "arrow.down.circle") }
                 Button { openDestination(.listeningReport) } label: { Label("听歌报告", systemImage: "chart.pie") }
+                if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.socialDiscoveryEnabled {
+                    Button { openDestination(.socialFeed) } label: { Label("动态与关注", systemImage: "sparkles.rectangle.stack") }
+                }
             } label: { PlaylistMoreLabel() }
             .accessibilityLabel("账户选项")
             .accessibilityIdentifier("accountMoreActions")

@@ -275,6 +275,7 @@ struct PlaylistDetailHero<Actions: View>: View {
     var isLoading = false
     var fullBleedArtwork = false
     var motionCoverURL: URL? = nil
+    var titleLogoURL: URL? = nil
     var bottomPadding: CGFloat = Theme.Spacing.small
     @ViewBuilder var actions: () -> Actions
 
@@ -459,6 +460,15 @@ struct PlaylistDetailHero<Actions: View>: View {
             if isLoading {
                 SkeletonView(cornerRadius: 4)
                     .frame(width: min(availableWidth - 48, 220), height: titleLineHeight)
+            } else if let logoURL = titleLogoURL {
+                ArtistWordmarkLogoView(
+                    url: logoURL,
+                    fallbackTitle: title,
+                    maxWidth: max(180, min(availableWidth - phoneLayout.contentInset * 2, 310))
+                )
+                .shadow(color: fullBleedArtwork ? heroTitleShadowColor : .clear, radius: 8, x: 0, y: 2)
+                .accessibilityLabel(title)
+                .accessibilityAddTraits(.isHeader)
             } else {
                 Text(title)
                     .font(Theme.Typography.detailTitle)
@@ -878,3 +888,56 @@ struct DetailSearchOverlayModifier: ViewModifier {
     }
 }
 #endif
+
+/// Displays an artist's official Apple Music wordmark logo with balanced visual area,
+/// falling back cleanly to the artist's title text while loading or if unavailable.
+private struct ArtistWordmarkLogoView: View {
+    let url: URL
+    let fallbackTitle: String
+    let maxWidth: CGFloat
+
+    @State private var loaded: (url: URL, image: PlatformImage)?
+
+    private static let minMaxHeight: CGFloat = 52
+    private static let portraitMaxHeight: CGFloat = 112
+    private static let targetArea: CGFloat = 28000
+
+    private var currentImage: PlatformImage? {
+        if let loaded, loaded.url == url { return loaded.image }
+        return ImageCache.shared.cachedImage(for: url)
+    }
+
+    private func resolvedMaxHeight(for image: PlatformImage) -> CGFloat {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return Self.minMaxHeight }
+        let aspect = max(size.width / size.height, 0.2)
+        let balanced = (Self.targetArea / aspect).squareRoot()
+        return min(Self.portraitMaxHeight, max(Self.minMaxHeight, balanced.rounded()))
+    }
+
+    var body: some View {
+        Group {
+            if let image = currentImage {
+                Image(platformImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: maxWidth, maxHeight: resolvedMaxHeight(for: image), alignment: .bottom)
+            } else {
+                Text(fallbackTitle)
+                    .font(Theme.Typography.detailTitle)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: maxWidth, alignment: .bottom)
+        .task(id: url) {
+            if let cached = ImageCache.shared.cachedImage(for: url) {
+                loaded = (url, cached)
+                return
+            }
+            guard let image = await ImageCache.shared.image(for: url),
+                  !Task.isCancelled else { return }
+            loaded = (url, image)
+        }
+    }
+}

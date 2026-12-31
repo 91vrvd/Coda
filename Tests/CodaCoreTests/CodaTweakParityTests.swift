@@ -165,9 +165,9 @@ struct CodaTweakParityTests {
             osVersion: "iOS 18.0",
             deviceSummary: "iPhone"
         )
-        let url = CrashReportManager.buildGitHubIssueURL(report: report, repository: "91vrvd/Coda")
+        let url = CrashReportManager.buildGitHubIssueURL(report: report, repository: "Wow-CaiCai/Coda")
         #expect(url != nil)
-        #expect(url?.absoluteString.contains("github.com/91vrvd/Coda/issues/new") == true)
+        #expect(url?.absoluteString.contains("github.com/Wow-CaiCai/Coda/issues/new") == true)
         #expect(url?.absoluteString.contains("abc12345") == true)
 
         let now = Date()

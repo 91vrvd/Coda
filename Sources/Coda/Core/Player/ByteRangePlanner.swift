@@ -35,6 +35,17 @@ struct ByteRangePlanner {
         cachedRanges.first { $0.lowerBound <= offset && offset < $0.upperBound }
     }
 
+    func missingRanges(in requestedRange: Range<Int64>) -> [Range<Int64>] {
+        subtract(cachedRanges, from: requestedRange)
+    }
+
+    /// Missing ranges strictly before the highest cached range (e.g., gaps left
+    /// behind after seeking into the middle of a track during a quality switch).
+    func leadingMissingRanges() -> [Range<Int64>] {
+        guard let highest = cachedRanges.last, highest.lowerBound > 0 else { return [] }
+        return subtract(cachedRanges, from: 0..<highest.lowerBound)
+    }
+
     func isComplete(contentLength: Int64) -> Bool {
         cachedRanges.count == 1
             && cachedRanges[0].lowerBound == 0

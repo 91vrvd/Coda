@@ -144,6 +144,7 @@ enum SidebarItem: Hashable {
     case home
     case fm
     case search
+    case social
     case account
     case settings
     case likedSongs
@@ -184,6 +185,9 @@ enum Destination: Hashable {
     case neteasePodcasts
     case neteasePodcast(NeteasePodcastRadio)
     case mergedCollection
+    case socialFeed
+    case socialUser(SocialUser)
+    case socialPlaylist(SocialPlaylistSummary)
 }
 
 extension Destination {
@@ -323,6 +327,12 @@ struct DestinationsModifier: ViewModifier {
             NeteasePodcastDetailView(radio: radio)
         case .mergedCollection:
             MergedCollectionDetailView()
+        case .socialFeed:
+            SocialFeedView()
+        case .socialUser(let user):
+            SocialUserProfileView(initialUser: user)
+        case .socialPlaylist(let playlist):
+            SocialPlaylistView(playlist: playlist)
         }
     }
 }

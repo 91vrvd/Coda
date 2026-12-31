@@ -725,6 +725,8 @@ final class SettingsManager: ObservableObject {
         static let showLibraryPodcastsSection = "settings.showLibraryPodcastsSection"
         static let showLibraryAlbumsSection = "settings.showLibraryAlbumsSection"
         static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
+        static let safariBarShowSearchButton = "settings.safariBarShowSearchButton"
+        static let socialDiscoveryEnabled = "settings.socialDiscoveryEnabled"
         static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
         static let bottomBarLiveLyricColorPreset = "settings.bottomBarLiveLyricColorPreset"
         static let bottomBarLiveLyricCustomHex = "settings.bottomBarLiveLyricCustomHex"
@@ -753,6 +755,26 @@ final class SettingsManager: ObservableObject {
         static let mvAutoFollowNextTrack = "settings.mvAutoFollowNextTrack.v2"
         static let autoPlayOnLaunchEnabled = "settings.autoPlayOnLaunchEnabled"
         static let mvActionBarMigratedV1 = "settings.mvActionBarMigratedV1"
+        static let cinemaCustomURL = "settings.cinemaCustomURL"
+        // New ported toggles & preferences (2026-12-31)
+        static let crossPlatformCacheReuseEnabled = "settings.crossPlatformCacheReuseEnabled"
+        static let cacheToLocalEnabled = "settings.cacheToLocalEnabled"
+        static let customAudioSourceOrderEnabled = "settings.customAudioSourceOrderEnabled"
+        static let audioSourceOrder = "settings.audioSourceOrder"
+        static let disabledAudioSourcePlatforms = "settings.disabledAudioSourcePlatforms"
+        static let customLyricsSourceOrderEnabled = "settings.customLyricsSourceOrderEnabled"
+        static let lyricsSourceOrder = "settings.lyricsSourceOrder"
+        static let disabledLyricsSources = "settings.disabledLyricsSources"
+        static let motionCoverDataSaverEnabled = "settings.motionCoverDataSaverEnabled"
+        static let alphabetIndexBarEnabled = "settings.alphabetIndexBarEnabled"
+        static let artistWordmarkLogoEnabled = "settings.artistWordmarkLogoEnabled"
+        static let artistBioAndLatestReleaseEnabled = "settings.artistBioAndLatestReleaseEnabled"
+        static let controlCenterMediaSuggestionsEnabled = "settings.controlCenterMediaSuggestionsEnabled"
+        static let desktopLyricsClickThrough = "settings.desktopLyricsClickThrough"
+        static let macTrackpadScrollAdjustEnabled = "settings.macTrackpadScrollAdjustEnabled"
+        static let macIndependentFullScreenPlayerEnabled = "settings.macIndependentFullScreenPlayerEnabled"
+        static let customDownloadDirectoryEnabled = "settings.customDownloadDirectoryEnabled"
+        static let customDownloadDirectory = "settings.customDownloadDirectory"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -1335,7 +1357,7 @@ final class SettingsManager: ObservableObject {
     /// Play alongside other apps' audio. The system does not treat a mixable
     /// app as the Now Playing app, so smart coexistence restores Now Playing once other apps stop.
     @Published var mixWithOtherApps: Bool {
-        didSet { RunLog.setting("与其他应用同时播放", oldValue, mixWithOtherApps); UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
+        didSet { RunLog.setting("与其他应用智能切换播放", oldValue, mixWithOtherApps); UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
     }
 
     /// Shake the device to flip between portrait and landscape, even with
@@ -1591,6 +1613,258 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Shows the dedicated Search circle button inside the Safari compact bottom bar (default OFF to keep the capsule minimal).
+    @Published var safariBarShowSearchButton: Bool {
+        didSet {
+            UserDefaults.standard.set(safariBarShowSearchButton, forKey: Keys.safariBarShowSearchButton)
+        }
+    }
+
+    /// Shows cross-platform social discovery entries (动态广场 / 搜索用户 / 关注更新). Default OFF to stay lightweight and quiet.
+    @Published var socialDiscoveryEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台动态与关注入口", oldValue, socialDiscoveryEnabled)
+            UserDefaults.standard.set(socialDiscoveryEnabled, forKey: Keys.socialDiscoveryEnabled)
+        }
+    }
+
+    // MARK: - Cross-Platform Cache / Source & Lyrics Order / UI / macOS / Control Center Toggles
+
+    /// Reuses cached or downloaded audio across different platforms when title, artist, album, version and duration match.
+    @Published var crossPlatformCacheReuseEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台音频缓存与下载复用", oldValue, crossPlatformCacheReuseEnabled)
+            UserDefaults.standard.set(crossPlatformCacheReuseEnabled, forKey: Keys.crossPlatformCacheReuseEnabled)
+        }
+    }
+
+    /// Shows batch and single-track "缓存转本地" actions to promote cached audio into Downloads and free duplicate cache.
+    @Published var cacheToLocalEnabled: Bool {
+        didSet {
+            RunLog.setting("批量缓存转本地", oldValue, cacheToLocalEnabled)
+            UserDefaults.standard.set(cacheToLocalEnabled, forKey: Keys.cacheToLocalEnabled)
+        }
+    }
+
+    /// Enables custom drag-reordered priority and per-source switches for official platforms & custom audio sources.
+    @Published var customAudioSourceOrderEnabled: Bool {
+        didSet {
+            RunLog.setting("自定义音源优选顺序", oldValue, customAudioSourceOrderEnabled)
+            UserDefaults.standard.set(customAudioSourceOrderEnabled, forKey: Keys.customAudioSourceOrderEnabled)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Unified priority order (`platform:<rawValue>` / `custom:<id>`) used when `customAudioSourceOrderEnabled` is true.
+    @Published var audioSourceOrder: [String] {
+        didSet {
+            UserDefaults.standard.set(audioSourceOrder, forKey: Keys.audioSourceOrder)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Official platform rawValues disabled as audio playback sources (browsing unaffected).
+    @Published var disabledAudioSourcePlatforms: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(disabledAudioSourcePlatforms).sorted(), forKey: Keys.disabledAudioSourcePlatforms)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Enables custom drag-reordered priority and per-source switches for automatic lyrics matching.
+    @Published var customLyricsSourceOrderEnabled: Bool {
+        didSet {
+            RunLog.setting("自定义歌词优选顺序", oldValue, customLyricsSourceOrderEnabled)
+            UserDefaults.standard.set(customLyricsSourceOrderEnabled, forKey: Keys.customLyricsSourceOrderEnabled)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Ordered `LyricsSource.rawValue` list used when `customLyricsSourceOrderEnabled` is true.
+    @Published var lyricsSourceOrder: [String] {
+        didSet {
+            UserDefaults.standard.set(lyricsSourceOrder, forKey: Keys.lyricsSourceOrder)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Disabled `LyricsSource.rawValue` set for automatic lyrics lookup.
+    @Published var disabledLyricsSources: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(disabledLyricsSources).sorted(), forKey: Keys.disabledLyricsSources)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Skips downloading new motion covers on cellular or personal hotspot connections (already cached clips still play).
+    @Published var motionCoverDataSaverEnabled: Bool {
+        didSet {
+            RunLog.setting("动态封面蜂窝省流模式", oldValue, motionCoverDataSaverEnabled)
+            UserDefaults.standard.set(motionCoverDataSaverEnabled, forKey: Keys.motionCoverDataSaverEnabled)
+        }
+    }
+
+    /// Shows the A-Z quick alphabet index scrubber along the trailing edge of sorted song lists.
+    @Published var alphabetIndexBarEnabled: Bool {
+        didSet {
+            RunLog.setting("列表右侧 A-Z 字母索引栏", oldValue, alphabetIndexBarEnabled)
+            UserDefaults.standard.set(alphabetIndexBarEnabled, forKey: Keys.alphabetIndexBarEnabled)
+        }
+    }
+
+    /// Shows official Apple Music wordmark logos in the Artist detail hero when available.
+    @Published var artistWordmarkLogoEnabled: Bool {
+        didSet {
+            RunLog.setting("歌手页官方艺术字 Logo", oldValue, artistWordmarkLogoEnabled)
+            UserDefaults.standard.set(artistWordmarkLogoEnabled, forKey: Keys.artistWordmarkLogoEnabled)
+        }
+    }
+
+    /// Shows the Artist biography sheet entry and the Latest Release card on Artist detail pages.
+    @Published var artistBioAndLatestReleaseEnabled: Bool {
+        didSet {
+            RunLog.setting("歌手简介与最新发布卡片", oldValue, artistBioAndLatestReleaseEnabled)
+            UserDefaults.standard.set(artistBioAndLatestReleaseEnabled, forKey: Keys.artistBioAndLatestReleaseEnabled)
+        }
+    }
+
+    /// Publishes Control Center / Lock Screen recommended playlist cards via `INUpcomingMediaManager` (iOS).
+    @Published var controlCenterMediaSuggestionsEnabled: Bool {
+        didSet {
+            RunLog.setting("控制中心与锁屏歌单推荐卡片", oldValue, controlCenterMediaSuggestionsEnabled)
+            UserDefaults.standard.set(controlCenterMediaSuggestionsEnabled, forKey: Keys.controlCenterMediaSuggestionsEnabled)
+            NotificationCenter.default.post(name: .codaMediaSuggestionsPreferenceChanged, object: nil)
+        }
+    }
+
+    /// Locks macOS floating desktop lyrics to mouse click-through (`ignoresMouseEvents = true`).
+    @Published var desktopLyricsClickThrough: Bool {
+        didSet {
+            RunLog.setting("桌面歌词鼠标穿透", oldValue, desktopLyricsClickThrough)
+            UserDefaults.standard.set(desktopLyricsClickThrough, forKey: Keys.desktopLyricsClickThrough)
+            #if os(macOS)
+            DesktopLyricsController.shared.applyClickThroughPreference()
+            #endif
+        }
+    }
+
+    /// Enables macOS trackpad two-finger scroll / mouse wheel adjustment on scrubber & volume bars.
+    @Published var macTrackpadScrollAdjustEnabled: Bool {
+        didSet {
+            RunLog.setting("触控板双指滑与滚轮微调", oldValue, macTrackpadScrollAdjustEnabled)
+            UserDefaults.standard.set(macTrackpadScrollAdjustEnabled, forKey: Keys.macTrackpadScrollAdjustEnabled)
+        }
+    }
+
+    /// Opens macOS full-screen Now Playing in an independent macOS Space (Space 2), leaving the main window intact.
+    @Published var macIndependentFullScreenPlayerEnabled: Bool {
+        didSet {
+            RunLog.setting("独立全屏播放空间", oldValue, macIndependentFullScreenPlayerEnabled)
+            UserDefaults.standard.set(macIndependentFullScreenPlayerEnabled, forKey: Keys.macIndependentFullScreenPlayerEnabled)
+        }
+    }
+
+    /// Enables user-selected download folder on macOS (when OFF, uses the default private store).
+    @Published var customDownloadDirectoryEnabled: Bool {
+        didSet {
+            RunLog.setting("自定义下载目录", oldValue, customDownloadDirectoryEnabled)
+            UserDefaults.standard.set(customDownloadDirectoryEnabled, forKey: Keys.customDownloadDirectoryEnabled)
+        }
+    }
+
+    /// User-chosen macOS download directory path when `customDownloadDirectoryEnabled` is true.
+    @Published var customDownloadDirectoryPath: String? {
+        didSet {
+            RunLog.setting("下载目录路径", oldValue ?? "默认", customDownloadDirectoryPath ?? "默认")
+            if let path = customDownloadDirectoryPath, !path.isEmpty {
+                UserDefaults.standard.set(path, forKey: Keys.customDownloadDirectory)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Keys.customDownloadDirectory)
+            }
+        }
+    }
+
+    func isAudioSourcePlatformEnabled(_ provider: MusicProvider) -> Bool {
+        guard customAudioSourceOrderEnabled else { return true }
+        return !disabledAudioSourcePlatforms.contains(provider.rawValue)
+    }
+
+    func setAudioSourcePlatformEnabled(_ provider: MusicProvider, enabled: Bool) {
+        if enabled {
+            disabledAudioSourcePlatforms.remove(provider.rawValue)
+        } else {
+            disabledAudioSourcePlatforms.insert(provider.rawValue)
+        }
+    }
+
+    func resolvedAudioSourceKeys(platforms: [MusicProvider], customSources: [CustomSource]) -> [String] {
+        let defaultKeys = platforms.map(AudioSourcePreferenceKey.platform)
+            + customSources.map { AudioSourcePreferenceKey.custom($0.id) }
+        guard customAudioSourceOrderEnabled else { return defaultKeys }
+        let valid = Set(defaultKeys)
+        var ordered: [String] = []
+        var seen = Set<String>()
+        for key in audioSourceOrder where valid.contains(key) && seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        for key in defaultKeys where seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        return ordered
+    }
+
+    func resetAudioSourcePreferences() {
+        audioSourceOrder = []
+        disabledAudioSourcePlatforms = []
+    }
+
+    func isLyricsSourceEnabled(_ source: LyricsSource) -> Bool {
+        guard customLyricsSourceOrderEnabled else { return true }
+        return !disabledLyricsSources.contains(source.rawValue)
+    }
+
+    @discardableResult
+    func setLyricsSourceEnabled(
+        _ source: LyricsSource,
+        enabled: Bool,
+        active: [LyricsSource]? = nil
+    ) -> Bool {
+        if enabled {
+            disabledLyricsSources.remove(source.rawValue)
+            return true
+        }
+        let pool = active ?? LyricsSource.activeProviders
+        let remainingEnabled = pool.filter { candidate in
+            candidate != source && !disabledLyricsSources.contains(candidate.rawValue)
+        }
+        guard !remainingEnabled.isEmpty else {
+            return false
+        }
+        disabledLyricsSources.insert(source.rawValue)
+        return true
+    }
+
+    func resolvedLyricsSources(active: [LyricsSource]) -> [LyricsSource] {
+        guard customLyricsSourceOrderEnabled else { return active }
+        let byRaw = Dictionary(uniqueKeysWithValues: active.map { ($0.rawValue, $0) })
+        var ordered: [LyricsSource] = []
+        var seen = Set<LyricsSource>()
+        for raw in lyricsSourceOrder {
+            if let source = byRaw[raw], seen.insert(source).inserted {
+                ordered.append(source)
+            }
+        }
+        for source in active where seen.insert(source).inserted {
+            ordered.append(source)
+        }
+        return ordered
+    }
+
+    func resetLyricsSourcePreferences() {
+        lyricsSourceOrder = []
+        disabledLyricsSources = []
+    }
+
     /// Displays real-time synced lyric line inside the Apple Music collapsible mini-player bar (default OFF; Issue #22).
     @Published var appleMusicBarLiveLyricsEnabled: Bool {
         didSet {
@@ -1639,6 +1913,16 @@ final class SettingsManager: ObservableObject {
                 NowPlayingMVController.shared.teardownCompletely(player: PlayerService.shared)
                 MusicVideoService.shared.clearCache()
             }
+        }
+    }
+
+    /// Enables the embedded Moovie-compatible Cinema empty-shell player entry points.
+    /// Zero background RAM/battery when closed (strictly lazy-loaded WKWebView).
+
+    /// Optional self-hosted URL for the Cinema shell (empty uses offline built-in bundle + native relay).
+    @Published var cinemaCustomURL: String {
+        didSet {
+            UserDefaults.standard.set(cinemaCustomURL, forKey: Keys.cinemaCustomURL)
         }
     }
 
@@ -2228,6 +2512,26 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool { aggregateRoamingEnabled = v }
         if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
         if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
+        safariBarShowSearchButton = defaults.object(forKey: Keys.safariBarShowSearchButton) as? Bool ?? false
+        socialDiscoveryEnabled = defaults.object(forKey: Keys.socialDiscoveryEnabled) as? Bool ?? false
+        crossPlatformCacheReuseEnabled = defaults.object(forKey: Keys.crossPlatformCacheReuseEnabled) as? Bool ?? true
+        cacheToLocalEnabled = defaults.object(forKey: Keys.cacheToLocalEnabled) as? Bool ?? true
+        customAudioSourceOrderEnabled = defaults.object(forKey: Keys.customAudioSourceOrderEnabled) as? Bool ?? false
+        audioSourceOrder = defaults.stringArray(forKey: Keys.audioSourceOrder) ?? []
+        disabledAudioSourcePlatforms = Set(defaults.stringArray(forKey: Keys.disabledAudioSourcePlatforms) ?? [])
+        customLyricsSourceOrderEnabled = defaults.object(forKey: Keys.customLyricsSourceOrderEnabled) as? Bool ?? false
+        lyricsSourceOrder = defaults.stringArray(forKey: Keys.lyricsSourceOrder) ?? []
+        disabledLyricsSources = Set(defaults.stringArray(forKey: Keys.disabledLyricsSources) ?? [])
+        motionCoverDataSaverEnabled = defaults.object(forKey: Keys.motionCoverDataSaverEnabled) as? Bool ?? true
+        alphabetIndexBarEnabled = defaults.object(forKey: Keys.alphabetIndexBarEnabled) as? Bool ?? true
+        artistWordmarkLogoEnabled = defaults.object(forKey: Keys.artistWordmarkLogoEnabled) as? Bool ?? true
+        artistBioAndLatestReleaseEnabled = defaults.object(forKey: Keys.artistBioAndLatestReleaseEnabled) as? Bool ?? true
+        controlCenterMediaSuggestionsEnabled = defaults.object(forKey: Keys.controlCenterMediaSuggestionsEnabled) as? Bool ?? true
+        desktopLyricsClickThrough = defaults.object(forKey: Keys.desktopLyricsClickThrough) as? Bool ?? false
+        macTrackpadScrollAdjustEnabled = defaults.object(forKey: Keys.macTrackpadScrollAdjustEnabled) as? Bool ?? true
+        macIndependentFullScreenPlayerEnabled = defaults.object(forKey: Keys.macIndependentFullScreenPlayerEnabled) as? Bool ?? true
+        customDownloadDirectoryEnabled = defaults.object(forKey: Keys.customDownloadDirectoryEnabled) as? Bool ?? false
+        customDownloadDirectoryPath = defaults.string(forKey: Keys.customDownloadDirectory)
         objectWillChange.send()
     }
 
@@ -2318,6 +2622,26 @@ final class SettingsManager: ObservableObject {
         lyricsTapMiniCoverReturnsToCover = defaults.object(forKey: Keys.lyricsTapMiniCoverReturnsToCover) as? Bool ?? true
         iPhoneLastNowPlayingShowsLyrics = defaults.object(forKey: Keys.iPhoneLastNowPlayingShowsLyrics) as? Bool ?? false
         appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
+        safariBarShowSearchButton = defaults.object(forKey: Keys.safariBarShowSearchButton) as? Bool ?? false
+        socialDiscoveryEnabled = defaults.object(forKey: Keys.socialDiscoveryEnabled) as? Bool ?? false
+        crossPlatformCacheReuseEnabled = defaults.object(forKey: Keys.crossPlatformCacheReuseEnabled) as? Bool ?? true
+        cacheToLocalEnabled = defaults.object(forKey: Keys.cacheToLocalEnabled) as? Bool ?? true
+        customAudioSourceOrderEnabled = defaults.object(forKey: Keys.customAudioSourceOrderEnabled) as? Bool ?? false
+        audioSourceOrder = defaults.stringArray(forKey: Keys.audioSourceOrder) ?? []
+        disabledAudioSourcePlatforms = Set(defaults.stringArray(forKey: Keys.disabledAudioSourcePlatforms) ?? [])
+        customLyricsSourceOrderEnabled = defaults.object(forKey: Keys.customLyricsSourceOrderEnabled) as? Bool ?? false
+        lyricsSourceOrder = defaults.stringArray(forKey: Keys.lyricsSourceOrder) ?? []
+        disabledLyricsSources = Set(defaults.stringArray(forKey: Keys.disabledLyricsSources) ?? [])
+        motionCoverDataSaverEnabled = defaults.object(forKey: Keys.motionCoverDataSaverEnabled) as? Bool ?? true
+        alphabetIndexBarEnabled = defaults.object(forKey: Keys.alphabetIndexBarEnabled) as? Bool ?? true
+        artistWordmarkLogoEnabled = defaults.object(forKey: Keys.artistWordmarkLogoEnabled) as? Bool ?? true
+        artistBioAndLatestReleaseEnabled = defaults.object(forKey: Keys.artistBioAndLatestReleaseEnabled) as? Bool ?? true
+        controlCenterMediaSuggestionsEnabled = defaults.object(forKey: Keys.controlCenterMediaSuggestionsEnabled) as? Bool ?? true
+        desktopLyricsClickThrough = defaults.object(forKey: Keys.desktopLyricsClickThrough) as? Bool ?? false
+        macTrackpadScrollAdjustEnabled = defaults.object(forKey: Keys.macTrackpadScrollAdjustEnabled) as? Bool ?? true
+        macIndependentFullScreenPlayerEnabled = defaults.object(forKey: Keys.macIndependentFullScreenPlayerEnabled) as? Bool ?? true
+        customDownloadDirectoryEnabled = defaults.object(forKey: Keys.customDownloadDirectoryEnabled) as? Bool ?? false
+        customDownloadDirectoryPath = defaults.string(forKey: Keys.customDownloadDirectory)
         appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
         bottomBarLiveLyricColorPreset = defaults.string(forKey: Keys.bottomBarLiveLyricColorPreset)
             .flatMap(BottomBarLyricColorPreset.init(rawValue:)) ?? .accent
@@ -2330,6 +2654,7 @@ final class SettingsManager: ObservableObject {
         appleMusicBarSymmetricCollapse = defaults.object(forKey: Keys.appleMusicBarSymmetricCollapse) as? Bool ?? true
         preferHighestQualityOverSpeed = defaults.object(forKey: Keys.preferHighestQualityOverSpeed) as? Bool ?? true
         mvFeatureEnabled = defaults.object(forKey: Keys.mvFeatureEnabled) as? Bool ?? false
+        cinemaCustomURL = defaults.string(forKey: Keys.cinemaCustomURL) ?? ""
         mvAsDynamicBackgroundEnabled = defaults.object(forKey: Keys.mvAsDynamicBackgroundEnabled) as? Bool ?? false
         mvPreferredQuality = defaults.string(forKey: Keys.mvPreferredQuality).flatMap(MVPreferredQuality.init) ?? .p1080
         mvPresentationStyle = defaults.string(forKey: Keys.mvPresentationStyle).flatMap(MVPresentationStyle.init) ?? .embedded
@@ -2519,6 +2844,7 @@ final class SettingsManager: ObservableObject {
 extension Notification.Name {
     static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
     static let codaCarPlayDidConnect = Notification.Name("coda.carPlayDidConnect")
+    static let codaMediaSuggestionsPreferenceChanged = Notification.Name("coda.mediaSuggestionsPreferenceChanged")
     static let codaCarPlaySettingsChanged = Notification.Name("coda.carPlaySettingsChanged")
     static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
     static let codaAIStemsEnabledChanged = Notification.Name("coda.aiStemsEnabledChanged")
@@ -2574,23 +2900,102 @@ enum AudioInterruptionRecoveryPolicy {
         return interruptionDuration <= maxImplicitAutoResumeSeconds
     }
 
-    /// Watcher fallback ONLY recovers when another app was genuinely observed outputting audio
-    /// (`sawOtherAudioActive == true`) and then stopped without sending `.ended`.
+    /// Preserves `wasPlayingBeforeInterruption = true` when iOS delivers both
+    /// `AVAudioSession.interruptionNotification(.began)` and
+    /// `AVAudioSession.silenceSecondaryAudioHintNotification(.begin)` back-to-back,
+    /// OR when a second voice interruption starts during a pending recovery window
+    /// (e.g. consecutive short WeChat voice messages) before playback has resumed.
+    static func resolveWasPlayingOnBegin(
+        currentlyPlaying: Bool,
+        previouslyPlayingBeforeInterruption: Bool,
+        alreadyInterruptedOrSilenced: Bool,
+        hasPendingRecovery: Bool = false
+    ) -> Bool {
+        if currentlyPlaying { return true }
+        return previouslyPlayingBeforeInterruption && (alreadyInterruptedOrSilenced || hasPendingRecovery)
+    }
+
+    /// Watcher fallback ONLY recovers when another media app was genuinely observed outputting audio
+    /// (`sawOtherAudioActive == true`, i.e. `isOtherAudioPlaying` transitioned `true -> false`)
+    /// and then stayed silent for `requiredSilentWatcherTicks` with no voice mic or silence hint active.
     /// When `sawOtherAudioActive == false` (e.g. WeChat/QQ voice message recording, phone call,
-    /// Siri, dictation where `isOtherAudioPlaying` remains `false`), the watcher MUST stay silent
-    /// so Coda never hijacks or cuts off the user's microphone recording; recovery happens cleanly
-    /// upon `.interruptionNotification(.ended)`.
+    /// Siri, dictation where `isOtherAudioPlaying` stays `false`), the watcher MUST stay silent
+    /// while `isAudioSessionInterrupted == true` so Coda never hijacks or cuts off the user's
+    /// microphone recording mid-sentence.
     static func shouldTriggerWatcherRecovery(
         consecutiveSilentTicks: Int,
         otherAudioPlaying: Bool,
         smartCoexistence: Bool,
         sawOtherAudioActive: Bool = true,
-        isAudioSessionInterrupted: Bool = false
+        isAudioSessionInterrupted: Bool = false,
+        hasVoiceMicRoute: Bool = false,
+        secondaryAudioShouldBeSilenced: Bool = false,
+        allowMediaStoppedWhileInterrupted: Bool = false
     ) -> Bool {
-        guard smartCoexistence, sawOtherAudioActive, !otherAudioPlaying, !isAudioSessionInterrupted else {
+        guard smartCoexistence,
+              sawOtherAudioActive,
+              !otherAudioPlaying,
+              !hasVoiceMicRoute,
+              !secondaryAudioShouldBeSilenced else {
             return false
         }
+        if isAudioSessionInterrupted {
+            guard allowMediaStoppedWhileInterrupted else { return false }
+            // Require an extra silent confirmation tick when the interrupting media app omitted `.ended`.
+            return consecutiveSilentTicks >= requiredSilentWatcherTicks + 1
+        }
         return consecutiveSilentTicks >= requiredSilentWatcherTicks
+    }
+}
+
+/// Pure, concurrency-safe background task ownership tracker that binds each
+/// background assertion (`Token`) to its specific async task `ownerID`, so a
+/// cancelled old task's `defer` or late expiration handler can never cancel or
+/// end a newer task's background assertion, and every started token is ended
+/// at most once (zero leaks).
+struct OwnedBackgroundTaskTracker<Token: Hashable> {
+    struct Entry: Equatable {
+        let ownerID: UUID
+        let token: Token
+    }
+
+    private(set) var current: Entry?
+    private(set) var activeTokens: Set<Token> = []
+
+    /// Begins tracking `token` for `ownerID`, returning any prior active token
+    /// that should be ended immediately (never leaving an orphan).
+    mutating func begin(ownerID: UUID, token: Token) -> Token? {
+        let previous = current?.token
+        if let previous, previous != token {
+            activeTokens.remove(previous)
+        }
+        current = Entry(ownerID: ownerID, token: token)
+        activeTokens.insert(token)
+        return previous == token ? nil : previous
+    }
+
+    /// Finishes the assertion belonging specifically to `ownerID` / `token`.
+    /// Returns the token to end with the OS if and only if it has not been ended yet.
+    /// Never clears `current` if a newer `ownerID` now owns the slot.
+    mutating func finish(ownerID: UUID, token: Token) -> Token? {
+        if current?.ownerID == ownerID {
+            current = nil
+        }
+        guard activeTokens.remove(token) != nil else { return nil }
+        return token
+    }
+
+    /// Cancels the currently active owner (if any) and returns its token to end.
+    mutating func cancelCurrent() -> (ownerID: UUID, token: Token)? {
+        guard let entry = current else { return nil }
+        current = nil
+        guard activeTokens.remove(entry.token) != nil else { return nil }
+        return (entry.ownerID, entry.token)
+    }
+
+    /// Checks whether an OS expiration callback still belongs to the live task.
+    func isCurrent(ownerID: UUID) -> Bool {
+        current?.ownerID == ownerID
     }
 }
 
@@ -2619,12 +3024,13 @@ enum AudioSessionActivationPolicy {
     }
 
     /// Deactivate the iOS audio session cleanly when entering background while not playing
-    /// (unless temporarily paused by headphone ear-detection waiting for automatic ear-in resume).
+    /// (unless temporarily paused by headphone ear-detection or waiting for interruption auto-resume).
     static func shouldDeactivateOnBackground(
         isPlaying: Bool,
-        hasPendingHeadphoneAutoResume: Bool
+        hasPendingHeadphoneAutoResume: Bool,
+        hasPendingInterruptionRecovery: Bool = false
     ) -> Bool {
-        !isPlaying && !hasPendingHeadphoneAutoResume
+        !isPlaying && !hasPendingHeadphoneAutoResume && !hasPendingInterruptionRecovery
     }
 
     /// Automatic car/Bluetooth metadata refreshes may only re-activate `AVAudioSession` while
@@ -2740,10 +3146,32 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
 
     var id: String { rawValue }
 
-    /// Familiar default toolbar (6 core controls + scrollable MV button at slot 7).
+    /// Familiar default toolbar (7 items: 6 core controls + scrollable MV button at slot 7).
     static let defaultItems: [PlayerActionBarItem] = [
         .chorus, .folia, .driving, .comments, .queue, .lyrics, .mv,
     ]
+
+    var shortTitle: String {
+        switch self {
+        case .chorus: return "高潮直达"
+        case .folia: return "Folia 动态歌词"
+        case .driving: return "车载驾驶模式"
+        case .comments: return "歌曲评论"
+        case .queue: return "待播清单"
+        case .lyrics: return "经典歌词"
+        case .audioStudio: return "专业音效"
+        case .karaoke: return "K 歌房"
+        case .sleepTimer: return "睡眠定时"
+        case .similarSongs: return "相似歌曲"
+        case .lyricShare: return "歌词分享"
+        case .playbackSpeed: return "倍速"
+        case .abLoop: return "A-B 循环"
+        case .download: return "一键下载"
+        case .addToPlaylist: return "收藏到歌单"
+        case .mv: return "播放 MV"
+        case .transition: return "歌曲过渡"
+        }
+    }
 
     var title: String {
         switch self {
@@ -2824,5 +3252,75 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     static func decoded(from rawValues: [String]) -> [PlayerActionBarItem] {
         let parsed = rawValues.compactMap(PlayerActionBarItem.init(rawValue:))
         return normalized(parsed)
+    }
+
+    /// Single source of truth for the buttons actually rendered in both `NowPlayingView`
+    /// and the `PlayerActionBarSettingsPage` live preview.
+    /// - When `mvFeatureEnabled == false`, `.mv` is hidden while kept in the user's saved selection.
+    /// - If the user selected ONLY `.mv` and MV is turned off, temporarily falls back to `[.queue]`
+    ///   without mutating the saved preference so turning MV back on restores their exact selection.
+    static func visibleItems(
+        from selected: [PlayerActionBarItem],
+        enhancedFeaturesEnabled: Bool,
+        mvFeatureEnabled: Bool
+    ) -> [PlayerActionBarItem] {
+        guard enhancedFeaturesEnabled else {
+            return [.comments, .queue, .lyrics]
+        }
+        let filtered = normalized(selected).filter { $0 != .mv || mvFeatureEnabled }
+        return filtered.isEmpty ? [.queue] : filtered
+    }
+}
+
+/// Four semantic groups used in the `PlayerActionBarAddSheet` picker.
+enum PlayerActionBarGroup: String, CaseIterable, Identifiable, Sendable {
+    case playbackCar
+    case lyricsVideo
+    case audioPractice
+    case discoverCollect
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .playbackCar: return "播放与车载"
+        case .lyricsVideo: return "歌词与视频"
+        case .audioPractice: return "音效与练唱"
+        case .discoverCollect: return "发现与收藏"
+        }
+    }
+
+    var items: [PlayerActionBarItem] {
+        switch self {
+        case .playbackCar: return [.chorus, .queue, .sleepTimer, .transition, .driving]
+        case .lyricsVideo: return [.lyrics, .folia, .lyricShare, .mv]
+        case .audioPractice: return [.audioStudio, .karaoke, .playbackSpeed, .abLoop]
+        case .discoverCollect: return [.comments, .similarSongs, .download, .addToPlaylist]
+        }
+    }
+}
+
+/// Stable keys for unified ordering of official music platforms and imported custom sources.
+enum AudioSourcePreferenceKey {
+    static func platform(_ provider: MusicProvider) -> String {
+        "platform:\(provider.rawValue)"
+    }
+
+    static func custom(_ scriptID: String) -> String {
+        "custom:\(scriptID)"
+    }
+
+    static func provider(from key: String) -> MusicProvider? {
+        guard key.hasPrefix("platform:") else { return nil }
+        return MusicProvider(rawValue: String(key.dropFirst("platform:".count)))
+    }
+
+    static func customID(from key: String) -> String? {
+        guard key.hasPrefix("custom:") else { return nil }
+        return String(key.dropFirst("custom:".count))
+    }
+
+    static func rank(for key: String, order: [String]) -> Int {
+        order.firstIndex(of: key) ?? Int.max
     }
 }

@@ -20,19 +20,19 @@ Enhanced fork of [Wow-CaiCai/Coda](https://github.com/Wow-CaiCai/Coda) (AGPL-3.0
 ## Downloads
 
 <!-- DOWNLOADS:START -->
-**Latest Release: v1.7.3 · Apple Platforms**
+**Latest Release: v1.7.4 · Apple Platforms**
 
 <table width="100%">
 <tr>
 <td width="50%" valign="top">
 <b>iPhone / iPad</b><br>
 iOS / iPadOS 16+ · Home Screen widgets included<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.3/Coda-1.7.3-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.4/Coda-1.7.4-iOS.ipa"><b>Download IPA</b></a> · <a href="https://raw.githubusercontent.com/91vrvd/Coda/main/altstore.json">AltStore Source</a>
 </td>
 <td width="50%" valign="top">
 <b>macOS</b><br>
 macOS 15+ · Apple Silicon & Intel Universal<br>
-<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.3/Coda-1.7.3-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
+<a href="https://github.com/91vrvd/Coda/releases/download/v1.7.4/Coda-1.7.4-macOS-Universal.zip"><b>Download Universal ZIP</b></a>
 </td>
 </tr>
 </table>
@@ -47,6 +47,8 @@ macOS 15+ · Apple Silicon & Intel Universal<br>
 ## Features at a Glance
 
 Built natively in SwiftUI for iPhone, iPad, and Mac, Coda 7obu Enhanced brings together: **unified 5-mode playback & quick playlist switching**, **merged multi-platform favorites & platform-aware Roaming 2.0**, **19 offline Folia kinetic lyric stages & WebGL lyric share cards**, **Folia car auto-interconnect remote control & Bluetooth lyrics toggle**, **5.1/7.1 surround vocal downmix**, **48kHz Karaoke Studio with local/online AI stem separation**, **pro pitch/stepless varispeed tuning & 38 DSP presets with 10-band EQ**, **on-demand multi-platform HD MV cinema**, **chorus detection & rapid chorus preview**, **dual-engine song recognition & local offline library scanning**, **Metal ripple transitions & custom app-wide wallpapers**, **Lock Screen controls, Dynamic Island & iOS 16+ 120Hz Home Screen widgets**, **true car Bluetooth system volume sync, interruption recovery & one-tap Driving/CarPlay mode cycling**, **platform cloud bidirectional sync queue**, **Listening Report v2 (daily view, Top Albums, cross-source dedup, CSV & JSON v2 backup)**, **Library visibility manager, inline unlike stars, quick song-transition switching & quality size popover**, **customizable Now Playing toolbar & 3 bottom bar styles**, **precision Settings search**, **re-login-free `.codabackup` local sync**, **cross-platform Listen Together rooms**, **Pure Original power-saving mode & one-tap crash reporting**.
+
+**New in v1.7.4**: Major Apple platform release (Build 147) — **Added** Cross-Platform Music Social (always-on User search, Feed, Profiles, synced follows), Cross-Platform cache/download reuse & batch Cache-to-Local, dedicated drag-to-reorder Audio & Lyrics Source Priority pages, A–Z index bar across all song lists, Artist wordmark Logo / Bio / Latest Release cards, workflow-first 8-category Settings redesign & streamlined Now Playing toolbar editor, iOS Control Center / Lock Screen media suggestions (free Apple ID safe), cellular motion-cover data saver, Qishui bidirectional duration/taste sync, and 4 macOS desktop upgrades (click-through locked desktop lyrics, trackpad/wheel micro-adjust, standalone fullscreen Space, customizable download folder with migration). **Fixes & Performance**: Fixed startup singleton deadlock crash (#79); fixed Folia square-artwork horizontal overflow and restored 100% edge-to-edge fullscreen with 0px top/bottom bars; eliminated main-thread macOS desktop stalls (precompiled regexes, ASCII fast path & caches, `DownloadManager` dedup/short-circuit, focused SwiftUI state slices, chunked catalog restore, `0.16s` tab switch); fixed `AggregateRoamingService` 100% CPU loop, Safari compact bar hit-testing & keyboard misfire, streaming cache OOM guards, manual quality switching protection, smart short-interruption auto-resume, unified shuffle, lyrics cache freshness, and custom font state isolation (#74).
 
 **New in v1.7.3**: Unified v1.7.3 release (Build 140) resolving 11 community issues — fixes iOS 16.4 Folia lyric progression stalling on the first switched line (#76), isolates verbatim lyric glyphs to prevent `y`/`v` top-left tip shear (#68), anchors the quality popover upward with auto-dismiss on collapse (#69/#70), audits and provides iOS 16 fallbacks for all SF Symbols (#72), fixes custom lyric font import via `UIDocumentPickerViewController` + `CTFontManagerRegisterFontsForURL` (#74), hardens iOS 16/TrollStore downloads & guidance (#75), adds a visible Search button to the Safari compact bottom bar (#77), fixes unclickable multi-select download and restores full Playlist multi-select batch actions (#78), and upgrades widget skip buttons plus a paused bottom control overlay (#71/#73).
 

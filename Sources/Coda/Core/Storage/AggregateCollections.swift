@@ -125,17 +125,28 @@ final class AggregateCollections: ObservableObject {
             if gate.isCurrent(ticket) || !gate.isBusy { loadingProviders.remove(provider) }
             gate.finish(ticket, success: success)
         }
-        let results = await MusicProviderContext.scope(provider) { () -> (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?) in
-            if provider != AccountStore.shared.provider {
-                let before = provider.platform.sessionCredentials
-                await provider.platform.prepareSession()
-                if provider.platform.sessionCredentials != before {
-                    MusicAccountManager.shared.syncLiveSession(of: provider)
+        let results: (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?) = await withTaskGroup(of: (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?).self) { timeoutGroup in
+            timeoutGroup.addTask { @MainActor in
+                await MusicProviderContext.scope(provider) { () -> (Result<[AlbumSummary], Error>?, Result<[ArtistSummary], Error>?) in
+                    if provider != AccountStore.shared.provider {
+                        let before = provider.platform.sessionCredentials
+                        await provider.platform.prepareSession()
+                        if provider.platform.sessionCredentials != before {
+                            MusicAccountManager.shared.syncLiveSession(of: provider)
+                        }
+                    }
+                    async let albums = Self.attempt(provider.supports(.collectionAlbums)) { try await MusicLibrary.likedAlbums() }
+                    async let artists = Self.attempt(provider.supports(.collectionArtists)) { try await MusicLibrary.likedArtists() }
+                    return await (albums, artists)
                 }
             }
-            async let albums = Self.attempt(provider.supports(.collectionAlbums)) { try await MusicLibrary.likedAlbums() }
-            async let artists = Self.attempt(provider.supports(.collectionArtists)) { try await MusicLibrary.likedArtists() }
-            return await (albums, artists)
+            timeoutGroup.addTask {
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                return (.failure(URLError(.timedOut)), .failure(URLError(.timedOut)))
+            }
+            let first = await timeoutGroup.next() ?? (.failure(URLError(.timedOut)), .failure(URLError(.timedOut)))
+            timeoutGroup.cancelAll()
+            return first
         }
         guard gate.accepts(ticket), mode.userID(of: provider) == userID else { return }
         var library = libraries[provider].flatMap { $0.userID == userID ? $0 : nil } ?? Library(userID: userID)

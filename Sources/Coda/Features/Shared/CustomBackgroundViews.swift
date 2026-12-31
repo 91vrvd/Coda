@@ -422,7 +422,7 @@ struct CustomBackgroundWindowHost: UIViewRepresentable {
             collectPresentedViews(from: rootVC, into: &presentedRoots, set: &presentedSet)
 
             // Restore anything previously cleared inside now-presented modals/sheets
-            // (Settings, NowPlaying, ListenTogether stay 100% opaque).
+            // (Settings, NowPlaying, ListenTogether, Cinema stay 100% opaque).
             if !presentedRoots.isEmpty {
                 let keys = clearedViews.keyEnumerator().allObjects.compactMap { $0 as? UIView }
                 for view in keys {

@@ -357,6 +357,13 @@ struct FoliaSeamlessStageView: View {
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    LinearGradient(
+                        colors: [palette.primary.opacity(0.72), palette.secondary.opacity(0.96)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                }
                 .ignoresSafeArea()
 
                 // Top floating frosted pills + Bottom ultra-slim translucent playback bar.
@@ -377,9 +384,10 @@ struct FoliaSeamlessStageView: View {
                         .offset(y: controlsShown ? 0 : 18)
                         .allowsHitTesting(controlsShown)
                 }
+                .frame(width: geo.size.width, height: geo.size.height)
                 .animation(.easeInOut(duration: 0.28), value: controlsShown)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: geo.size.width)
             #if os(macOS)
             .onContinuousHover { phase in
                 guard stageController.isImmersive else {
@@ -853,10 +861,11 @@ struct FoliaSeamlessStageView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: isCompact ? 96 : nil, maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
 
                 // Quick Chorus jump + Chorus Preview countdown button (🔥)
-                if track != nil, player.duration > 10 {
+                if !isCompact, track != nil, player.duration > 10 {
                     let inChorus = chorusLocator.segment(for: track?.id)?.contains(player.livePlaybackTime) ?? false
                     let previewActive = chorusLocator.isPreviewCountdownActive
                     let previewOn = settings.chorusPreviewModeEnabled
@@ -909,8 +918,8 @@ struct FoliaSeamlessStageView: View {
                     #endif
                 }
 
-                // Like button (honors directLikeToTrackPlatform)
-                if let track {
+                // Like button (honors directLikeToTrackPlatform) — tucked into overflow menu on compact phones
+                if !isCompact, let track {
                     Button {
                         Task { await account.toggleLike(track: track) }
                         bumpImmersiveHUD()
@@ -965,35 +974,74 @@ struct FoliaSeamlessStageView: View {
                     .accessibilityLabel("下一首")
                 }
 
-                // Quick driving mode trigger (🚗)
-                Button {
-                    stageController.isImmersive = false
-                    onToggleDrivingMode()
-                } label: {
-                    Image(systemName: "car.fill")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.88))
-                        .frame(width: 30, height: 30)
-                        .background(Color.white.opacity(0.10), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("切换到车载驾驶模式")
-                .accessibilityLabel("车载驾驶模式")
-
-                // Quick lyric share card trigger
-                if let lyrics = player.lyrics, !lyrics.isEmpty {
-                    Button {
-                        openLyricShare(preferredIndex: player.lyricsCursor.activeIndex ?? 0)
+                // Quick driving mode trigger (🚗) & compact overflow menu on phones
+                if isCompact {
+                    Menu {
+                        if track != nil, player.duration > 10 {
+                            ChorusQuickMenuItems(player: player) {
+                                bumpImmersiveHUD()
+                            }
+                            Divider()
+                        }
+                        if let track {
+                            Button {
+                                Task { await account.toggleLike(track: track) }
+                                bumpImmersiveHUD()
+                            } label: {
+                                Label(liked ? "取消喜欢" : "喜欢", systemImage: liked ? "heart.fill" : "heart")
+                            }
+                        }
+                        Button {
+                            stageController.isImmersive = false
+                            onToggleDrivingMode()
+                        } label: {
+                            Label("车载驾驶模式", systemImage: "car.fill")
+                        }
+                        if let lyrics = player.lyrics, !lyrics.isEmpty {
+                            Button {
+                                openLyricShare(preferredIndex: player.lyricsCursor.activeIndex ?? 0)
+                            } label: {
+                                Label("生成歌词分享卡片", systemImage: "square.and.arrow.up")
+                            }
+                        }
                     } label: {
-                        Image(systemName: "square.and.arrow.up")
+                        Image(systemName: "ellipsis.circle")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 30, height: 30)
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("更多舞台操作")
+                } else {
+                    Button {
+                        stageController.isImmersive = false
+                        onToggleDrivingMode()
+                    } label: {
+                        Image(systemName: "car.fill")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.88))
                             .frame(width: 30, height: 30)
                             .background(Color.white.opacity(0.10), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .help("生成歌词分享卡片（长按歌词也可呼出）")
-                    .accessibilityLabel("生成歌词分享卡片")
+                    .help("切换到车载驾驶模式")
+                    .accessibilityLabel("车载驾驶模式")
+
+                    // Quick lyric share card trigger
+                    if let lyrics = player.lyrics, !lyrics.isEmpty {
+                        Button {
+                            openLyricShare(preferredIndex: player.lyricsCursor.activeIndex ?? 0)
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .frame(width: 30, height: 30)
+                                .background(Color.white.opacity(0.10), in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .help("生成歌词分享卡片（长按歌词也可呼出）")
+                        .accessibilityLabel("生成歌词分享卡片")
+                    }
                 }
             }
             .padding(.horizontal, 14)

@@ -5,6 +5,29 @@
 
 ---
 
+## v1.7.4 (2026-12-31 · Cross-Platform Music Social, Performance & UX Overhaul, Full-Bleed Folia & macOS Speedups)
+
+Major Apple platform release (iOS / iPadOS / macOS Build `147`):
+
+### New Features
+- **Cross-Platform Music Social**: Always-on User search tab, Feed, cross-platform Profiles (posts, playlists, listening rankings, works, followers/following), synced cross-platform follow store, and smart share-link/UID parsing with domain allowlisting.
+- **Cross-Platform Cache/Download Reuse & Batch Cache-to-Local**: Exact recording matching across platforms (strictly distinguishing Live/Instrumental/Remix versions) plus batch Cache-to-Local saving with automatic duplicate cleanup.
+- **Dedicated Audio & Lyrics Source Priority Pages**: Drag-to-reorder priority lists for multi-platform audio and lyric sources.
+- **A–Z Index Bar & Artist Page Trio**: Right-side A–Z scrubber across playlists, Liked Songs, Downloads, Recents, and Cloud (temporarily sorts by title on tap without overwriting saved sort order), plus official Artist wordmark logo, Bio sheet, and Latest Release card.
+- **Workflow-First 8-Category Settings & Action Bar Editor**: Accounts/login placed first, 8 clean primary cards with 1-level subpages, per-feature toggles, precision deep-link search, and a 4-group multi-select Now Playing toolbar editor with presets.
+- **iOS Control Center & Lock Screen Media Suggestions**: Free Apple ID compatible (activates automatically when signed with Siri capability/TrollStore).
+- **Cellular Motion-Cover Data Saver & Qishui Bidirectional Sync**: Option to pause motion covers on cellular; improved Qishui duration and taste sync.
+- **4 macOS Desktop Upgrades**: Click-through locked desktop lyrics, trackpad/wheel micro-adjust for seek and volume, standalone fullscreen Space (Space 2, `Esc` to exit), and customizable download folder with one-click migration.
+
+### Bug Fixes & Performance
+- **Startup Deadlock Crash Fix (#79)**: Broke synchronous `PlayerService.shared` ↔ `FoliaCastServer.shared` initialization re-entrancy (`SIGTRAP`).
+- **True Edge-to-Edge Folia Fullscreen**: Fixed square album artwork blowing out viewport width and removed outer safe-area clipping to restore 100% edge-to-edge rendering behind Dynamic Island and Home Indicator (0px top/bottom black bars).
+- **macOS Desktop Responsiveness Speedups**: Precompiled `RecordingTitle` regexes, added pure-ASCII fast path and bounded cache to `RecordingMatcher`, deduplicated `DownloadManager` network updates with empty-library short-circuiting, cached filtered tracks and A–Z index in `PlaylistContent`, split focused Settings/Download slices for Sidebar/PlayerBar/Library/SplitPage, chunked catalog restoration, and tightened macOS tab switch to `0.16s`.
+- **120Hz Smoothness, Memory & Thermals**: Fixed `AggregateRoamingService` 100% CPU loop caused by mutating `@Published` in view body, added iOS memory-warning & background image cache purging, fixed Safari compact bar hit-testing & keyboard misfire, full playlist pagination, and Library refresh timeout.
+- **Audio, Playback & Lyrics Hardening**: Off-main-thread streaming cache backfill with 8MB OOM guard, manual quality switch protection, unified shuffle, smart short-interruption auto-resume, hardened lyrics cache freshness, removed hardcoded `CodaWidget/Info.plist` platform key, removed centered white heart overlay on Liked covers, and hardened custom lyric font state isolation (#74).
+
+---
+
 ## v1.7.3 (2026-12-30 · Unified v1.7.3 · iOS 16 Compatibility, Folia Lyric Progression Fix, Playlist Multi-Select & Verbatim Glyph Isolation)
 
 Unified release v1.7.3 across all 4 platforms (Apple Build 140), addressing the latest community issues:

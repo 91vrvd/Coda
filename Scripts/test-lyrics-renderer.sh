@@ -32,7 +32,14 @@ import pathlib, sys
 root, harness = map(pathlib.Path, sys.argv[1:])
 models = (root / 'Sources/Coda/Core/Models/LyricsParser.swift').read_text().split('struct ParsedLyrics:')[0]
 ruby = (root / 'Sources/Coda/Core/Models/Furigana/RubyAligner.swift').read_text().split('/// Splits a word')[0]
-(harness / 'Sources/CodaCore/Models.swift').write_text(models + '\n' + ruby)
+(harness / 'Sources/CodaCore/Models.swift').write_text(models + '\n' + ruby + '''
+import SwiftUI
+@MainActor final class LyricFontLibrary: ObservableObject {
+    static let shared = LyricFontLibrary()
+    nonisolated static var fontName: String? { nil }
+    @Published private(set) var selection: String?
+}
+''')
 PY
 cp "$PROJECT_ROOT/Tests/CodaCoreTests/KaraokeGlyphVisualStateTests.swift" "$HARNESS_ROOT/Tests/CodaCoreTests/"
 cp "$PROJECT_ROOT/Tests/CodaCoreTests/KaraokeGlyphRendererTests.swift" "$HARNESS_ROOT/Tests/CodaCoreTests/"

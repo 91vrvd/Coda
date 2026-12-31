@@ -24,6 +24,11 @@ enum CodaPaths {
         networkCache.appendingPathComponent("motion-covers", isDirectory: true)
     }
 
+    /// Cached artwork tiles rendered for iOS Control Center media suggestion cards.
+    static var controlCenterArtwork: URL {
+        networkCache.appendingPathComponent("control-center-artwork", isDirectory: true)
+    }
+
     static var isOfflineUITest: Bool {
         #if DEBUG
         return Bundle.main.object(forInfoDictionaryKey: "CodaTestingDirectory") is String
@@ -54,7 +59,13 @@ enum CodaPaths {
         }
         return documents.appendingPathComponent(String(localized: "下载"), isDirectory: true)
         #else
-        return nil
+        if isOfflineUITest { return nil }
+        guard UserDefaults.standard.bool(forKey: "settings.customDownloadDirectoryEnabled"),
+              let path = UserDefaults.standard.string(forKey: "settings.customDownloadDirectory"),
+              !path.isEmpty else {
+            return nil
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
         #endif
     }
 

@@ -9,6 +9,7 @@ final class BottomBarPreferences: ObservableObject {
 
     @Published private(set) var enhancedFeaturesEnabled: Bool
     @Published private(set) var safariBarScrollCollapseEnabled: Bool
+    @Published private(set) var safariBarShowSearchButton: Bool
     @Published private(set) var appleMusicBarShowSearchTab: Bool
     @Published private(set) var appleMusicBarLiveLyricsEnabled: Bool
     @Published private(set) var liveLyricColorPreset: BottomBarLyricColorPreset
@@ -26,6 +27,7 @@ final class BottomBarPreferences: ObservableObject {
         let s = SettingsManager.shared
         self.enhancedFeaturesEnabled = s.enhancedFeaturesEnabled
         self.safariBarScrollCollapseEnabled = s.safariBarScrollCollapseEnabled
+        self.safariBarShowSearchButton = s.safariBarShowSearchButton
         self.appleMusicBarShowSearchTab = s.appleMusicBarShowSearchTab
         self.appleMusicBarLiveLyricsEnabled = s.appleMusicBarLiveLyricsEnabled
         self.liveLyricColorPreset = s.bottomBarLiveLyricColorPreset
@@ -35,6 +37,7 @@ final class BottomBarPreferences: ObservableObject {
 
         s.$enhancedFeaturesEnabled.removeDuplicates().sink { [weak self] in self?.enhancedFeaturesEnabled = $0 }.store(in: &cancellables)
         s.$safariBarScrollCollapseEnabled.removeDuplicates().sink { [weak self] in self?.safariBarScrollCollapseEnabled = $0 }.store(in: &cancellables)
+        s.$safariBarShowSearchButton.removeDuplicates().sink { [weak self] in self?.safariBarShowSearchButton = $0 }.store(in: &cancellables)
         s.$appleMusicBarShowSearchTab.removeDuplicates().sink { [weak self] in self?.appleMusicBarShowSearchTab = $0 }.store(in: &cancellables)
         s.$appleMusicBarLiveLyricsEnabled.removeDuplicates().sink { [weak self] in self?.appleMusicBarLiveLyricsEnabled = $0 }.store(in: &cancellables)
         s.$bottomBarLiveLyricColorPreset.removeDuplicates().sink { [weak self] in self?.liveLyricColorPreset = $0 }.store(in: &cancellables)
@@ -244,8 +247,112 @@ enum SafariCapsuleSwipePolicy {
     }
 }
 
+/// Pure geometric layout calculator for `SafariCompactBottomBar`.
+/// Guarantees that the side buttons (`推荐`, optional `探索`, `音乐库`) and the
+/// center capsule occupy strictly disjoint horizontal zones with zero overlap.
+struct SafariCompactBarLayoutMetrics: Equatable {
+    let totalWidth: CGFloat
+    let compactButtons: Bool
+    let showsSearch: Bool
+    let isCollapsed: Bool
+    let circleSize: CGFloat
+    let sideSpacing: CGFloat
+    let rightClusterWidth: CGFloat
+    let expandedCenterWidth: CGFloat
+    let collapsedCenterWidth: CGFloat
+    let centerWidth: CGFloat
+    let capsuleLeadingInset: CGFloat
+    let capsuleTrailingInset: CGFloat
+
+    init(availableWidth: CGFloat, showsSearch: Bool, isCollapsed: Bool) {
+        let totalWidth = max(240, availableWidth)
+        let compactButtons = totalWidth < 370
+        let circleSize: CGFloat = compactButtons ? 44 : 46
+        let sideSpacing: CGFloat = compactButtons ? 6 : 8
+        // Optional right-inner Search circle button controlled by `safariBarShowSearchButton` (default OFF).
+        let rightClusterWidth = showsSearch ? (circleSize * 2 + sideSpacing) : circleSize
+        let expandedCenterWidth = max(84, totalWidth - circleSize - rightClusterWidth - sideSpacing * 2)
+        let collapsedCenterWidth = min(max(196, totalWidth * 0.62), 238)
+        let centerWidth = isCollapsed ? collapsedCenterWidth : expandedCenterWidth
+        let capsuleLeadingInset: CGFloat = isCollapsed
+            ? max(0, (totalWidth - collapsedCenterWidth) / 2)
+            : circleSize + sideSpacing
+        let capsuleTrailingInset: CGFloat = isCollapsed
+            ? max(0, totalWidth - collapsedCenterWidth - capsuleLeadingInset)
+            : rightClusterWidth + sideSpacing
+
+        self.totalWidth = totalWidth
+        self.compactButtons = compactButtons
+        self.showsSearch = showsSearch
+        self.isCollapsed = isCollapsed
+        self.circleSize = circleSize
+        self.sideSpacing = sideSpacing
+        self.rightClusterWidth = rightClusterWidth
+        self.expandedCenterWidth = expandedCenterWidth
+        self.collapsedCenterWidth = collapsedCenterWidth
+        self.centerWidth = centerWidth
+        self.capsuleLeadingInset = capsuleLeadingInset
+        self.capsuleTrailingInset = capsuleTrailingInset
+    }
+
+    var homeXRange: ClosedRange<CGFloat> { 0...circleSize }
+    var capsuleXRange: ClosedRange<CGFloat> { capsuleLeadingInset...(capsuleLeadingInset + centerWidth) }
+    var searchXRange: ClosedRange<CGFloat>? {
+        guard showsSearch else { return nil }
+        let start = totalWidth - rightClusterWidth
+        return start...(start + circleSize)
+    }
+    var libraryXRange: ClosedRange<CGFloat> { (totalWidth - circleSize)...totalWidth }
+}
+
 #if os(iOS)
 import UIKit
+
+/// Focused playback state slice for `SafariCompactBottomBar` so progress ticks,
+/// buffering flags, EQ changes, and queue updates never re-diff the glass capsules.
+@MainActor
+private final class SafariBarPlaybackState: ObservableObject {
+    static let shared = SafariBarPlaybackState()
+
+    @Published private(set) var currentTrack: Track?
+    @Published private(set) var isPlaying: Bool
+    @Published private(set) var showNowPlaying: Bool
+    @Published private(set) var hasLyricsLines: Bool
+    @Published private(set) var lyrics: ParsedLyrics?
+
+    private var cancellables: Set<AnyCancellable> = []
+
+    var hasCurrentTrack: Bool { currentTrack != nil }
+
+    private init() {
+        let p = PlayerService.shared
+        currentTrack = p.currentTrack
+        isPlaying = p.isPlaying
+        showNowPlaying = p.showNowPlaying
+        lyrics = p.lyrics
+        hasLyricsLines = !(p.lyrics?.lines.isEmpty ?? true)
+
+        p.$currentTrack
+            .removeDuplicates { $0?.id == $1?.id && $0?.name == $1?.name && $0?.album.picUrl == $1?.album.picUrl }
+            .sink { [weak self] in self?.currentTrack = $0 }
+            .store(in: &cancellables)
+        p.$isPlaying
+            .removeDuplicates()
+            .sink { [weak self] in self?.isPlaying = $0 }
+            .store(in: &cancellables)
+        p.$showNowPlaying
+            .removeDuplicates()
+            .sink { [weak self] in self?.showNowPlaying = $0 }
+            .store(in: &cancellables)
+        p.$lyrics
+            .sink { [weak self] next in
+                self?.lyrics = next
+                let hasLines = !(next?.lines.isEmpty ?? true)
+                if self?.hasLyricsLines != hasLines { self?.hasLyricsLines = hasLines }
+            }
+            .store(in: &cancellables)
+    }
+}
 
 /// Shared scroll-collapse coordinator for the Safari compact bottom bar (all iOS versions)
 /// and the iOS 16–18 fallback Apple Music collapsible bottom bar.
@@ -258,28 +365,56 @@ final class SafariBarScrollController: ObservableObject {
     private var activeScrollID: ObjectIdentifier?
     /// Fast non-observed cache so 120Hz scroll-offset KVO exits in O(1) when collapse tracking is inactive.
     private(set) var isCollapseTrackingEnabled: Bool = false
+    /// Non-isolated mirror checked directly inside UIKit scroll KVO before hopping to MainActor.
+    nonisolated(unsafe) static var isCollapseTrackingEnabledFast: Bool = false
     private var cancellables: Set<AnyCancellable> = []
 
     private init() {
         let s = SettingsManager.shared
-        let sync: () -> Void = { [weak self] in
-            guard let self else { return }
-            let enabled = s.enhancedFeaturesEnabled
-                && s.safariBarScrollCollapseEnabled
-                && (s.iosBottomBarStyle == .safariCompact || s.iosBottomBarStyle == .appleMusicCollapsible)
-            self.isCollapseTrackingEnabled = enabled
-            if !enabled && self.isCollapsed {
-                self.expand()
-            }
-        }
-        sync()
-        Publishers.CombineLatest3(
+        applySettings(
+            enhanced: s.enhancedFeaturesEnabled,
+            style: s.iosBottomBarStyle,
+            scrollCollapse: s.safariBarScrollCollapseEnabled,
+            symmetricCollapse: s.appleMusicBarSymmetricCollapse
+        )
+        // CRITICAL: Combine `@Published` emits inside `willSet` (BEFORE `s.xxx` updates).
+        // Always consume the emitted tuple directly — NEVER re-read `s.xxx` inside `.sink`!
+        Publishers.CombineLatest4(
             s.$enhancedFeaturesEnabled.removeDuplicates(),
             s.$iosBottomBarStyle.removeDuplicates(),
-            s.$safariBarScrollCollapseEnabled.removeDuplicates()
+            s.$safariBarScrollCollapseEnabled.removeDuplicates(),
+            s.$appleMusicBarSymmetricCollapse.removeDuplicates()
         )
-        .sink { _ in sync() }
+        .dropFirst()
+        .sink { [weak self] enhanced, style, scrollCollapse, symmetric in
+            self?.applySettings(
+                enhanced: enhanced,
+                style: style,
+                scrollCollapse: scrollCollapse,
+                symmetricCollapse: symmetric
+            )
+        }
         .store(in: &cancellables)
+    }
+
+    func applySettings(
+        enhanced: Bool,
+        style: IOSBottomBarStyle,
+        scrollCollapse: Bool,
+        symmetricCollapse: Bool
+    ) {
+        let enabled = enhanced
+            && scrollCollapse
+            && (style == .safariCompact || style == .appleMusicCollapsible)
+        isCollapseTrackingEnabled = enabled
+        Self.isCollapseTrackingEnabledFast = enabled
+        // Reset active scroll tracking & immediately restore expanded bar whenever
+        // bottom bar style or collapse toggle changes so changes take effect live.
+        activeScrollID = nil
+        policy.reset()
+        if !enabled || isCollapsed {
+            expand()
+        }
     }
 
     func handleScroll(scrollView: UIScrollView) {
@@ -347,8 +482,9 @@ struct SafariCompactBottomBar: View {
     @Binding var selectedTab: IOSTab
     let onReselect: (IOSTab) -> Void
     let transitionNamespace: Namespace.ID
+    var onSwipeUpOpenSearch: (() -> Void)? = nil
 
-    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var player = SafariBarPlaybackState.shared
     @ObservedObject private var prefs = BottomBarPreferences.shared
     @ObservedObject private var scrollController = SafariBarScrollController.shared
     @Environment(\.colorScheme) private var colorScheme
@@ -374,7 +510,7 @@ struct SafariCompactBottomBar: View {
     }
 
     private var hasCollapsedLiveLyrics: Bool {
-        liveLyricsEnabled && !(player.lyrics?.lines.isEmpty ?? true)
+        liveLyricsEnabled && player.hasLyricsLines
     }
 
     private let barHeight: CGFloat = 52
@@ -384,22 +520,45 @@ struct SafariCompactBottomBar: View {
 
     var body: some View {
         GeometryReader { geo in
-            let totalWidth = max(240, geo.size.width)
-            let compactButtons = totalWidth < 370
-            let circleSize: CGFloat = compactButtons ? 44 : 46
-            let sideSpacing: CGFloat = compactButtons ? 6 : 8
-            // Reserve left (Home) + right (Explore/Search + Library) circular glass buttons so
-            // search is always visibly discoverable while keeping the Safari capsule aesthetic (#77).
-            let rightClusterWidth = circleSize * 2 + sideSpacing
-            let expandedCenterWidth = max(128, totalWidth - circleSize - rightClusterWidth - sideSpacing * 2)
-            let collapsedCenterWidth = min(max(196, totalWidth * 0.62), 238)
-            let centerWidth: CGFloat = isCollapsed ? collapsedCenterWidth : expandedCenterWidth
-            let expandedCenterOffsetX = (circleSize + sideSpacing - (rightClusterWidth + sideSpacing)) / 2
+            let metrics = SafariCompactBarLayoutMetrics(
+                availableWidth: geo.size.width,
+                showsSearch: prefs.safariBarShowSearchButton,
+                isCollapsed: isCollapsed
+            )
+            let totalWidth = metrics.totalWidth
+            let showsSearch = metrics.showsSearch
+            let circleSize = metrics.circleSize
+            let sideSpacing = metrics.sideSpacing
+            let centerWidth = metrics.centerWidth
 
             // Keep each glass pill/orb in its own independent coordinate frame (NO outer
             // `GlassEffectContainer` bridging `.scaleEffect`/`.offset` across collapsing orbs),
             // keeping iOS 26/27 Liquid Glass crisp and perfectly aligned.
             ZStack(alignment: .bottom) {
+                // Center capsule positioned by non-interactive clear spacers so:
+                // 1. `.nowPlayingTransitionSource` sits at the capsule's true layout rect (zero zoom clipping).
+                // 2. `.contentShape(Capsule())` & swipe gestures apply ONLY to `centerWidth × capsuleHeight`,
+                //    NEVER as a full-width invisible shield blocking the side buttons.
+                HStack(spacing: 0) {
+                    Color.clear
+                        .frame(width: metrics.capsuleLeadingInset, height: 1)
+                        .allowsHitTesting(false)
+
+                    centerCapsule
+                        .frame(width: centerWidth, height: capsuleHeight)
+                        .nowPlayingTransitionSource(in: transitionNamespace)
+                        .offset(x: dragOffset.width, y: dragOffset.height)
+                        .frame(width: centerWidth, height: capsuleHeight)
+                        .contentShape(Capsule())
+                        .simultaneousGesture(capsuleSwipeGesture)
+
+                    Color.clear
+                        .frame(width: metrics.capsuleTrailingInset, height: 1)
+                        .allowsHitTesting(false)
+                }
+                .frame(width: totalWidth, height: barHeight, alignment: isCollapsed ? .bottom : .center)
+                .zIndex(2)
+
                 if !isCollapsed {
                     HStack(spacing: sideSpacing) {
                         // Left circular glass button: 推荐 (Home)
@@ -424,30 +583,32 @@ struct SafariCompactBottomBar: View {
                         .blocksTouchPassThrough(in: Circle())
                         .accessibilityLabel("推荐")
 
-                        Spacer(minLength: expandedCenterWidth)
+                        Spacer(minLength: 0)
 
-                        // Right-inner circular glass button: 探索 / 搜索 (Explore & Search, Issue #77)
-                        Button {
-                            dismissKeyboardIfNeeded()
-                            triggerLightHaptic()
-                            scrollController.expand()
-                            if selectedTab == .search {
-                                onReselect(.search)
-                            } else {
-                                selectedTab = .search
+                        if showsSearch {
+                            // Right-inner circular glass button: 探索 / 搜索 (opt-in via Settings, default OFF)
+                            Button {
+                                dismissKeyboardIfNeeded()
+                                triggerLightHaptic()
+                                scrollController.expand()
+                                if selectedTab == .search {
+                                    onReselect(.search)
+                                } else {
+                                    selectedTab = .search
+                                }
+                            } label: {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 18, weight: selectedTab == .search ? .bold : .semibold))
+                                    .foregroundStyle(selectedTab == .search ? Color.accentColor : Color.secondary)
+                                    .frame(width: circleSize, height: circleSize)
+                                    .compatGlass(interactive: true, in: Circle())
+                                    .contentShape(Circle())
                             }
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 18, weight: selectedTab == .search ? .bold : .semibold))
-                                .foregroundStyle(selectedTab == .search ? Color.accentColor : Color.secondary)
-                                .frame(width: circleSize, height: circleSize)
-                                .compatGlass(interactive: true, in: Circle())
-                                .contentShape(Circle())
+                            .buttonStyle(.plain)
+                            .blocksTouchPassThrough(in: Circle())
+                            .accessibilityLabel("探索与搜索")
+                            .accessibilityIdentifier("safariBarSearchButton")
                         }
-                        .buttonStyle(.plain)
-                        .blocksTouchPassThrough(in: Circle())
-                        .accessibilityLabel("探索与搜索")
-                        .accessibilityIdentifier("safariBarSearchButton")
 
                         // Right-outer circular glass button: 音乐库 (Library)
                         Button {
@@ -476,17 +637,8 @@ struct SafariCompactBottomBar: View {
                     }
                     .frame(width: totalWidth, height: barHeight, alignment: .center)
                     .transition(.opacity.combined(with: .scale(scale: 0.86)))
+                    .zIndex(3)
                 }
-
-                // Stationary outer gesture container measures in global coordinates
-                // before `.offset(...)` so dragging never feeds back into itself on iOS 16.
-                centerCapsule
-                    .frame(width: centerWidth, height: capsuleHeight)
-                    .offset(x: (isCollapsed ? 0 : expandedCenterOffsetX) + dragOffset.width, y: dragOffset.height)
-                    .nowPlayingTransitionSource(in: transitionNamespace)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(capsuleSwipeGesture)
-                    .zIndex(2)
             }
             .frame(width: totalWidth, height: barHeight, alignment: .bottom)
         }
@@ -559,7 +711,7 @@ struct SafariCompactBottomBar: View {
             Button {
                 triggerLightHaptic()
                 if player.hasCurrentTrack {
-                    player.togglePlayPause()
+                    PlayerService.shared.togglePlayPause()
                 } else {
                     scrollController.expand()
                     selectedTab = .search
@@ -590,7 +742,7 @@ struct SafariCompactBottomBar: View {
                 return
             }
             if player.hasCurrentTrack {
-                player.showNowPlaying = true
+                PlayerService.shared.showNowPlaying = true
             } else {
                 selectedTab = .search
             }
@@ -666,10 +818,13 @@ struct SafariCompactBottomBar: View {
                 switch action {
                 case .openSearch:
                     triggerLightHaptic()
+                    dismissKeyboardIfNeeded()
                     if startedCollapsed {
                         scrollController.expand()
                     }
-                    if selectedTab == .search {
+                    if let onSwipeUpOpenSearch {
+                        onSwipeUpOpenSearch()
+                    } else if selectedTab == .search {
                         onReselect(.search)
                     } else {
                         selectedTab = .search
@@ -680,11 +835,11 @@ struct SafariCompactBottomBar: View {
                 case .nextTrack:
                     let impact = UIImpactFeedbackGenerator(style: .medium)
                     impact.impactOccurred()
-                    player.next()
+                    PlayerService.shared.next()
                 case .previousTrack:
                     let impact = UIImpactFeedbackGenerator(style: .medium)
                     impact.impactOccurred()
-                    player.previous()
+                    PlayerService.shared.previous()
                 }
             }
     }

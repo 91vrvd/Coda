@@ -1,4 +1,29 @@
+import Combine
 import SwiftUI
+
+@MainActor
+private final class PlayerBarChromeSettings: ObservableObject {
+    static let shared = PlayerBarChromeSettings()
+    @Published private(set) var unifiedPlaybackControlsEnabled: Bool
+    @Published private(set) var titleMarqueeEnabled: Bool
+    @Published private(set) var lowPowerMode: Bool
+    @Published private(set) var showDesktopLyrics: Bool
+    @Published private(set) var directLikeToTrackPlatform: Bool
+
+    private init() {
+        let s = SettingsManager.shared
+        unifiedPlaybackControlsEnabled = s.unifiedPlaybackControlsEnabled
+        titleMarqueeEnabled = s.titleMarqueeEnabled
+        lowPowerMode = s.lowPowerMode
+        showDesktopLyrics = s.showDesktopLyrics
+        directLikeToTrackPlatform = s.directLikeToTrackPlatform
+        s.$unifiedPlaybackControlsEnabled.removeDuplicates().assign(to: &$unifiedPlaybackControlsEnabled)
+        s.$titleMarqueeEnabled.removeDuplicates().assign(to: &$titleMarqueeEnabled)
+        s.$lowPowerMode.removeDuplicates().assign(to: &$lowPowerMode)
+        s.$showDesktopLyrics.removeDuplicates().assign(to: &$showDesktopLyrics)
+        s.$directLikeToTrackPlatform.removeDuplicates().assign(to: &$directLikeToTrackPlatform)
+    }
+}
 
 /// Window-owned chrome delegates all content and sizing to the shared dock.
 #if os(macOS)
@@ -25,7 +50,7 @@ struct AdaptiveCapsulePlayerBar: View {
 
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var settings = PlayerBarChromeSettings.shared
     @State private var showPlaylistSwitcher = false
     @State private var showModePicker = false
     @State private var modeBounceTrigger = 0
@@ -312,7 +337,7 @@ struct AdaptiveCapsulePlayerBar: View {
                         inactiveOpacity: 0.65,
                         disabled: !player.hasCurrentTrack
                     ) {
-                        settings.showDesktopLyrics.toggle()
+                        SettingsManager.shared.showDesktopLyrics.toggle()
                     }
                 }
                 #endif
@@ -685,7 +710,7 @@ private struct AppleMusicCapsuleScrubber: View {
 private struct DockedPlayerBar: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var settings = PlayerBarChromeSettings.shared
 
     var body: some View {
         GeometryReader { proxy in
@@ -770,7 +795,7 @@ private struct DockedPlayerBar: View {
                 PlayerTransportButton(icon: "inset.filled.bottomthird.square", label: "桌面歌词", size: 19,
                                       width: 44, tint: .primary, height: 44,
                                       active: settings.showDesktopLyrics) {
-                    settings.showDesktopLyrics.toggle()
+                    SettingsManager.shared.showDesktopLyrics.toggle()
                 }
                 PlayerTransportButton(icon: "list.bullet", label: "播放列表", size: 19,
                                       width: 44, tint: .primary, height: 44,
@@ -1076,6 +1101,7 @@ struct VolumeControl: View {
 
 struct VolumeSlider: View {
     @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var settings = SettingsManager.shared
 
     var body: some View {
         PlayerSlider(
@@ -1084,6 +1110,11 @@ struct VolumeSlider: View {
             onChanged: { player.volume = Float($0) },
             onEnded: { player.volume = Float($0) }
         )
+        .trackpadScrollAdjust(isEnabled: settings.macTrackpadScrollAdjustEnabled) { delta in
+            let next = min(1.0, max(0.0, Double(player.volume) + Double(delta)))
+            player.volume = Float(next)
+            return true
+        }
         .frame(width: 22, height: 110)
     }
 
@@ -1232,7 +1263,7 @@ struct PlayerTapLongPressIconButton: View {
 struct PlayerTransportControls: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var settings = PlayerBarChromeSettings.shared
     let width: CGFloat
     var height: CGFloat = 64
     /// The split player lets glyphs grow with its cover.

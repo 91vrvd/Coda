@@ -74,6 +74,7 @@ final class AggregateRoamingService: ObservableObject {
     private var qishuiScenesLoadedForUserID: String?
 
     private init() {
+        recentQishuiPlayed = QishuiPlayedMediaStore.shared.recent(limit: 25)
         rebuildDirectorySync()
     }
 
@@ -113,14 +114,22 @@ final class AggregateRoamingService: ObservableObject {
 
     // MARK: - Directory & Multi-Lane Selection
 
-    /// Synchronous baseline directory (including cached Qishui scenes), always ready without waiting on network.
-    func rebuildDirectorySync() {
+    /// Pure, side-effect-free directory snapshot safe to read from SwiftUI view bodies.
+    private func buildDirectorySnapshot() -> [MusicProvider: [AggregateListeningMode]] {
         let providers = orderedAvailableProviders
         var next: [MusicProvider: [AggregateListeningMode]] = [:]
         for provider in providers {
             next[provider] = buildModes(for: provider, qishuiScenes: cachedQishuiScenes())
         }
-        directory = next
+        return next
+    }
+
+    /// Synchronous baseline directory (including cached Qishui scenes), always ready without waiting on network.
+    func rebuildDirectorySync() {
+        let next = buildDirectorySnapshot()
+        if directory != next {
+            directory = next
+        }
     }
 
     /// Refreshes dynamic listening modes (such as Qishui scene music channels) asynchronously.
@@ -274,8 +283,9 @@ final class AggregateRoamingService: ObservableObject {
     }
 
     /// Effective multi-lane selection map (`provider.rawValue -> [modeID]`), migrating legacy settings if needed.
+    /// Pure read: never mutates `@Published var directory` during SwiftUI view evaluation.
     var effectiveSelection: [String: [String]] {
-        if directory.isEmpty { rebuildDirectorySync() }
+        let resolvedDirectory = directory.isEmpty ? buildDirectorySnapshot() : directory
         let settings = SettingsManager.shared
         let stored = settings.aggregateRoamingSelections
         if !stored.isEmpty {
@@ -288,16 +298,17 @@ final class AggregateRoamingService: ObservableObject {
             return AggregateFeedMixer.fromLegacySingleModes(
                 providers: providers,
                 legacyModes: settings.aggregateRoamingModes,
-                directory: directory
+                directory: resolvedDirectory
             )
         }
-        return AggregateFeedMixer.defaultSelection(directory: directory)
+        return AggregateFeedMixer.defaultSelection(directory: resolvedDirectory)
     }
 
     var activeLanes: [AggregateRoamingLane] {
-        AggregateFeedMixer.lanes(
+        let resolvedDirectory = directory.isEmpty ? buildDirectorySnapshot() : directory
+        return AggregateFeedMixer.lanes(
             selection: effectiveSelection,
-            directory: directory,
+            directory: resolvedDirectory,
             providerOrder: orderedAvailableProviders
         )
     }
@@ -762,11 +773,12 @@ final class AggregateRoamingService: ObservableObject {
         in player: PlayerService
     ) {
         if let finishedTrack {
-            // Always capture real Qishui playback duration so Qishui's `played_media` taste vector stays warm.
+            // Always capture & persist real Qishui playback duration so Qishui's `played_media` taste vector stays warm.
             if let media = QishuiPlayedMedia(track: finishedTrack, position: listenedSeconds) {
                 recentQishuiPlayed.removeAll { $0.id == media.id }
                 recentQishuiPlayed.insert(media, at: 0)
                 if recentQishuiPlayed.count > 25 { recentQishuiPlayed.removeLast() }
+                QishuiPlayedMediaStore.shared.record(media)
             }
             if sessionTrackIDs.contains(finishedTrack.id) {
                 playedTrackIDs.insert(finishedTrack.id)
@@ -826,10 +838,15 @@ final class AggregateRoamingService: ObservableObject {
         await LocalPlaybackHistory.shared.load()
         await ListeningLog.shared.load()
 
-        // 1. Cross-platform Liked Songs from MergedCollectionStore & AccountStore.
+        // 1. Cross-platform Liked Songs from MergedCollectionStore, Qishui archive & AccountStore.
         var likedTracks: [Track] = MergedCollectionStore.shared.tracks
         if likedTracks.isEmpty {
             likedTracks = LocalPlaybackHistory.shared.tracks.filter { AggregateMode.shared.isLiked($0.id) }
+        }
+        if let qishuiLiked = ListeningHistoryImporter.shared.archives.first(where: { $0.id == "qishui" })?.topSongs.map(\.track),
+           !qishuiLiked.isEmpty {
+            let existingIDs = Set(likedTracks.map(\.id))
+            likedTracks.append(contentsOf: qishuiLiked.filter { !existingIDs.contains($0.id) })
         }
 
         // 2. Real ListeningLog events (local + imported platform recent plays) + imported Top 100 archives.
@@ -845,12 +862,23 @@ final class AggregateRoamingService: ObservableObject {
         }
         samples.append(contentsOf: ListeningHistoryImporter.shared.tasteBoostSamples())
 
-        // Also seed `recentQishuiPlayed` from recent ListeningLog entries if still empty!
+        // Always merge persistent `QishuiPlayedMediaStore` entries so Qishui taste stays fresh across launches.
+        let persistedQishui = QishuiPlayedMediaStore.shared.recent(limit: 25)
+        for media in persistedQishui {
+            if !recentQishuiPlayed.contains(where: { $0.id == media.id }) {
+                recentQishuiPlayed.append(media)
+            }
+        }
+        if recentQishuiPlayed.count > 25 {
+            recentQishuiPlayed = Array(recentQishuiPlayed.prefix(25))
+        }
+        // Also seed from recent ListeningLog entries if still empty!
         if recentQishuiPlayed.isEmpty {
             for sample in samples.reversed() where sample.track.provider == .qishui {
                 if let media = QishuiPlayedMedia(track: sample.track, position: sample.listenedSeconds) {
                     if !recentQishuiPlayed.contains(where: { $0.id == media.id }) {
                         recentQishuiPlayed.append(media)
+                        QishuiPlayedMediaStore.shared.record(media)
                     }
                     if recentQishuiPlayed.count >= 20 { break }
                 }

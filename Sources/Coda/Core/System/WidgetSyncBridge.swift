@@ -442,7 +442,7 @@ public final class WidgetSyncBridge: ObservableObject {
     #if os(iOS)
     private var started = false
     private var cancellables: Set<AnyCancellable> = []
-    private var heartbeatTimer: Timer?
+    private var backgroundRenewTimer: Timer?
     private var lastBackgroundRenewAt: TimeInterval = 0
     private var handledStamp: Double = 0
     private var lastPublishedTrackID: Int?
@@ -460,6 +460,7 @@ public final class WidgetSyncBridge: ObservableObject {
     private var coverSlotGeneration: [String: UInt64] = [:]
     private var coverColorCache: [String: (Double, Double, Double)] = [:]
     private static let coverIOQueue = DispatchQueue(label: "wow.caicai.coda.widget-cover.io", qos: .utility)
+    private static let ioQueue = DispatchQueue(label: "wow.caicai.coda.widget-io", qos: .utility)
 
     public func start() {
         guard !started else { return }
@@ -671,6 +672,7 @@ public final class WidgetSyncBridge: ObservableObject {
         nc.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
                 guard let self else { return }
+                self.stopBackgroundRenewTimer()
                 self.refreshInstalledWidgetPresence()
                 if self.hasInstalledWidgets {
                     self.writeHeartbeat()
@@ -685,6 +687,7 @@ public final class WidgetSyncBridge: ObservableObject {
                 guard let self else { return }
                 if self.hasInstalledWidgets {
                     self.writeHeartbeat()
+                    self.startBackgroundRenewTimer()
                 }
                 self.pushCurrentState(forceReload: self.hasInstalledWidgets, reason: "background")
             }
@@ -692,27 +695,44 @@ public final class WidgetSyncBridge: ObservableObject {
     }
 
     private func startHeartbeatTimer() {
-        heartbeatTimer?.invalidate()
+        // Avoid running a 1Hz `.common` timer on the main thread during 120Hz scrolling.
+        // Foreground updates are event-driven (Darwin notifications + player state + lifecycle);
+        // background renewal uses a gentle 15s `.default` timer only while playing.
+        stopBackgroundRenewTimer()
         if hasInstalledWidgets {
             writeHeartbeat()
+            if UIApplication.shared.applicationState == .background {
+                startBackgroundRenewTimer()
+            }
         }
-        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+    }
+
+    private func startBackgroundRenewTimer() {
+        stopBackgroundRenewTimer()
+        let timer = Timer(timeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.hasInstalledWidgets else { return }
+                guard let self, self.hasInstalledWidgets,
+                      UIApplication.shared.applicationState == .background else {
+                    self?.stopBackgroundRenewTimer()
+                    return
+                }
                 self.writeHeartbeat()
                 self.consumePendingCommandIfAny()
-                let now = Date().timeIntervalSince1970
-                if UIApplication.shared.applicationState == .background,
-                   PlayerService.shared.isPlaying,
-                   now - self.lastBackgroundRenewAt >= 15.0 {
-                    self.lastBackgroundRenewAt = now
+                if PlayerService.shared.isPlaying {
+                    self.lastBackgroundRenewAt = Date().timeIntervalSince1970
                     self.pushCurrentState(forceReload: false, reason: "heartbeat-renew")
                     WidgetCenter.shared.reloadTimelines(ofKind: Self.widgetKind)
                 }
             }
         }
-        RunLoop.main.add(timer, forMode: .common)
-        heartbeatTimer = timer
+        timer.tolerance = 2.0
+        RunLoop.main.add(timer, forMode: .default)
+        backgroundRenewTimer = timer
+    }
+
+    private func stopBackgroundRenewTimer() {
+        backgroundRenewTimer?.invalidate()
+        backgroundRenewTimer = nil
     }
 
     private func writeHeartbeat() {
@@ -724,7 +744,10 @@ public final class WidgetSyncBridge: ObservableObject {
         @unknown default: "active"
         }
         let content = String(format: "%.3f %@", Date().timeIntervalSince1970, state)
-        try? content.write(to: dir.appendingPathComponent("heartbeat.txt"), atomically: true, encoding: .utf8)
+        let targetURL = dir.appendingPathComponent("heartbeat.txt")
+        Self.ioQueue.async {
+            try? content.write(to: targetURL, atomically: true, encoding: .utf8)
+        }
     }
 
     private func loadHandledStamp() {
@@ -739,28 +762,41 @@ public final class WidgetSyncBridge: ObservableObject {
     private func saveHandledStamp(_ stamp: Double) {
         handledStamp = max(handledStamp, stamp)
         guard let url = sharedContainerURL()?.appendingPathComponent("handled-stamp.txt") else { return }
-        try? String(format: "%.3f", handledStamp).write(to: url, atomically: true, encoding: .utf8)
+        let text = String(format: "%.3f", handledStamp)
+        Self.ioQueue.async {
+            try? text.write(to: url, atomically: true, encoding: .utf8)
+        }
     }
 
     private func consumePendingCommandIfAny() {
         guard let dir = sharedContainerURL() else { return }
         let cmdURL = dir.appendingPathComponent("command.txt")
-        guard let raw = try? String(contentsOf: cmdURL, encoding: .utf8) else { return }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = trimmed.split(separator: " ")
-        guard parts.count >= 2, let stamp = Double(parts[0]) else { return }
-        guard stamp > handledStamp else {
-            // Already handled before relaunch; remove stale command file.
-            try? FileManager.default.removeItem(at: cmdURL)
-            return
+        let ackURL = dir.appendingPathComponent("ack.txt")
+        let knownStamp = handledStamp
+        Self.ioQueue.async { [weak self] in
+            guard let raw = try? String(contentsOf: cmdURL, encoding: .utf8) else { return }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = trimmed.split(separator: " ")
+            guard parts.count >= 2, let stamp = Double(parts[0]) else { return }
+            guard stamp > knownStamp else {
+                try? FileManager.default.removeItem(at: cmdURL)
+                return
+            }
+            let action = String(parts[1])
+            try? String(format: "%.3f", stamp).write(to: ackURL, atomically: true, encoding: .utf8)
+            if let cur = try? String(contentsOf: cmdURL, encoding: .utf8), cur == raw {
+                try? FileManager.default.removeItem(at: cmdURL)
+            }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.applyWidgetCommand(action: action, stamp: stamp)
+            }
         }
-        let action = String(parts[1])
+    }
+
+    private func applyWidgetCommand(action: String, stamp: Double) {
+        guard stamp > handledStamp else { return }
         saveHandledStamp(stamp)
-        // Acknowledge immediately so TogglePlayIntent sees the host alive.
-        try? String(format: "%.3f", stamp).write(to: dir.appendingPathComponent("ack.txt"), atomically: true, encoding: .utf8)
-        if let cur = try? String(contentsOf: cmdURL, encoding: .utf8), cur == raw {
-            try? FileManager.default.removeItem(at: cmdURL)
-        }
 
         let player = PlayerService.shared
         appendLog("command action=\(action) stamp=\(stamp)")

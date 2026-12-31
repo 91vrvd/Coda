@@ -107,6 +107,11 @@ final class AggregateMode: ObservableObject {
         order.filter { isEnabled($0) && userID(of: $0) != nil }
     }
 
+    /// Deterministic signature of currently signed-in, enabled platforms (without exposing user IDs).
+    var signedInSignature: String {
+        providers.map(\.rawValue).sorted().joined(separator: ",")
+    }
+
     /// Enabled platforms whose recommendations and charts are aggregated:
     /// the signed-in ones plus those switched on as a guest.
     var browsingProviders: [MusicProvider] {
@@ -158,10 +163,13 @@ final class AggregateMode: ObservableObject {
     }
 
     /// A platform uses one account at a time: enabling a second one replaces the first.
+    /// Never steals an already signed-in primary account on another platform when toggling a secondary platform.
     func toggle(_ item: MusicAccount) async throws {
         if isUsing(item) {
             setEnabled(false, provider: item.provider)
-            await adoptBase()
+            if item.provider == account.provider {
+                await adoptBase()
+            }
         } else {
             if item.provider == account.provider {
                 try await manager.makeBase(item)
@@ -169,7 +177,9 @@ final class AggregateMode: ObservableObject {
                 try manager.useSession(of: item)
             }
             setEnabled(true, provider: item.provider)
-            await adoptBase()
+            if !account.hasAuthCookie {
+                await adoptBase()
+            }
             await refresh(force: true)
         }
         account.objectWillChange.send()
@@ -196,6 +206,7 @@ final class AggregateMode: ObservableObject {
             libraries[provider] = nil
             loadingProviders.remove(provider)
         }
+        Task { await LyricsSelectionCache.shared.clear() }
         account.objectWillChange.send()
     }
 
@@ -285,6 +296,7 @@ final class AggregateMode: ObservableObject {
         let gate = gates[provider] ?? PanelRefreshGate()
         gates[provider] = gate
         guard let ticket = gate.begin(key: "\(userID):\(MusicProviderContext.shared.ticket)", lifetime: 300, force: force) else { return }
+        let reqID = String(UUID().uuidString.prefix(8))
         loadingProviders.insert(provider)
         var success = false
         defer {
@@ -292,43 +304,59 @@ final class AggregateMode: ObservableObject {
             gate.finish(ticket, success: success)
         }
         do {
-            try await MusicProviderContext.scope(provider) {
-                let before = provider.platform.sessionCredentials
-                await provider.platform.prepareSession()
-                if provider.platform.sessionCredentials != before {
-                    manager.syncLiveSession(of: provider)
+            guard provider.isAvailable, provider.supports(.userPlaylists) else {
+                RunLog.warning(.library, "\(provider.name) 资料库不可用（req=\(reqID)，插件可用=\(provider.isAvailable)，歌单能力=\(provider.supports(.userPlaylists))）")
+                throw MusicProviderError.unsupported
+            }
+            try await withThrowingTaskGroup(of: Void.self) { timeoutGroup in
+                timeoutGroup.addTask { @MainActor in
+                    try await MusicProviderContext.scope(provider) {
+                        let before = provider.platform.sessionCredentials
+                        await provider.platform.prepareSession()
+                        if provider.platform.sessionCredentials != before {
+                            self.manager.syncLiveSession(of: provider)
+                        }
+                        let uid = Int(userID) ?? 0
+                        let playlists = try await MusicLibrary.userPlaylists(uid: uid)
+                        guard self.accepts(ticket, gate, provider, userID) else { return }
+                        self.libraries[provider]?.playlists = playlists
+                        self.account.objectWillChange.send()
+                        let liked: [Int]
+                        if provider == .netease || provider == .qq {
+                            liked = try await MusicLibrary.likedTrackIDs(uid: uid)
+                        } else if let list = playlists.first(where: \.isLikedSongsList) {
+                            liked = try await MusicLibrary.playlistDetail(id: list.id).playlist.tracks.map(\.id)
+                        } else { liked = [] }
+                        guard self.accepts(ticket, gate, provider, userID) else { return }
+                        if self.pendingLikes.isEmpty { self.libraries[provider]?.likedIDs = Set(liked) }
+                        if provider != .netease, let current = self.libraries[provider]?.playlists {
+                            let covered = current.map(PlatformCatalogStore.shared.applyingLikedCover)
+                            if covered != current { self.libraries[provider]?.playlists = covered }
+                        }
+                        self.libraries[provider]?.error = nil
+                        if let lib = self.libraries[provider] {
+                            LibraryPlaylistsCache.shared.save(
+                                provider: provider,
+                                userID: userID,
+                                playlists: lib.playlists,
+                                likedTrackIDs: lib.likedIDs
+                            )
+                        }
+                        RunLog.info(.library, "\(provider.name) 资料库已同步（req=\(reqID)，歌单=\(playlists.count)，喜欢=\(liked.count)）")
+                        success = true
+                    }
                 }
-                let uid = Int(userID) ?? 0
-                let playlists = try await MusicLibrary.userPlaylists(uid: uid)
-                guard accepts(ticket, gate, provider, userID) else { return }
-                libraries[provider]?.playlists = playlists
-                account.objectWillChange.send()
-                let liked: [Int]
-                if provider == .netease || provider == .qq {
-                    liked = try await MusicLibrary.likedTrackIDs(uid: uid)
-                } else if let list = playlists.first(where: \.isLikedSongsList) {
-                    liked = try await MusicLibrary.playlistDetail(id: list.id).playlist.tracks.map(\.id)
-                } else { liked = [] }
-                guard accepts(ticket, gate, provider, userID) else { return }
-                if pendingLikes.isEmpty { libraries[provider]?.likedIDs = Set(liked) }
-                if provider != .netease, let current = libraries[provider]?.playlists {
-                    let covered = current.map(PlatformCatalogStore.shared.applyingLikedCover)
-                    if covered != current { libraries[provider]?.playlists = covered }
+                timeoutGroup.addTask {
+                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                    throw URLError(.timedOut)
                 }
-                libraries[provider]?.error = nil
-                if let lib = libraries[provider] {
-                    LibraryPlaylistsCache.shared.save(
-                        provider: provider,
-                        userID: userID,
-                        playlists: lib.playlists,
-                        likedTrackIDs: lib.likedIDs
-                    )
-                }
-                success = true
+                try await timeoutGroup.next()
+                timeoutGroup.cancelAll()
             }
         } catch is CancellationError { return }
         catch {
             guard accepts(ticket, gate, provider, userID) else { return }
+            RunLog.warning(.library, "\(provider.name) 资料库同步失败（req=\(reqID)，错误类型=\(String(describing: type(of: error)))）：\(RunLog.describe(error))")
             libraries[provider]?.error = error.localizedDescription
         }
         account.objectWillChange.send()

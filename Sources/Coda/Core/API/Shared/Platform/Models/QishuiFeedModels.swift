@@ -49,10 +49,18 @@ struct QishuiFeedPage {
     let state: QishuiFeedState
 }
 
-struct QishuiPlayedMedia {
+struct QishuiPlayedMedia: Codable, Equatable, Sendable {
     let id: String
     let duration: Int
     let milliseconds: Int
+    let recordedAt: Date
+
+    init(id: String, duration: Int, milliseconds: Int, recordedAt: Date = Date()) {
+        self.id = id
+        self.duration = max(0, duration)
+        self.milliseconds = max(0, milliseconds)
+        self.recordedAt = recordedAt
+    }
 
     init?(track: Track?, position: TimeInterval) {
         guard let track, let song = track.platformSong, song.source == .qishui else { return nil }
@@ -61,11 +69,80 @@ struct QishuiPlayedMedia {
         self.id = id
         duration = Int(max(0, track.duration))
         milliseconds = Int(min(position, max(0, track.duration)) * 1000)
+        recordedAt = Date()
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        duration = try c.decode(Int.self, forKey: .duration)
+        milliseconds = try c.decode(Int.self, forKey: .milliseconds)
+        recordedAt = try c.decodeIfPresent(Date.self, forKey: .recordedAt) ?? Date()
     }
 
     var json: JSONValue {
         ["media_id": .string(id), "type": "track",
          "duration": .number(Double(duration)), "played_mills": .number(Double(milliseconds))]
+    }
+}
+
+/// Persistent cross-module store of real Qishui listening duration & taste signals shared by
+/// Home Qishui feeds, Aggregate Roaming 2.0, `ScriptPlayReporter`, and `ListeningHistoryImporter`.
+@MainActor
+final class QishuiPlayedMediaStore: ObservableObject {
+    static let shared = QishuiPlayedMediaStore()
+    static let maxItems = 40
+
+    @Published private(set) var items: [QishuiPlayedMedia] = []
+    private let fileURL: URL
+    private let ioQueue = DispatchQueue(label: "wow.caicai.coda.qishui-taste-io", qos: .utility)
+
+    init(fileURL: URL? = nil) {
+        self.fileURL = fileURL ?? CodaDirectories.applicationSupport("qishui_played_taste.json")
+        if let data = try? Data(contentsOf: self.fileURL),
+           let decoded = try? JSONDecoder().decode([QishuiPlayedMedia].self, from: data) {
+            items = Array(decoded.prefix(Self.maxItems))
+        }
+    }
+
+    func record(_ track: Track?, position: TimeInterval) {
+        guard let media = QishuiPlayedMedia(track: track, position: position) else { return }
+        record(media)
+    }
+
+    func record(id: String, duration: Int, milliseconds: Int) {
+        guard !id.isEmpty, milliseconds > 0 else { return }
+        record(QishuiPlayedMedia(id: id, duration: duration, milliseconds: milliseconds))
+    }
+
+    func record(_ media: QishuiPlayedMedia) {
+        items.removeAll { $0.id == media.id }
+        items.insert(media, at: 0)
+        if items.count > Self.maxItems {
+            items.removeLast(items.count - Self.maxItems)
+        }
+        persistAsync()
+    }
+
+    func recent(limit: Int = 25) -> [QishuiPlayedMedia] {
+        Array(items.prefix(max(0, limit)))
+    }
+
+    func clear() {
+        items = []
+        persistAsync()
+    }
+
+    private func persistAsync() {
+        let snapshot = items
+        let url = fileURL
+        ioQueue.async {
+            let parent = url.deletingLastPathComponent()
+            try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: [.atomic])
+            }
+        }
     }
 }
 
@@ -97,6 +174,7 @@ final class QishuiQueueContinuation {
         history.removeAll { $0.id == media.id }
         history.insert(media, at: 0)
         if history.count > 20 { history.removeLast() }
+        QishuiPlayedMediaStore.shared.record(media)
     }
 
     func load(_ state: QishuiFeedState, excluding tracks: [Track], played: [QishuiPlayedMedia]? = nil,
@@ -115,12 +193,16 @@ final class QishuiQueueContinuation {
             guard let song = track.platformSong, song.source == .qishui else { return nil }
             return song.qishui?.trackID ?? song.platformHandle
         })
-        let played = played ?? history
+        let effectivePlayed: [QishuiPlayedMedia] = {
+            if let played, !played.isEmpty { return played }
+            if !history.isEmpty { return history }
+            return QishuiPlayedMediaStore.shared.recent(limit: 20)
+        }()
         task = Task {
             defer { if !Task.isCancelled { task = nil } }
             do {
                 let page = try await MusicProviderContext.scope(.qishui) {
-                    try await feed.continueQishuiFeed(state, excluding: ids, played: played)
+                    try await feed.continueQishuiFeed(state, excluding: ids, played: effectivePlayed)
                 }
                 try Task.checkCancellation()
                 completion(.success((try PlatformCatalogStore.shared.tracks(page.songs), page.state)))

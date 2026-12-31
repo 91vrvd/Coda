@@ -57,7 +57,12 @@ enum AudioSourceResolver {
     /// The platforms the user has switched on, signed in or as a guest: the
     /// only ones asked for a stream. Tests replace it.
     nonisolated(unsafe) static var enabledPlatforms: @Sendable () async -> Set<MusicProvider> = {
-        await MainActor.run { Set(AggregateMode.shared.browsingProviders) }
+        await MainActor.run {
+            let settings = SettingsManager.shared
+            let browsing = AggregateMode.shared.browsingProviders
+            guard settings.customAudioSourceOrderEnabled else { return Set(browsing) }
+            return Set(browsing.filter { settings.isAudioSourcePlatformEnabled($0) })
+        }
     }
 
     /// The other enabled platforms, asked at once for a track; never the
@@ -67,12 +72,23 @@ enum AudioSourceResolver {
                                    purpose: Purpose = .playback) async -> [any AudioSource] {
         let origin = AudioSourceID(platform: query.origin)
         let enabled = await enabledPlatforms()
+        let customOrder: [String] = await MainActor.run {
+            let settings = SettingsManager.shared
+            return settings.customAudioSourceOrderEnabled ? settings.audioSourceOrder : []
+        }
         var usable: [any AudioSource] = []
         let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
         for source in plugins + platformSources where source.id != origin && !excluded.contains(source.id) {
             if purpose == .prefetch, wholeFileSources.contains(source.id) { continue }
             if let platform = source.id.platform, !enabled.contains(platform) { continue }
             if await source.isAvailable() { usable.append(source) }
+        }
+        if !customOrder.isEmpty {
+            usable.sort { lhs, rhs in
+                let lRank = lhs.id.platform.map { AudioSourcePreferenceKey.rank(for: AudioSourcePreferenceKey.platform($0), order: customOrder) } ?? Int.max
+                let rRank = rhs.id.platform.map { AudioSourcePreferenceKey.rank(for: AudioSourcePreferenceKey.platform($0), order: customOrder) } ?? Int.max
+                return lRank < rRank
+            }
         }
         return usable
     }

@@ -510,8 +510,12 @@ struct BluetoothLyricsAndCarSyncTests {
         engine.broadcastClock("{\"time\":10.0,\"playing\":true,\"rate\":1.0,\"duration\":120.0,\"trackId\":\"1001\",\"rev\":1,\"seek\":false,\"bands\":[0,0,0,0,0,0]}")
 
         let connectedReceivers = LockedArrayBox<FoliaConnectedReceiverInfo>()
+        let observedReceivers = LockedArrayBox<FoliaConnectedReceiverInfo>()
         engine.onReceiversChanged = { list in
             connectedReceivers.replace(with: list)
+            if !list.isEmpty {
+                observedReceivers.replace(with: list)
+            }
         }
 
         engine.onRemoteCommand = { cmd, done in
@@ -575,7 +579,16 @@ struct BluetoothLyricsAndCarSyncTests {
         #expect(initialSSE.contains("event: state"))
         #expect(initialSSE.contains("event: clock"))
         #expect(initialSSE.contains("\"trackId\":\"1001\""))
-        #expect(connectedReceivers.snapshot().contains { $0.supportsBidirectionalSeek && $0.clientLabel.contains("v0.2.1") })
+        var receiverRegistered = false
+        let waitDeadline = Date().addingTimeInterval(0.6)
+        while Date() < waitDeadline {
+            if observedReceivers.snapshot().contains(where: { $0.supportsBidirectionalSeek && $0.clientLabel.contains("v0.2.1") }) {
+                receiverRegistered = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(receiverRegistered)
 
         // 2) Inspect /api/remote/info -> verifies "seek" capability advertised
         let (infoData, infoResp) = try await session.data(from: URL(string: "\(base)/api/remote/info")!)

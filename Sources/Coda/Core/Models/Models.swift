@@ -297,6 +297,27 @@ struct AlbumDetail: Decodable, Hashable {
     }
 }
 
+struct ArtistBioFact: Codable, Hashable, Identifiable, Sendable {
+    let label: String
+    let value: String
+
+    var id: String { "\(label):\(value)" }
+}
+
+struct ArtistBioSection: Codable, Hashable, Identifiable, Sendable {
+    let title: String
+    let body: String
+
+    var id: String { "\(title):\(body.prefix(32))" }
+}
+
+struct ArtistBio: Hashable, Sendable {
+    var facts: [ArtistBioFact]
+    var sections: [ArtistBioSection]
+
+    var isEmpty: Bool { facts.isEmpty && sections.isEmpty }
+}
+
 struct ArtistSummary: Decodable, Hashable, Identifiable {
     let id: Int
     let name: String
@@ -306,13 +327,16 @@ struct ArtistSummary: Decodable, Hashable, Identifiable {
     let briefDesc: String?
     let alias: [String]
     let followed: Bool
+    let bioFacts: [ArtistBioFact]
+    let bioSections: [ArtistBioSection]
 
     private enum CodingKeys: String, CodingKey {
         case id, name, picUrl, img1v1Url, cover, avatar, albumSize, musicSize, briefDesc, alias, followed
     }
 
     init(id: Int, name: String, picUrl: String?, albumSize: Int = 0, musicSize: Int = 0,
-         briefDesc: String? = nil, alias: [String] = [], followed: Bool = false) {
+         briefDesc: String? = nil, alias: [String] = [], followed: Bool = false,
+         bioFacts: [ArtistBioFact] = [], bioSections: [ArtistBioSection] = []) {
         self.id = id
         self.name = name
         self.picUrl = picUrl
@@ -321,6 +345,8 @@ struct ArtistSummary: Decodable, Hashable, Identifiable {
         self.briefDesc = briefDesc
         self.alias = alias
         self.followed = followed
+        self.bioFacts = bioFacts
+        self.bioSections = bioSections
     }
 
     init(from decoder: Decoder) throws {
@@ -336,6 +362,8 @@ struct ArtistSummary: Decodable, Hashable, Identifiable {
         briefDesc = try? c.decode(String.self, forKey: .briefDesc)
         alias = (try? c.decode([String].self, forKey: .alias)) ?? []
         followed = (try? c.decode(Bool.self, forKey: .followed)) ?? false
+        bioFacts = []
+        bioSections = []
     }
 }
 

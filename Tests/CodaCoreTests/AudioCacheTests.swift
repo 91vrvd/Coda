@@ -29,13 +29,18 @@ struct AudioCacheTests {
             into: cache
         )
 
-        let entry = try await cache.entry(
+        let exactServed = try await cache.entry(
             for: 1,
-            requestedQuality: "lossless"
+            requestedQuality: "exhigh"
         )
 
-        #expect(entry?.metadata.servedQuality == "exhigh")
-        #expect(entry?.metadata.source == .netease)
+        #expect(exactServed?.metadata.servedQuality == "exhigh")
+        #expect(exactServed?.metadata.source == .netease)
+        // A lower served tier must never hijack a higher requested quality switch.
+        #expect(try await cache.entry(
+            for: 1,
+            requestedQuality: "lossless"
+        ) == nil)
         #expect(try await cache.entry(
             for: 1,
             requestedQuality: "lossless",

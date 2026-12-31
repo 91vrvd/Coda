@@ -6,9 +6,14 @@ struct ExploreShelves: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var catalog = ExploreCatalog.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     var body: some View {
         PageSectionStack(spacing: HomeLayout.sectionSpacing) {
+            if settings.enhancedFeaturesEnabled && settings.socialDiscoveryEnabled {
+                SocialFeedEntryBanner()
+                    .pageSection(kind: "social-feed-banner", estimatedHeight: 72)
+            }
             if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) {
                 ExploreToplists(providers: aggregate.browsingProviders)
                     .pageSection(kind: "explore-toplists", estimatedHeight: 620)

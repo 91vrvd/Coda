@@ -147,10 +147,25 @@ struct OfflineLyricsTests {
         #expect(await metadata.lyrics(trackID: 7, scope: "other") == nil)
     }
 
-    @Test func noLyricsIsBelievedForADayAndLyricsForAMonth() {
+    @Test func noLyricsIsBelievedForADayAndLyricsForAMonth() throws {
         let now = Date()
-        let none = OfflineLyrics(requested: .automatic, selection: nil, checks: [:], savedAt: now.addingTimeInterval(-2 * 24 * 3600))
+        let none = OfflineLyrics(requested: .automatic, selection: nil, checks: [.amll: false],
+                                 definitiveMiss: true, savedAt: now.addingTimeInterval(-2 * 24 * 3600))
         #expect(!none.isFresh(at: now))
-        #expect(OfflineLyrics(requested: .automatic, selection: nil, checks: [:], savedAt: now).isFresh(at: now))
+        #expect(OfflineLyrics(requested: .automatic, selection: nil, checks: [.amll: false],
+                              definitiveMiss: true, savedAt: now).isFresh(at: now))
+        // Empty checks miss must never be trusted.
+        #expect(!OfflineLyrics(requested: .automatic, selection: nil, checks: [:], savedAt: now).isFresh(at: now))
+        // Legacy v2 valid found lyrics stay usable offline; legacy v2 misses invalidate immediately.
+        let v2FoundJSON = """
+        {"requested":"automatic","source":"lrclib","response":{"lrc":{"lyric":"[00:01.00]Hello"}},"checks":{"lrclib":true},"version":2,"savedAt":\(now.addingTimeInterval(-3600).timeIntervalSinceReferenceDate)}
+        """
+        let v2Found = try JSONDecoder().decode(OfflineLyrics.self, from: Data(v2FoundJSON.utf8))
+        #expect(v2Found.isFresh(at: now))
+        let v2MissJSON = """
+        {"requested":"automatic","checks":{"lrclib":false},"definitiveMiss":true,"version":2,"savedAt":\(now.addingTimeInterval(-3600).timeIntervalSinceReferenceDate)}
+        """
+        let v2Miss = try JSONDecoder().decode(OfflineLyrics.self, from: Data(v2MissJSON.utf8))
+        #expect(!v2Miss.isFresh(at: now))
     }
 }

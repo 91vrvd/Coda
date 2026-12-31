@@ -224,6 +224,27 @@ public final class ShakeOrientationController {
         }
     }
 
+    /// Forces landscape fullscreen for the embedded Cinema player even when
+    /// system portrait orientation lock is enabled, and restores portrait when exited.
+    public func setCinemaLandscape(_ enabled: Bool) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, let scene = activeScene else { return }
+        if enabled {
+            rotate(scene, to: .landscape)
+        } else {
+            forcedMask = .portrait
+            updateSupportedOrientations(in: scene)
+            if #available(iOS 16.0, *) {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { [log] error in
+                    log.error("Cinema portrait restore failed: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, self.forcedMask == .portrait else { return }
+                self.releaseOrientation()
+            }
+        }
+    }
+
     private var activeScene: UIWindowScene? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first

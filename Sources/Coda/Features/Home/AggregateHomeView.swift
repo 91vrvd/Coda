@@ -175,9 +175,31 @@ struct AggregateHomeView: View {
     }
 
     private var emptyPage: some View {
-        Text("无内容")
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, minHeight: 360)
+        VStack(spacing: 14) {
+            Image(systemName: "music.note.house")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(.secondary)
+            Text("尚未加载到推荐内容")
+                .font(.headline)
+            Text("连接音乐账号或启用音源插件后，即可在此浏览专属推荐。")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+            HStack(spacing: 12) {
+                Button {
+                    NotificationCenter.default.post(name: .showSettings, object: nil)
+                } label: {
+                    Label("前往设置", systemImage: "gearshape")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, minHeight: 360)
     }
 }
 
@@ -1004,7 +1026,7 @@ private struct AggregateSongsPage: View {
 
     var body: some View {
         let displayed = sort.tracks(tracks, matching: filter)
-        SongCollectionSplitPage {
+        SongCollectionSplitPage(alphabetIndex: sort.alphabetIndexData(for: displayed, filter: filter), onRequestAlphabetSort: { sort = .song }) {
             if isLoading {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
             } else {

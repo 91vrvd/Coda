@@ -49,6 +49,7 @@ struct NowPlayingView: View {
     @ObservedObject private var sleepTimer = PlayerService.shared.sleepTimer
     #if os(macOS)
     @EnvironmentObject private var artworkStore: NowPlayingArtworkStore
+    @Environment(\.isDesktopFullScreenPlayer) private var isDesktopFullScreenPlayer
     #endif
     #if os(iOS)
     @Environment(\.dismissNowPlayingAction) private var dismissNowPlayingAction
@@ -315,6 +316,29 @@ struct NowPlayingView: View {
                 }
             }
             #endif
+            #if os(macOS)
+            .overlay(alignment: .topTrailing) {
+                if settings.macIndependentFullScreenPlayerEnabled {
+                    Button {
+                        if isDesktopFullScreenPlayer {
+                            DesktopFullScreenPlayerWindowController.shared.exit()
+                        } else {
+                            DesktopFullScreenPlayerWindowController.shared.openFromMainWindow?()
+                        }
+                    } label: {
+                        Image(systemName: isDesktopFullScreenPlayer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .frame(width: 32, height: 32)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(isDesktopFullScreenPlayer ? "退出独立全屏播放空间 (Esc)" : "在独立桌面空间全屏播放")
+                    .padding(.top, 16)
+                    .padding(.trailing, 18)
+                }
+            }
+            #endif
             .sheet(item: $activeActionSheet) { sheet in
                 switch sheet {
                 case .lastSimilar:
@@ -435,6 +459,13 @@ struct NowPlayingView: View {
             activeRippleTransition = nil
             ripplePendingCover = nil
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("Coda.simSetShowLyrics"))) { note in
+            if let flag = note.object as? Bool {
+                showLyricsOnMobile = flag
+            }
+        }
+        #endif
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
         }
@@ -552,7 +583,11 @@ struct NowPlayingView: View {
             }
         }
         #else
-        player.showNowPlaying = false
+        if isDesktopFullScreenPlayer {
+            DesktopFullScreenPlayerWindowController.shared.exit(restoreWindowedPlayer: false)
+        } else {
+            player.showNowPlaying = false
+        }
         #endif
     }
 
@@ -707,7 +742,7 @@ struct NowPlayingView: View {
         if mvController.isInlineMVActive {
             return true
         }
-        return settings.mvAsDynamicBackgroundEnabled && settings.mvAutoFollowNextTrack && !settings.lowPowerMode && !reducePlayerMotion
+        return settings.mvAsDynamicBackgroundEnabled && !settings.lowPowerMode && !reducePlayerMotion
     }
 
     private var mvSessionShouldRun: Bool {
@@ -719,7 +754,6 @@ struct NowPlayingView: View {
         }
         #if os(iOS)
         let bgAllowed = settings.mvAsDynamicBackgroundEnabled
-            && settings.mvAutoFollowNextTrack
             && !settings.lowPowerMode
             && !reducePlayerMotion
             && scenePhase != .background
@@ -1512,9 +1546,11 @@ struct NowPlayingView: View {
     }
 
     private func portraitUtilityBar(allowsArtwork: Bool) -> some View {
-        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
-            ? settings.playerActionBarItems.filter { $0 != .mv || settings.mvFeatureEnabled }
-            : [.comments, .queue, .lyrics]
+        let items = PlayerActionBarItem.visibleItems(
+            from: settings.playerActionBarItems,
+            enhancedFeaturesEnabled: settings.enhancedFeaturesEnabled,
+            mvFeatureEnabled: settings.mvFeatureEnabled
+        )
         return HStack(spacing: 0) {
             CurrentPlaybackDeviceButton()
                 .layoutPriority(-1)
@@ -1757,9 +1793,11 @@ struct NowPlayingView: View {
     }
 
     private func playbackPanelButtons(singleColumn: Bool = false) -> some View {
-        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
-            ? settings.playerActionBarItems.filter { $0 != .mv || settings.mvFeatureEnabled }
-            : [.comments, .queue, .lyrics]
+        let items = PlayerActionBarItem.visibleItems(
+            from: settings.playerActionBarItems,
+            enhancedFeaturesEnabled: settings.enhancedFeaturesEnabled,
+            mvFeatureEnabled: settings.mvFeatureEnabled
+        )
         return Group {
             if items.count > 6 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -3886,6 +3924,13 @@ struct NowPlayingScrubber: View {
                 cancelScrubbing()
                 cancelledDuringGesture = false
             })
+            .trackpadScrollAdjust(isEnabled: SettingsManager.shared.macTrackpadScrollAdjustEnabled) { delta in
+                guard player.duration.isFinite, player.duration > 0 else { return false }
+                let base = isDragging ? dragProgress : player.livePlaybackTime
+                let next = min(player.duration, max(0, base + Double(delta) * player.duration))
+                player.seek(to: next)
+                return true
+            }
             .overlay {
                 let chorusStyle = SettingsManager.shared.enhancedFeaturesEnabled ? SettingsManager.shared.chorusHighlightStyle : .hidden
                 if let chorusRange, chorusStyle != .hidden {
