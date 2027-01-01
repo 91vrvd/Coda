@@ -103,9 +103,17 @@ final class SearchViewModel: ObservableObject {
         playlists = []
     }
 
+    /// iOS Chinese Pinyin IME inserts U+2006 (SIX-PER-EM SPACE) between
+    /// uncommitted syllables while the user is still choosing a candidate
+    /// (e.g. "xuan\u{2006}wo", "漩涡peng\u{2006}lin"). Skipping live requests
+    /// until composition commits avoids flooding Apple Music into HTTP 429.
+    static func isComposingMarkedQuery(_ query: String) -> Bool {
+        query.contains("\u{2006}")
+    }
+
     func load(tab: Tab) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !Self.isComposingMarkedQuery(trimmed) else { return }
         isLoadingMoreSongs = false
         songPageError = nil
         loadingCards = []
@@ -392,7 +400,9 @@ struct SearchView: View {
             searchKeywords = []
             let provider = MusicProviderContext.shared.current
             let keyword = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard suggestionsEnabled, provider.supports(.searchSuggestions) else { return }
+            guard suggestionsEnabled,
+                  provider.supports(.searchSuggestions),
+                  !SearchViewModel.isComposingMarkedQuery(keyword) else { return }
             do {
                 try await Task.sleep(for: .milliseconds(250))
                 let items = try await SearchKeywords.load(provider: provider, keyword: keyword)

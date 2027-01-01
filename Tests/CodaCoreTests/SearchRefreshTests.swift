@@ -17,6 +17,17 @@ struct SearchRefreshTests {
         try #require(ready(), "Fixture loader never received the expected request")
     }
 
+    @Test func composingPinyinMarkedTextDoesNotFireNetworkSearch() async {
+        let model = SearchViewModel(query: "漩涡peng\u{2006}lin", supports: { _ in true }) { _, _, _, _ in
+            Issue.record("Uncommitted Pinyin IME marked text must not trigger search requests")
+            throw URLError(.cancelled)
+        }
+        #expect(SearchViewModel.isComposingMarkedQuery("xuan\u{2006}wo"))
+        #expect(!SearchViewModel.isComposingMarkedQuery("漩涡 彭羚"))
+        await model.load(tab: .all)
+        #expect(model.songs.isEmpty && !model.loadedTabs.contains(.all))
+    }
+
     @Test func emptyProviderDoesNotAskForUnsupportedCategories() async {
         let model = SearchViewModel(query: "empty", supports: { _ in false }) { _, _, _, _ in
             Issue.record("Unsupported categories must not start requests")

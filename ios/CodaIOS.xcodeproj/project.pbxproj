@@ -436,7 +436,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CodaWidget/CodaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 148;
+				CURRENT_PROJECT_VERSION = 149;
 				DEVELOPMENT_TEAM = M2DXV97G43;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CodaWidget/Info.plist;
@@ -672,7 +672,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CodaWidget/CodaWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 148;
+				CURRENT_PROJECT_VERSION = 149;
 				DEVELOPMENT_TEAM = 9ZGVJ862WJ;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = CodaWidget/Info.plist;

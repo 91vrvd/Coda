@@ -7,7 +7,11 @@
 
 ## v1.7.4 (2026-12-31 · Cross-Platform Music Social, Performance & UX Overhaul, Full-Bleed Folia & macOS Speedups)
 
-Major Apple platform release (macOS Build `147` / iOS & iPadOS Build `148`):
+Major Apple platform release (macOS Build `147` / iOS & iPadOS Build `149`):
+
+### iOS Hotfix (Build `149`, 2027-01-01)
+- **Fixed Portrait Lyrics Scroll Bottom-Bar Flicker & Lyrics Bleed**: Added a `28pt` deliberate reverse-scroll threshold and `0.34s` transition cooldown to `LyricsScrollInterfaceVisibilityTracker` (filtering out finger-lift micro-jitter and rapid bounce reversals), aligned all 4 portrait playback control rows to zero-stagger synchronized animations (eliminating the bottom utility bar flashing away while the scrubber and transport buttons stayed frozen), stopped touch-release from force-popping already-collapsed controls, and upgraded the lyrics viewport fade mask to a true `Animatable` mask synchronized with control collapse/reveal so lyrics never bleed behind visible buttons.
+- **Pinyin IME Composition Search Guard & Free-Signing Log Noise Reduction**: Skipped firing live search/suggestion requests while iOS Pinyin IME marked text contains `\u{2006}` (preventing Apple Music HTTP 429 rate-limit storms mid-typing), and deduplicated repeated `IntentsErrorDomain error 1901` donation warnings to once per session under free signing.
 
 ### iPadOS Hotfix (Build `148`)
 - **Fixed iPad Settings Blank Black Screen & Stuck Back Button**: Removed the illegal nested `NavigationStack` inside `SettingsView`'s wide right pane (which was already pushed inside `MainWindow`'s outer `NavigationStack`), unifying iPad wide Settings onto the non-nested right-pane subpage stack with a dedicated back bar while keeping the left category rail visible. Routed Plugins, About, and Widget subpages cleanly through `openSettingsPage`, added the Quick Hub button to the iPad Settings rail, and aligned bottom-bar capsule accessibility frames with their touch surfaces.

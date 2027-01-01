@@ -26,6 +26,7 @@ public final class ControlCenterMediaSuggestionService {
     private var refreshTask: Task<Void, Never>?
     private var lastSubmittedFingerprint: String?
     private var lastLibraryItemCount: Int?
+    private static var hasLoggedDonationFailure = false
 
     private let maxRecentPlaylists = 4
     private let debounceNanoseconds: UInt64 = 1_500_000_000
@@ -390,13 +391,19 @@ public final class ControlCenterMediaSuggestionService {
                 start: baseDate.addingTimeInterval(-Double(index) * 60),
                 duration: 1
             )
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let donationError: Error? = await withCheckedContinuation { continuation in
                 interaction.donate { error in
-                    if let error {
-                        RunLog.warning(.playback, "捐赠媒体播放行为失败：\(error.localizedDescription)")
-                    }
-                    continuation.resume()
+                    continuation.resume(returning: error)
                 }
+            }
+            if let donationError {
+                if !hasLoggedDonationFailure {
+                    hasLoggedDonationFailure = true
+                    RunLog.warning(.playback, "捐赠媒体播放行为失败（后续同类错误本轮静默）：\(donationError.localizedDescription)")
+                }
+                break
+            } else {
+                hasLoggedDonationFailure = false
             }
         }
         RunLog.info(.playback, "已按固定顺序重建媒体建议捐赠（\(cards.map(\.title).joined(separator: " → "))）")

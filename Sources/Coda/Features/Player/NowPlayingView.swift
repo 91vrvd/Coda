@@ -942,20 +942,24 @@ struct NowPlayingView: View {
                                                  @ViewBuilder utility: () -> Utility) -> some View {
         let metrics = metrics ?? ControlMetrics(width: width)
         return VStack(spacing: 0) {
-            controlLayer(animated: animated, offset: 180, showDelay: 0.025, hideDelay: 0.075) {
+            // Keep all four portrait control rows locked to the same start/end
+            // timing (zero stagger): mismatched hideDelay/showDelay caused the
+            // bottom utility bar to vanish alone while the scrubber and
+            // transport controls stayed frozen during quick scroll reversals.
+            controlLayer(animated: animated, offset: 148, showDelay: 0, hideDelay: 0) {
                 NowPlayingScrubber(showsRemainingTime: true, rowHeight: metrics.progressHeight,
                                    trackHeight: metrics.trackHeight)
             }
             Color.clear.frame(height: metrics.progressGap)
-            controlLayer(animated: animated, offset: 165, showDelay: 0.05, hideDelay: 0.05) {
+            controlLayer(animated: animated, offset: 140, showDelay: 0, hideDelay: 0) {
                 PlayerTransportControls(width: width, height: metrics.transportHeight)
             }
             Color.clear.frame(height: metrics.transportGap)
-            controlLayer(animated: animated, offset: 148, showDelay: 0.075, hideDelay: 0.025) {
+            controlLayer(animated: animated, offset: 132, showDelay: 0, hideDelay: 0) {
                 volumeControl(rowHeight: metrics.volumeHeight, trackHeight: metrics.trackHeight)
             }
             Color.clear.frame(height: metrics.utilityGap)
-            controlLayer(animated: animated, offset: 128, showDelay: 0.10, hideDelay: 0) {
+            controlLayer(animated: animated, offset: 124, showDelay: 0, hideDelay: 0) {
                 utility().frame(height: metrics.utilityHeight)
             }
         }
@@ -1475,10 +1479,15 @@ struct NowPlayingView: View {
                 portraitControlsInteractionActive = active
             }
         }
-        .onChange(of: portraitControlsInteractionActive) { _ in
-            // Cancel the pending hide on touch-down; start a fresh idle interval
-            // on release (including gesture cancellation), even after a long hold.
-            registerPortraitControlsActivity()
+        .onChange(of: portraitControlsInteractionActive) { active in
+            // Cancel the pending hide on touch-down; on release (including
+            // gesture cancellation), restart the idle interval without
+            // force-revealing controls that were already collapsed.
+            if active {
+                registerPortraitControlsActivity()
+            } else {
+                restartPortraitControlsIdleTimer()
+            }
         }
     }
 
@@ -1529,19 +1538,22 @@ struct NowPlayingView: View {
         }
     }
 
-    private func setPortraitControlsVisible(_ visible: Bool) {
+    @discardableResult
+    private func setPortraitControlsVisible(_ visible: Bool) -> Bool {
         if visible {
             registerPortraitControlsActivity()
+            return true
         } else {
             guard !settings.lockPortraitLyricsControls,
                   player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
                   !portraitControlsCollapsed, !portraitControlsInteractionActive, !portraitMoreMenuOpen,
-                  !QuickQualityPopoverPresenter.shared.isPresented else { return }
+                  !QuickQualityPopoverPresenter.shared.isPresented else { return false }
             QuickQualityPopoverPresenter.shared.dismiss()
             portraitControlsActivityGeneration &+= 1
-            withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
+            withAnimation(portraitInterfaceAnimation(duration: 0.24)) {
                 portraitControlsCollapsed = true
             }
+            return true
         }
     }
 

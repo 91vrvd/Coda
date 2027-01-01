@@ -18,7 +18,7 @@ import UIKit
 struct NowPlayingLyricsInterface {
     let isVisible: Bool
     let bottomOverlayHeight: CGFloat
-    let onVisibilityChange: (Bool) -> Void
+    let onVisibilityChange: (Bool) -> Bool
     let onInteraction: () -> Void
 }
 
@@ -374,19 +374,23 @@ struct AppleMusicLyricsColumn: View {
 
     private func lyricsViewportMask(height: CGFloat) -> some View {
         #if os(iOS)
+        let isControlsVisible = lyricsInterface?.isVisible ?? false
         let overlay = lyricsInterface.map { $0.isVisible ? $0.bottomOverlayHeight : 0 } ?? 0
         #else
+        let isControlsVisible = false
         let overlay: CGFloat = 0
         #endif
         let bottom = min(1, max(0.12, (height - overlay) / max(height, 1)))
-        return LinearGradient(stops: [
-            .init(color: .clear, location: 0),
-            .init(color: .black, location: min(0.10, bottom * 0.2)),
-            .init(color: .black, location: max(0.10, bottom - 0.10)),
-            .init(color: .clear, location: bottom),
-            .init(color: .clear, location: 1)
-        ], startPoint: .top, endPoint: .bottom)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: bottom)
+        // Wait briefly when collapsing so controls start fading out before the
+        // bottom mask sweeps open; close immediately when revealing controls so
+        // lyrics never bleed behind visible playback buttons.
+        let maskAnimation: Animation? = reduceMotion
+            ? nil
+            : (isControlsVisible
+                ? .easeInOut(duration: 0.22)
+                : .easeInOut(duration: 0.26).delay(0.04))
+        return LyricsViewportMask(bottom: bottom)
+            .animation(maskAnimation, value: bottom)
     }
 
     private func follow(
@@ -687,7 +691,7 @@ private struct LyricsInterfaceScrollObserver: UIViewRepresentable {
 
     func updateUIView(_ view: Probe, context: Context) {
         if view.interface?.isVisible != interface.isVisible {
-            view.tracker.begin(isInterfaceVisible: interface.isVisible)
+            view.tracker.sync(isInterfaceVisible: interface.isVisible)
         }
         view.interface = interface
         view.connect()
@@ -772,13 +776,45 @@ private struct LyricsInterfaceScrollObserver: UIViewRepresentable {
                 tracker.end()
                 return
             }
-            if let visible = tracker.update(offsetDelta: delta, hideThreshold: 200) {
-                interface?.onVisibilityChange(visible)
+            if let visible = tracker.update(
+                offsetDelta: delta,
+                hideThreshold: 200,
+                timestamp: ProcessInfo.processInfo.systemUptime
+            ) {
+                let applied = interface?.onVisibilityChange(visible) ?? false
+                if !applied, let currentVisible = interface?.isVisible {
+                    tracker.sync(isInterfaceVisible: currentVisible)
+                }
             }
         }
     }
 }
 #endif
+
+/// True `Animatable` gradient mask so SwiftUI smoothly interpolates the bottom
+/// cutoff frame-by-frame instead of crossfading `LinearGradient` stops (which
+/// transiently exposes lyrics behind still-visible playback controls).
+private struct LyricsViewportMask: View, Animatable {
+    var bottom: CGFloat
+
+    var animatableData: CGFloat {
+        get { bottom }
+        set { bottom = newValue }
+    }
+
+    var body: some View {
+        let clamped = min(1, max(0.12, bottom))
+        let topStop = min(0.10, clamped * 0.2)
+        let bottomFadeStart = max(topStop, clamped - 0.10)
+        LinearGradient(stops: [
+            .init(color: .clear, location: 0),
+            .init(color: .black, location: topStop),
+            .init(color: .black, location: bottomFadeStart),
+            .init(color: .clear, location: clamped),
+            .init(color: .clear, location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+    }
+}
 
 /// Each blurred row is its own offscreen pass. While the player zooms in or
 /// out, or the system scales the window for the app switcher, every one of
